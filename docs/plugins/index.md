@@ -82,6 +82,27 @@ Guide: [wire it in](/how-to/plugin-peer).
 
 Flagship example: [`peer-controller`](https://github.com/mertdogar/super-line/tree/main/examples/peer-controller), phones driving dots on a desktop screen over direct links.
 
+### Game worlds
+
+**First-party · Server-run multiplayer**
+
+[`@super-line/plugin-multiplayer`](/how-to/plugin-multiplayer) runs game worlds
+on the server. A world is one JSON state that only the game's own functions
+change (join, leave, command, tick). The server ticks it on a fixed clock and
+sends the whole state to every seated player; the client predicts its own
+player and draws everyone else a moment behind. One node owns a world: one Node
+process hosts many, and on Cloudflare each world is one Durable Object. Use it
+when the server must referee a shared simulation; for data that needs no
+referee, peer rooms skip the server hop.
+
+Guides: [wire it in](/how-to/plugin-multiplayer) ·
+[host worlds on Cloudflare](/how-to/multiplayer-on-cloudflare) ·
+[measure and tune](/how-to/multiplayer-measure-and-tune) ·
+[tutorial: build a small multiplayer game](/tutorials/build-a-multiplayer-game) ·
+[how server-ticked worlds work](/concepts/server-ticked-worlds).
+
+Flagship example: [`game-arena`](https://github.com/mertdogar/super-line/tree/main/examples/game-arena), a top-down arena with signed-in players, a ball, and a profiling card.
+
 ### Control Center inspector
 
 **First-party · Observability**

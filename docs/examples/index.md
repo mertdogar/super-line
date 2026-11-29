@@ -27,6 +27,18 @@ Open the screen at `localhost`: creating a room needs a secure context. The [pee
 
 Demonstrates: [direct client-to-client rooms](/how-to/plugin-peer).
 
+## game-arena — a server-run game with signed-in players
+
+A top-down arena for up to ten players and a ball, built on [`@super-line/plugin-multiplayer`](/how-to/plugin-multiplayer), [`@super-line/plugin-auth`](/how-to/plugin-auth) and PlayCanvas. The server runs the game at 30 ticks a second inside one Durable Object per world; guests are refused, and a player's name comes from their account. Reload the page and you resume the same character; open a second tab and it takes the seat. A profiling card is always on screen, with numbers and rolling charts for round trip time, clock error, frame rate and server tick time, and the header can add simulated delay and jitter (`?delay=150&jitter=30`).
+
+```bash
+cd examples/game-arena && pnpm dev   # http://localhost:8787, in two windows
+```
+
+A bot runner loads a world with scripted players: `pnpm dev --var MAX_PLAYERS:100`, then `pnpm bench --players 50 --duration 30`. Its numbers measure your machine, not Cloudflare. See the [game-arena README](https://github.com/mertdogar/super-line/tree/main/examples/game-arena).
+
+Demonstrates: [game worlds](/how-to/plugin-multiplayer) · [worlds on Cloudflare](/how-to/multiplayer-on-cloudflare) · [measuring a world](/how-to/multiplayer-measure-and-tune).
+
 ## chat — roles in one room
 
 A human (`user`) and an AI participant (`agent`) join the **same room** with different surfaces. Shows a `shared` `join` + `message` event, role-specific verbs (`say` vs `announce`), and `conn.role`.

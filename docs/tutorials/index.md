@@ -62,6 +62,7 @@ Three larger builds continue where the path ends — same project style, bigger 
 
 - **[Put a live AI agent in the chat](/tutorials/ai-agent-chat)** — an agent is just a provisioned user with an API key; three library calls make it a live, streaming participant in the Tutorial 5 channel.
 - **[Co-edit a canvas with an agent](/tutorials/collaborative-canvas-with-agent)** — a human and an AI agent as co-writers on one Tutorial 6-style document, attached to a chat channel.
+- **[Build a small multiplayer game](/tutorials/build-a-multiplayer-game)** — the server runs the game, two browser windows each move a dot the other sees.
 - **[Run your first durable job](/tutorials/first-queue)** — server-only queues, workers, retries, and cron as another paired plugin.
 
 ## Before you start

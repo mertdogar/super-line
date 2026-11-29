@@ -1038,6 +1038,122 @@ type PeerCloseReason = 'left' | 'closed' | 'kicked' | 'ended' | 'refused' | 'los
 
 **Operations.** Redact the plugin's secrets in the inspector: `inspector({ redact: ['ownerSecret', 'roomKey', 'ticket', 'sdp', 'candidate'] })`. Rate-limit `peerJoin` / `peerSignal` / `peerAdmit` with `use` middleware (it runs before validation). Every member must reach the same node or cluster (on Cloudflare: the same Durable Object name — put the route in the join link). The Control Center and DevTools panel see only the signaling requests/events, never channel messages. Tested: node-datachannel (automated) and desktop Chrome (by hand); NOT tested: real phones, TURN, Firefox, Safari. Smart-TV web runtimes are unsupported.
 
+## @super-line/plugin-multiplayer
+
+**Server-ticked game worlds.** A world is one JSON state that only the game's own functions change. The server runs them, ticks the world on a fixed clock and sends the whole state to every seated player; the client predicts its own player and draws everyone else a moment behind. Subpaths: `.` (contract + `defineWorld`) · `/server` · `/client`. No React half (use the vanilla client from components). TypeScript clients only — there is no written wire protocol. Reach for it when the server must referee a shared simulation; latency-critical data that needs no referee belongs on `@super-line/plugin-peer`, and turn-based or low-rate state on requests + collections/topics.
+
+```ts
+// . (contract half)
+defineWorld<S, C, M = never, P = undefined, E = never>(world: {
+  state: S                    // any Standard Schema with a SYNCHRONOUS validator (async → TypeError at validation)
+  command: C                  // what a player sends
+  message?: M                 // optional server→player messages (ctx.send / ctx.broadcast)
+  profile?: P                 // per-seat data returned by authorize, reaches the game as ctx.profile
+  tickRate?: number           // ticks a second, (0, 60]; omit → the world only reacts to commands (no timer, may hibernate)
+  sendRate?: number           // frames a second, (0, tickRate]; default min(10, tickRate)
+  maxPlayers: number          // > 0; away seats count toward it
+  initialState(): State       // must be plain JSON
+  onJoin?(state, ctx: PlayerContext): void
+  onLeave?(state, ctx: PlayerContext): void   // on mpLeave, or when a dropped seat's grace runs out
+  onCommand(state, command, ctx: PlayerContext): void
+  onTick?(state, ctx: TickContext): void
+  predict?(state, ctx: TickContext): void     // client-side stand-in for onTick when the tick does work the client can't repeat
+  entity?(state, id: EntityId): E | undefined // what the client draws for an id (player ids and e.g. 'ball' share one space)
+  lerp?(from: E, to: E, alpha: number): E     // how to blend two entities
+}): WorldDefinition  // throws TypeError: maxPlayers ≤ 0 · tickRate outside (0, 60] · sendRate above tickRate · non-JSON initialState()
+// WorldContext = { tick, now, players: PlayerId[], predicting: boolean, send(to, message), broadcast(message) }
+// PlayerContext = WorldContext & { player: PlayerId, profile } · TickContext = WorldContext & { dt }   // dt = 1 / tickRate seconds
+// functions MUTATE state in place. Messages queue and go out after the function returns (dropped if the command is rejected).
+// while the browser predicts: predicting = true, players = [your seat], profile = undefined, send/broadcast are no-ops
+
+reject(code: string, reason?: string): never  // inside onCommand: state is restored, sender gets { applied: false, code, reason }
+// any OTHER throw in onCommand → { applied: false, code: 'INTERNAL' } (logged); a throw in onTick is logged and the loop goes on
+
+multiplayerContract<W>(world: W): ContractPlugin & { world: W }
+// put the fragment in defineContract({ plugins: [fragment] }) AND pass the same object to multiplayerClient
+// adds to `shared` of every role: requests mpJoin/mpLeave/mpCommand/mpClock, events mp.state/mp.message/mp.seat/mp.closed
+//   — internal; use the client wrapper. Plus the server-only collection `mpWorlds` (deny-all to clients → FORBIDDEN)
+// world ids are 1..128 chars; player ids (principals) 1..256
+// also exports: CommandRejected, WORLDS_COLLECTION, types StateOf/CommandOf/MessageOf/ProfileOf/EntityOf<W>, CommandResult,
+//   StateFrame, WorldServerStats, ClockReading, SeatChange, WorldClosedReason, WorldRow, JoinResult, PlayerId, EntityId
+
+// /server — factory is `multiplayer`
+multiplayer<W, Ctx = unknown>(opts: {
+  world: W
+  onlyWorld: string | null  // REQUIRED. A string = the ONE world id this server hosts (any other → WRONG_WORLD before authorize); null = any id
+  authorize: (a: { joiner: ConnDescriptor; player: PlayerId; world: string; exists: boolean; ctx: Ctx }) =>
+    Awaitable<false | true | { profile }>  // REQUIRED, deny-by-default (false → FORBIDDEN). With a `profile` schema return { profile } (validated)
+  seatGraceMs?: number      // a dropped seat is held this long for a reconnect, default 30000; 0 = leave at once
+  saveEveryMs?: number      // a ticking world saves its row this often, ms, default 5000
+  stats?: boolean           // measure each world (one extra encode per frame); default false = nothing measured
+}): {
+  plugin: SuperLinePlugin   // createSuperLineServer({ collections, plugins: [mp.plugin] }) — no `collections` → throws at startup
+  worlds: {
+    get(id): Promise<WorldInfo<State> | undefined>  // the live world, else its saved row
+    list(): Promise<WorldSummary[]>                  // WorldInfo without `state`
+    delete(id): Promise<boolean>                     // the ONLY way a world ends: row deleted, seated conns get closed 'deleted'
+  }
+}
+// WorldInfo = { id, tick, state, seats: { player, profile }[], live: boolean, updatedAt, stats?: WorldServerStats }
+
+// /client
+multiplayerClient<C, R, W>(client: SuperLineClient<C, R>, fragment: { world: W }, opts?: { clockEveryMs?: number }): MultiplayerClient<W>
+// clockEveryMs: a ticking world is pinged for a clock reading this often (default 5000) — it also keeps a Durable Object awake
+interface MultiplayerClient<W> {
+  join(world: string): Promise<World<W>>  // same id again → same handle. Rejects FORBIDDEN · WORLD_FULL · WRONG_WORLD · STATE_INVALID
+  close(): void                           // closes every handle 'disconnected'; does NOT close the SuperLineClient
+}
+interface World<W> {
+  readonly id: string
+  readonly seat: PlayerId                 // your player id (the connection's principal)
+  readonly tickRate: number; readonly sendRate: number; readonly maxPlayers: number
+  readonly tick: number                   // tick of the latest server state
+  readonly state: State                   // the latest server state
+  readonly predicted: State               // state + your unconfirmed commands re-applied (+ the tick run forward); cheap to read every frame
+  at(id: EntityId): E | undefined         // what to draw NOW: your seat from the prediction (glided over one tick), others interpolated
+                                          //   a little in the past. undefined without `entity`, or when the state lacks the id
+  readonly closed: WorldCloseReason | undefined
+  serverTick(now?: number): number | undefined // estimated fractional server tick; undefined until a clock reading
+  stats(): WorldStats                     // plain numbers, cheap enough every render frame
+  send(command): Promise<CommandResult>   // { applied: true, tick } | { applied: false, code, reason? }
+  on(type: 'frame' | 'message' | 'seat' | 'rejected' | 'closed', listener): () => void
+  leave(): Promise<void>                  // closes 'left' and vacates the seat (game hears onLeave)
+}
+// events: frame StateFrame · message MessageOf<W> · seat { player, change: 'joined'|'left'|'dropped'|'resumed' }
+//   · rejected { seq, code, reason? } · closed { reason: WorldCloseReason }
+type WorldCloseReason = 'deleted' | 'replaced' | 'lost' | 'left' | 'disconnected'
+// also exports types: WorldStats, WorldServerStats, WorldEvents, MultiplayerClientOptions
+```
+
+**Commands.** In a ticking world at most one command leaves per tick: a newer `send` before the next tick resolves the waiting one `{ applied: false, code: 'SUPERSEDED' }`, so sending every render frame is fine. In a world with no tick each `send` goes out at once. `send` rejects `DISCONNECTED` while the connection is down (never queued across a reconnect) and `NOT_SEATED` on a closed handle. Each command runs on a copy of the state, so `reject()` leaves nothing behind. A command counts as confirmed when a frame shows the server handled it, not when its response arrives — the two can arrive in either order.
+
+**Close reasons.** `left` you called `world.leave()` · `disconnected` `mp.close()`, or the automatic re-join after a reconnect failed · `deleted` the host called `worlds.delete(id)` · `replaced` the same principal joined from another connection, which took the seat (this socket stays open; the handle is closed for good — don't re-join automatically) · `lost` after a Durable Object wake, nothing saved to go back to.
+
+**Seats.** A seat belongs to the connection's principal (`identify(conn)`, else the connection id) — with plugin-auth that is the user id, so a seat follows the account across reloads. A drop puts the seat away for `seatGraceMs` (others get `seat` `dropped`; the character stays; it still counts toward `maxPlayers` and keeps the world ticking); a reconnect within the grace resumes it with no `authorize` or `onJoin` (the wrapper re-joins on its own). Without `identify` every connection is its own principal, so a reconnect is a new player.
+
+**Error codes** (all `SuperLineError`, on `join` unless noted):
+
+| Code | Where |
+|---|---|
+| `FORBIDDEN` | `authorize` returned `false` (or is missing) · a client touching the `mpWorlds` collection |
+| `WRONG_WORLD` | an id other than `onlyWorld` (checked before `authorize`) |
+| `WORLD_FULL` | every seat (away seats included) is held; a seated player re-joining is still admitted |
+| `STATE_INVALID` | the saved row's state no longer fits the state schema — fix or `worlds.delete` it |
+| `VALIDATION` | `send` with a command that fails the world's `command` schema |
+| `NOT_SEATED` | `send` on a closed handle · the server's answer to a connection that no longer holds the seat |
+| `DISCONNECTED` | `send` while the connection is down · the connection closed during `authorize` · `join` after `mp.close()` |
+| `INTERNAL` | `authorize` returned a `profile` failing the profile schema |
+
+`CommandResult` codes (not thrown): your `reject(code)` codes · `INTERNAL` (onCommand threw something else) · `SUPERSEDED` (client-side, replaced before it left).
+
+**Stats.** `world.stats(): WorldStats` = `{ rttMs, clockErrorMs, renderDelayTicks, renderDelayMs, latenessMs, jitterMs, predictionLeadTicks, framesPerSecond, frameBytes, msSinceFrame, pendingCommands, commandsSent, commandsApplied, commandsRejected, commandsSuperseded, correction, server }` (`rttMs`/`clockErrorMs`/`latenessMs`/`correction` may be `undefined`; `correction` = how far the latest frame moved your predicted entity, over the numeric fields `entity` returns). `server` is `WorldServerStats | undefined` from the latest clock reply, present only when the server runs `stats: true`: `{ tickMsLast, tickMsMean, tickMsMax, ticksPerSecond, ticksDropped, frameBytes, framesSent, seated, away, saveMs }` (mean/max/rate over the last completed one-second window; `ticksDropped` = catch-up ticks skipped after the loop fell more than 5 behind). The kit returns the same as `stats` from `worlds.get`/`worlds.list`. Pass `clockEveryMs: 1000` to refresh `server` about once a second. On deployed Cloudflare Workers `performance.now()` advances only on I/O, so tick (and save) durations read `0`; `wrangler dev` measures them.
+
+**Saving.** Each world is one row in `mpWorlds` (state, tick, seats with profiles), written on join, leave/grace expiry, every `saveEveryMs` while ticking, and after every applied command in a world with no tick. A crash can lose up to one save interval of a ticking world. On the first join after a restart the world loads from its row with every seat away. A row is capped at 2 MB on Durable Object SQLite; a failed save is logged and the world keeps running from memory.
+
+**On Cloudflare.** One Durable Object per world, reached by name, with `onlyWorld: ctx.id.name`; route only the socket path to the object (every request wakes it). A world with no tick hibernates between commands; on a wake the plugin reloads each world from its row and gives surviving connections their seats back without `onJoin`, with one fresh frame (no saved seat → `closed` `lost`).
+
+**Limits.** Every player gets the same whole state at the send rate — no deltas, no per-player views, so tens of players rather than hundreds, and no per-player secrets in the state (player ids are visible to all; send private data as a `message` to one player). A world lives on one node (no cluster routing; one kit — one world definition — per server). No physics engine, matchmaking, lockstep, spectators or lag compensation. The client imports no rendering engine.
+
 ## Contract plugins (compile-time contract merge)
 
 `defineContract({ plugins: [...] })` merges each plugin's fragment INTO the contract by plain intersection, so `RowOf` / `client.collection` / per-role `Requests` all infer from the single materialized contract with zero type-threading. Existing no-plugin callers are untouched (the overload is identity).

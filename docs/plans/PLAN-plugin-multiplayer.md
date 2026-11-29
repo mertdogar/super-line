@@ -830,3 +830,11 @@ cd examples/game-arena && pnpm dev --var MAX_PLAYERS:100   # terminal 1
 for p in 10 50 100; do pnpm bench --players $p --duration 30 --ramp 10 --json bench-$p.json; done   # terminal 2
 pnpm bench --players 10 --duration 30 --ramp 10 --delay 150 --json bench-10-delay150.json
 ```
+
+## Graduation — 2026-11-29
+
+The package is no longer private: version 0.1.0, with a LICENSE and publish fields. Statements above that call it
+private describe the build phase. Public docs: `docs/how-to/plugin-multiplayer.md`,
+`docs/how-to/multiplayer-on-cloudflare.md`, `docs/how-to/multiplayer-measure-and-tune.md`,
+`docs/tutorials/build-a-multiplayer-game.md`, `docs/concepts/server-ticked-worlds.md`, and the section in each of
+the four `skills/super-line/` files.

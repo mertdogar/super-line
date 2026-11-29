@@ -296,7 +296,7 @@ srv.implement({
 })
 ```
 
-Latency-critical data between clients that the server shouldn't carry at all (controller input, cursor streams between devices) is a different tool: direct WebRTC links with `@super-line/plugin-peer` — see **Phone as a game controller** below. The server then authorizes who may link but never sees or validates the messages.
+Latency-critical data between clients that the server shouldn't carry at all (controller input, cursor streams between devices) is a different tool: direct WebRTC links with `@super-line/plugin-peer` — see **Phone as a game controller** below. The server then authorizes who may link but never sees or validates the messages. A real-time game the server must referee (positions, collisions, a shared ball) is the opposite case: server-ticked worlds with `@super-line/plugin-multiplayer` — see **A server-ticked game world** below.
 
 ## Cluster event bus (cluster coordination)
 
@@ -878,6 +878,181 @@ room.onClose((reason) => showJoinAgain(reason)) // 'ended' | 'kicked' | 'refused
 - **Re-join is automatic** after a reconnect or when the phone's page becomes visible again (`room.state === 'rejoining'`, then `'active'`); a link that failed before it ever opened needs the "Join again" button (`room.leave()` then `peers.join(key)`, or reload).
 - **Same Wi-Fi usually just works with STUN.** Guest/venue Wi-Fi with client isolation, or a phone on cellular, needs TURN in `iceServers`. There is no fallback through the server: such a pair shows `link: 'failed'`.
 - Runnable: `examples/peer-controller`.
+
+## A server-ticked game world (`@super-line/plugin-multiplayer`)
+
+The server referees: it owns one JSON state per world, runs the game's functions on a fixed tick and sends the whole state to every seated player. The browser predicts its own player and interpolates everyone else. Use it when cheating or disagreement matters (positions, collisions, a shared ball); for referee-free low-latency input use `plugin-peer` above, and for turn-based or low-rate state plain requests + a row collection.
+
+```ts
+// world.ts — imported by the server AND the browser. Schemas: any Standard Schema with a sync validator.
+import * as z from 'zod'
+import { defineWorld, reject } from '@super-line/plugin-multiplayer'
+
+const player = z.object({ name: z.string(), x: z.number(), y: z.number(), ix: z.number(), iy: z.number() })
+
+export const arena = defineWorld({
+  state: z.object({ players: z.record(z.string(), player) }), // keep it SMALL and secret-free: every player gets all of it
+  command: z.object({ x: z.number().min(-1).max(1), y: z.number().min(-1).max(1) }),
+  profile: z.object({ name: z.string().max(64) }),             // what authorize hands the game per seat
+  tickRate: 30, // ticks a second (≤ 60); omit → the world only reacts to commands
+  sendRate: 10, // frames a second (≤ tickRate)
+  maxPlayers: 10,
+
+  initialState: () => ({ players: {} }),
+  onJoin(s, { player: id, profile }) {
+    s.players[id] = { name: profile.name, x: 3, y: 3, ix: 0, iy: 0 } // mutate in place
+  },
+  onLeave(s, { player: id }) {
+    delete s.players[id]
+  },
+  onCommand(s, input, { player: id }) {
+    const me = s.players[id]
+    if (!me) reject('NO_PLAYER') // state restored, sender gets { applied: false, code: 'NO_PLAYER' }
+    Object.assign(me, { ix: input.x, iy: input.y })
+  },
+  onTick(s, { dt }) {
+    // the browser re-runs this (and onCommand) to predict: deterministic, no server-only knowledge
+    for (const p of Object.values(s.players)) {
+      p.x += p.ix * 7 * dt
+      p.y += p.iy * 7 * dt
+    }
+  },
+
+  entity: (s, id): { x: number; y: number } | undefined => {
+    const p = s.players[id]
+    return p && { x: p.x, y: p.y }
+  },
+  lerp: (a, b, t) => ({ x: a.x + (b.x - a.x) * t, y: a.y + (b.y - a.y) * t }),
+})
+```
+
+```ts
+// contract.ts
+import { defineContract } from '@super-line/core'
+import { authContract } from '@super-line/plugin-auth'
+import { multiplayerContract } from '@super-line/plugin-multiplayer'
+import { arena } from './world.js'
+
+export const arenaContract = multiplayerContract(arena) // pass THIS object to multiplayerClient too
+export const contract = defineContract({ roles: { user: {} }, plugins: [authContract(), arenaContract] })
+```
+
+```ts
+// server.ts — Node: one process hosts any number of worlds (onlyWorld: null)
+import { createServer } from 'node:http'
+import { createSuperLineServer } from '@super-line/server'
+import { webSocketServerTransport } from '@super-line/transport-websocket'
+import { sqliteCollections } from '@super-line/collections-sqlite'
+import { auth } from '@super-line/plugin-auth/server'
+import { multiplayer } from '@super-line/plugin-multiplayer/server'
+import { arena } from './world.js'
+import { contract } from './contract.js'
+
+const collections = sqliteCollections({ file: 'game.db', collections: contract.collections }) // REQUIRED: each world is a row
+const authKit = auth({ contract, collections, defaultRoles: ['user'] })
+const mp = multiplayer({
+  world: arena,
+  onlyWorld: null,
+  authorize: async ({ joiner }) => { // REQUIRED, deny-by-default
+    if (!joiner.userId) return false   // guests can't take a seat
+    const user = await authKit.users.get(joiner.userId)
+    return user && !user.deletedAt ? { profile: { name: user.displayName } } : false
+  },
+})
+
+const server = createServer()
+createSuperLineServer(contract, {
+  transports: [webSocketServerTransport({ server })],
+  nodeKey: 'game-1', // plugin-auth requires a stable one
+  collections,
+  authenticate: authKit.authenticate,
+  identify: authKit.identify, // principal = user id → the seat follows the account across reloads
+  plugins: [authKit.plugin, mp.plugin],
+})
+server.listen(8080)
+```
+
+```ts
+// worker.ts — Cloudflare: one Durable Object per world, reached by name
+import { cloudflareCollections } from '@super-line/collections-cloudflare'
+import { createDurableNode, routeToNode } from '@super-line/transport-cloudflare'
+
+export class WorldNode extends createDurableNode((ctx, _env: Env, base) => {
+  const name = ctx.id.name
+  if (name === undefined) throw new Error('WorldNode must be reached by name')
+  const collections = cloudflareCollections(ctx.storage, contract.collections)
+  const authKit = auth({ contract, collections, defaultRoles: ['user'] }) // accounts then belong to this world's object
+  const mp = multiplayer({
+    world: arena,
+    onlyWorld: name, // a socket can only reach its own world; any other id → WRONG_WORLD
+    authorize: async ({ joiner }) => {
+      if (!joiner.userId) return false
+      const user = await authKit.users.get(joiner.userId)
+      return user && !user.deletedAt ? { profile: { name: user.displayName } } : false
+    },
+  })
+  return createSuperLineServer(contract, {
+    ...base,
+    collections,
+    authenticate: authKit.authenticate,
+    identify: authKit.identify,
+    plugins: [authKit.plugin, mp.plugin],
+  })
+}) {}
+
+export default {
+  fetch: (request, env) => {
+    const url = new URL(request.url)
+    const world = url.searchParams.get('world')
+    // route ONLY the socket path to the object: every request wakes it
+    if (url.pathname !== '/ws' || !world) return new Response('Not found', { status: 404 })
+    return routeToNode(request, env.WORLDS, { name: () => world })
+  },
+} satisfies ExportedHandler<Env>
+```
+
+```ts
+// main.ts (browser) — one multiplayerClient per signed-in super-line client
+import { multiplayerClient } from '@super-line/plugin-multiplayer/client'
+import type { MultiplayerClient, World } from '@super-line/plugin-multiplayer/client'
+import type { SuperLineClient } from '@super-line/client'
+
+let mp: MultiplayerClient<typeof arena> | undefined
+let world: World<typeof arena> | undefined
+
+async function onAuthed(client: SuperLineClient<typeof contract, 'user'>) { // plugin-auth replaces the client on every sign-in/out
+  mp?.close()
+  mp = multiplayerClient(client, arenaContract)
+  world = await mp.join('lobby') // FORBIDDEN | WORLD_FULL | WRONG_WORLD | STATE_INVALID on failure
+  world.on('closed', ({ reason }) => {
+    world = undefined
+    // 'replaced' = another tab of this account took the seat: tell the user, do NOT re-join automatically
+    if (reason !== 'left') showNotice(reason)
+  })
+}
+
+function renderFrame(input: { x: number; y: number }) {
+  const w = world
+  if (!w) return
+  void w.send(input).catch(() => {}) // at most one leaves per tick; rejects DISCONNECTED while offline
+  for (const id of Object.keys(w.state.players)) {
+    const at = w.at(id) // your seat: predicted · others: interpolated slightly in the past
+    if (at) draw(id, at, id === w.seat)
+  }
+  requestAnimationFrame(() => renderFrame(readStick()))
+}
+
+signOutButton.onclick = async () => {
+  await world?.leave() // else the character lingers for seatGraceMs (30 s) after the socket drops
+  await auth.signOut()
+}
+```
+
+- **The server is the referee.** Clients only send commands; the server validates each against `command`, runs `onCommand` on a copy and sends the result in the next frame. A command is confirmed by a frame's acks, not by the `send` response — the two arrive in either order.
+- **Seats survive a drop.** A dropped player's seat is held `seatGraceMs` (default 30 s; still counts toward `maxPlayers`), and the wrapper re-joins on its own after a reconnect, skipping `authorize` and `onJoin`. The game hears `onLeave` only when the grace runs out or the player calls `leave()`.
+- **One world, one node.** Every player of a world must reach the same process (or Durable Object name) — there is no cluster fan-out. One `multiplayer(...)` kit per server. End a world with `mp.worlds.delete(id)`; seated clients get `closed` `deleted`.
+- **Profiling.** `multiplayer({ ..., stats: true })` + `multiplayerClient(client, arenaContract, { clockEveryMs: 1000 })` → `world.stats()` (network, prediction, command counters, `server` tick/frame numbers) cheap enough to render every frame. On deployed Workers tick/save durations read `0`; measure them under `wrangler dev`.
+- Runnable: `examples/game-arena` (PlayCanvas arena on a Durable Object per world, with plugin-auth, a profiling card, simulated delay and a bot runner).
 
 ## Author a plugin · compose a library
 

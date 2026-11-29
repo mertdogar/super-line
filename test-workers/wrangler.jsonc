@@ -14,7 +14,8 @@
       { "name": "STORE", "class_name": "StoreNode" },
       { "name": "AUTH", "class_name": "AuthNode" },
       { "name": "SQL_SOURCE", "class_name": "SqlSourceNode" },
-      { "name": "ROWS", "class_name": "RowsNode" }
+      { "name": "ROWS", "class_name": "RowsNode" },
+      { "name": "WORLDS", "class_name": "WorldNode" }
     ]
   },
   "migrations": [
@@ -24,6 +25,7 @@
     { "tag": "v4", "new_sqlite_classes": ["StoreNode"] },
     { "tag": "v5", "new_sqlite_classes": ["AuthNode"] },
     { "tag": "v6", "new_sqlite_classes": ["SqlSourceNode"] },
-    { "tag": "v7", "new_sqlite_classes": ["RowsNode"] }
+    { "tag": "v7", "new_sqlite_classes": ["RowsNode"] },
+    { "tag": "v8", "new_sqlite_classes": ["WorldNode"] }
   ]
 }

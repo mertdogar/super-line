@@ -2,6 +2,7 @@ import { defineContract } from '@super-line/core'
 import type { ClientTransport, RawConn } from '@super-line/core'
 import { authContract } from '@super-line/plugin-auth'
 import { remoteRowsCollection } from '@super-line/collections-cloudflare/contract'
+import { defineWorld, multiplayerContract } from '@super-line/plugin-multiplayer'
 import * as z from 'zod'
 
 // The app the hibernation tests run: one topic, and requests to publish on it, to flip a lock the
@@ -39,6 +40,31 @@ export const rowsContract = defineContract({
   roles: { user: { clientToServer: { ping: { input: z.void(), output: z.null() } } } },
   plugins: [remoteRowsCollection('storeRows')],
 })
+
+/** A world that counts its ticks (20/s unless `tickRate` is 0), a command adds; `onJoin` reports each fresh seat to the host. */
+export const counterWorld = (joined: (player: string) => void, tickRate: number | undefined = 20) =>
+  defineWorld({
+    state: z.object({ players: z.array(z.string()), ticks: z.number(), n: z.number() }),
+    command: z.object({ add: z.number() }),
+    maxPlayers: 4,
+    ...(tickRate ? { tickRate, sendRate: 10 } : {}),
+    initialState: () => ({ players: [] as string[], ticks: 0, n: 0 }),
+    onJoin(state, { player }) {
+      joined(player)
+      state.players.push(player)
+    },
+    onLeave(state, { player }) {
+      state.players = state.players.filter((p) => p !== player)
+    },
+    onCommand(state, command) {
+      state.n += command.add
+    },
+    onTick(state) {
+      state.ticks++
+    },
+  })
+
+export const worldContract = defineContract({ roles: { user: {} }, plugins: [multiplayerContract(counterWorld(() => {}))] })
 
 const enc = new TextEncoder()
 

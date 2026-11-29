@@ -1,12 +1,14 @@
+import { AsyncLocalStorage } from 'node:async_hooks'
 import { DurableObject } from 'cloudflare:workers'
 import { INSPECTOR_SUBPROTOCOL, SuperLineError, type AuthOutcome, type Handshake } from '@super-line/core'
-import { cloudflareServerTransport, createDurableNode } from '@super-line/transport-cloudflare'
+import { cloudflareServerTransport, createDurableNode, routeToNode } from '@super-line/transport-cloudflare'
 import { composeCollections, createSuperLineServer } from '@super-line/server'
 import { cloudflareCollections, remoteRows, syncedSql } from '@super-line/collections-cloudflare'
 import type { QueryOptions, RemotePush, Statement } from '@super-line/collections-cloudflare'
 import { crdtCloudflareCollections } from '@super-line/collections-crdt-cloudflare'
 import { auth } from '@super-line/plugin-auth/server'
-import { appContract, authApp, rowsContract } from './app.js'
+import { multiplayer } from '@super-line/plugin-multiplayer/server'
+import { appContract, authApp, counterWorld, rowsContract, worldContract } from './app.js'
 
 // Smoke Durable Object for the workers lane. Counts its own constructions in SQLite so a test can
 // prove the constructor reran after eviction while the hibernated socket stayed open.
@@ -216,7 +218,70 @@ export class RowsNode extends createDurableNode((ctx, env, base) => {
   }
 }
 
+// workerd will not evict an object with a pending timer, and a ticking world always has one. `freeze()` clears the
+// world's timers (what an eviction does to them) so `evictDurableObject` can tear the instance down mid-game. Only
+// timers started inside a WorldNode are tracked: each node runs its server and every event inside `worldTimers`.
+const worldTimers = new AsyncLocalStorage<Set<ReturnType<typeof setTimeout>>>()
+const platformSetTimeout = globalThis.setTimeout
+globalThis.setTimeout = ((fn: (...args: unknown[]) => void, ms?: number, ...args: unknown[]) => {
+  const timers = worldTimers.getStore()
+  if (!timers) return platformSetTimeout(fn, ms, ...args)
+  const handle = platformSetTimeout(() => {
+    timers.delete(handle)
+    fn(...args)
+  }, ms)
+  timers.add(handle)
+  return handle
+}) as typeof setTimeout
+
+// One game world per object, reached by name at `/mp/<world>`; a name starting `still-` has no tick. Records every
+// construction with the name it saw, and every `onJoin`, in its own SQLite.
+export class WorldNode extends createDurableNode((ctx, _env, base) => {
+  const sql = ctx.storage.sql
+  sql.exec('CREATE TABLE IF NOT EXISTS mp_boots (n INTEGER PRIMARY KEY AUTOINCREMENT, name TEXT)')
+  sql.exec('CREATE TABLE IF NOT EXISTS mp_joins (player TEXT NOT NULL)')
+  sql.exec('INSERT INTO mp_boots (name) VALUES (?)', ctx.id.name ?? null)
+  const name = ctx.id.name
+  if (name === undefined) throw new Error('WorldNode must be reached by name')
+  const timers = new Set<ReturnType<typeof setTimeout>>()
+  const mp = multiplayer({
+    world: counterWorld((player) => sql.exec('INSERT INTO mp_joins (player) VALUES (?)', player), name.startsWith('still-') ? 0 : 20),
+    onlyWorld: name,
+    authorize: () => true,
+    saveEveryMs: 1_000,
+  })
+  const srv = worldTimers.run(timers, () =>
+    createSuperLineServer(worldContract, {
+      ...base,
+      collections: cloudflareCollections(ctx.storage, worldContract.collections),
+      authenticate: (h) => ({ role: 'user' as const, ctx: { user: h.query.user ?? 'anon' } }),
+      identify: (conn) => (conn.ctx as { user: string }).user,
+      plugins: [mp.plugin],
+    }),
+  )
+  return Object.assign(srv, { timers })
+}) {
+  override fetch(request: Request): Promise<Response> {
+    return worldTimers.run(this.server.timers, () => this.transport.fetch(request))
+  }
+  override webSocketMessage(ws: WebSocket, message: string | ArrayBuffer): void {
+    worldTimers.run(this.server.timers, () => this.transport.webSocketMessage(ws, message))
+  }
+  override webSocketClose(ws: WebSocket, code: number, reason: string): void {
+    worldTimers.run(this.server.timers, () => this.transport.webSocketClose(ws, code, reason))
+  }
+  freeze(): number {
+    const n = this.server.timers.size
+    for (const t of this.server.timers) clearTimeout(t)
+    this.server.timers.clear()
+    return n
+  }
+}
+
 export default {
-  fetch: (request: Request, env: Cloudflare.Env) =>
-    env.SMOKE.get(env.SMOKE.idFromName('smoke')).fetch(request),
+  fetch: (request: Request, env: Cloudflare.Env) => {
+    const world = /^\/mp\/([^/]+)$/.exec(new URL(request.url).pathname)?.[1]
+    if (world) return routeToNode(request, env.WORLDS, { name: () => decodeURIComponent(world) })
+    return env.SMOKE.get(env.SMOKE.idFromName('smoke')).fetch(request)
+  },
 }

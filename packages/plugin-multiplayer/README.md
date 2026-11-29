@@ -136,6 +136,7 @@ The server kit's options:
 | `authorize` | required. `({ joiner, player, world, exists, ctx }) => false \| true \| { profile }`, may be async. Deny-by-default: `false`, a throw or a missing hook refuses the join. When the world has a `profile` schema, return `{ profile }`; it is validated and reaches the game as `ctx.profile`. `exists` is whether the world has been created. |
 | `seatGraceMs` | how long a dropped player's seat is held, default 30 000; `0` leaves at once |
 | `saveEveryMs` | how often a ticking world saves, default 5 000 |
+| `stats` | measure each world, default `false`. See [Stats](#stats). |
 
 The kit also has `worlds.get(id)`, `worlds.list()` and `worlds.delete(id)`. Deleting is the only way a world ends:
 the row goes, and every seated client gets `closed` with `deleted`.
@@ -157,6 +158,57 @@ order.
 
 While seated in a ticking world the client sends a clock request every 5 s (`clockEveryMs`). It feeds
 `serverTick()` and, on Cloudflare, is a real message to the world's object. A world with no tick is never pinged.
+
+## Stats
+
+Both halves measure what the plugin does, for a profiling overlay or a load run.
+
+**Client.** `world.stats()` returns plain numbers and is cheap enough to call every render frame: the counters
+and rolling values are kept where frames, commands and clock replies already arrive, and a frame arriving computes
+nothing for stats. Two numbers are worked out on the first `stats()` read after a frame, and only then: the frame
+size, which re-encodes the latest frame as JSON, and `correction`, which needs the prediction from the new frame.
+That is the prediction the next render reads anyway (`world.at(world.seat)` or `world.predicted`), so a page that
+draws its own player pays nothing extra; a client that never predicts, such as a headless bot, never pays for it.
+
+| Field | Unit | Meaning |
+| --- | --- | --- |
+| `rttMs` | ms | smoothed round trip of the join and clock requests; undefined until one returns |
+| `clockErrorMs` | ms | how far clock readings land from the client's estimate of the server clock, smoothed |
+| `renderDelayTicks`, `renderDelayMs` | ticks, ms | how far behind the server clock other entities are drawn |
+| `latenessMs`, `jitterMs` | ms | how late frames arrive against the clock, and how much that varies |
+| `predictionLeadTicks` | ticks | how far ahead of the latest frame the prediction runs |
+| `framesPerSecond` | per second | state frames received over about the last second |
+| `frameBytes` | bytes | the latest frame's size on the wire with the default JSON serializer |
+| `msSinceFrame` | ms | time since the latest frame arrived |
+| `pendingCommands` | count | sent and not yet shown in a frame, rejected or failed |
+| `commandsSent`, `commandsApplied`, `commandsRejected`, `commandsSuperseded` | count | since the handle opened |
+| `correction` | state units | how far the latest frame moved your predicted entity: the straight-line distance over the numeric fields `entity` returns, between the last prediction made from the previous frame and the first made from the new one. It keeps its last value when nothing predicted between two frames, and is undefined without `entity` or before a comparison |
+| `server` | | the server's numbers from the latest clock reply, or undefined |
+
+**Server.** With `multiplayer({ ..., stats: true })` each world records the numbers below. They ride in every
+clock reply, so a client sees them as `world.stats().server`, and the kit returns them as `stats` from
+`worlds.get` and `worlds.list` for a live world. With `stats` off nothing is measured and the clock reply carries
+only `tick`, `ms` and `epoch`. The type is `WorldServerStats`.
+
+| Field | Unit | Meaning |
+| --- | --- | --- |
+| `tickMsLast` | ms | the latest tick: `onTick` and sending the messages it queued, not the frame |
+| `tickMsMean`, `tickMsMax` | ms | over the last completed one-second window |
+| `ticksPerSecond` | per second | ticks run in that window |
+| `ticksDropped` | ticks | catch-up ticks skipped because the loop fell more than 5 behind, since the world loaded |
+| `frameBytes` | bytes | the latest state frame, encoded once more with the server's serializer, as it goes on the wire |
+| `framesSent` | count | state frames sent since the world loaded |
+| `seated`, `away` | count | seats held by a connection, and seats held for a dropped player |
+| `saveMs` | ms | the latest save |
+
+Measuring a frame costs one extra encode per send, which is why `stats` is off by default. Durations use
+`performance.now()`. On deployed Cloudflare Workers, `performance.now()` and `Date.now()` only advance after I/O,
+so a tick that does no I/O reads `0` there; `wrangler dev` advances them normally. Use Cloudflare's CPU profiling
+for production tick cost. A save writes to the object's SQLite, and may read `0` for the same reason.
+
+To refresh the server's numbers about once a second, ping faster:
+`multiplayerClient(client, arenaContract, { clockEveryMs: 1000 })`. `WorldStats` and `WorldServerStats` are both
+exported from `/client`.
 
 ## Seats
 

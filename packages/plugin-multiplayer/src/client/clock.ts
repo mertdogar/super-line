@@ -1,6 +1,7 @@
 /*
  * Ported from Tickflare (https://github.com/Giamme/tickflare), src/client/clock.ts at commit 2dc0fa0.
- * Changes: epochs are strings, a lower tick on the same epoch starts over, and the epoch is readable.
+ * Changes: epochs are strings, a lower tick on the same epoch starts over, the epoch is readable, and it keeps how
+ * far readings land from its estimate.
  *
  * MIT License
  *
@@ -40,12 +41,18 @@ export class ServerClock {
   #base = 0
   #stopped: number | undefined
   #rtt: number | undefined
+  #error: number | undefined
 
   static readonly SMOOTHING = 0.25
 
   /** The smoothed round trip to the server, in milliseconds. Undefined until one has been measured. */
   get rtt(): number | undefined {
     return this.#rtt
+  }
+
+  /** How far readings of one epoch land from the estimate, smoothed, in milliseconds. Undefined until two have arrived. */
+  get error(): number | undefined {
+    return this.#error
   }
 
   get epoch(): string | undefined {
@@ -76,6 +83,8 @@ export class ServerClock {
       return
     }
     const expected = this.#baseAt + ((tick - this.#base) * 1000) / tickRate
+    const off = Math.abs(at - expected)
+    this.#error = this.#error === undefined ? off : this.#error + (off - this.#error) / 8
     this.#base = tick
     this.#baseAt = expected + (at - expected) * ServerClock.SMOOTHING
   }

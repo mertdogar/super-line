@@ -82,6 +82,11 @@ export class Predictor {
     return this.#pending.map((p) => p.seq)
   }
 
+  /** How many commands are still waiting for a frame that shows them. */
+  get pendingCount(): number {
+    return this.#pending.length
+  }
+
   /** A command went out. */
   sent(seq: number, command: unknown, now = localNow()): void {
     const clock = this.#source.serverTick(now)
@@ -121,6 +126,11 @@ export class Predictor {
   clear(): void {
     this.#pending = []
     this.#version++
+  }
+
+  /** The last prediction made and the server state it started from; reading it computes nothing. */
+  get made(): { readonly base: unknown; readonly state: unknown } | undefined {
+    return this.#made
   }
 
   /** The predicted state at `now`. The same object until a frame, a command or the tick changes it. */

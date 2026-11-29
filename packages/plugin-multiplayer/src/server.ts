@@ -2,9 +2,11 @@ import { getLogger } from '@logtape/logtape'
 import { SuperLineError, validateSync } from '@super-line/core'
 import type { ConnDescriptor } from '@super-line/core'
 import type { Conn, PluginContext, ServerCollectionHandle, SuperLinePlugin } from '@super-line/server'
+import { encodedBytes } from './bytes.js'
 import { CommandRejected, WORLDS_COLLECTION } from './index.js'
 import type {
   AnyWorld,
+  ClockReading,
   CommandResult,
   JoinResult,
   MultiplayerSurface,
@@ -15,6 +17,7 @@ import type {
   StateOf,
   WorldContext,
   WorldRow,
+  WorldServerStats,
 } from './index.js'
 
 type Awaitable<T> = T | Promise<T>
@@ -43,6 +46,11 @@ export interface MultiplayerServerOptions<W extends AnyWorld, Ctx> {
   seatGraceMs?: number
   /** How often a ticking world saves its row, counted in ticks. Default 5 000. */
   saveEveryMs?: number
+  /**
+   * Measure each world: tick and save durations, tick rate, frame size and counts. The numbers ride in every
+   * `mpClock` response and in `worlds.get` / `worlds.list`. Default `false`: nothing is measured.
+   */
+  stats?: boolean
 }
 
 export interface WorldInfo<State> {
@@ -53,6 +61,8 @@ export interface WorldInfo<State> {
   /** Loaded and holding a seat on this node. */
   live: boolean
   updatedAt: number
+  /** A live world's numbers, when the kit runs with `stats: true`. */
+  stats?: WorldServerStats
 }
 
 export type WorldSummary = Omit<WorldInfo<unknown>, 'state'>
@@ -95,6 +105,11 @@ interface World {
   saving?: Promise<void>
   queued?: Promise<void>
   deleted?: boolean
+  meter: Meter | undefined
+}
+
+interface Meter extends Omit<WorldServerStats, 'seated' | 'away'> {
+  window: { since: number; ticks: number; sum: number; max: number }
 }
 
 type Outbox = Array<{ to: PlayerId | null; message: unknown }>
@@ -134,13 +149,50 @@ export function multiplayer<W extends AnyWorld, Ctx = unknown>(
     return sl
   }
 
+  const newMeter = (): Meter | undefined =>
+    opts.stats
+      ? {
+          tickMsLast: 0,
+          tickMsMean: 0,
+          tickMsMax: 0,
+          ticksPerSecond: 0,
+          ticksDropped: 0,
+          frameBytes: 0,
+          framesSent: 0,
+          saveMs: 0,
+          window: { since: Date.now(), ticks: 0, sum: 0, max: 0 },
+        }
+      : undefined
+
+  const statsOf = (w: World, m: Meter): WorldServerStats => {
+    let seated = 0
+    for (const seat of w.seats.values()) if (seat.conn) seated++
+    const { window: _window, ...numbers } = m
+    return { ...numbers, seated, away: w.seats.size - seated }
+  }
+
+  const closeWindow = (m: Meter, now: number): void => {
+    const win = m.window
+    const elapsed = now - win.since
+    if (elapsed < 1000) return
+    m.ticksPerSecond = (win.ticks * 1000) / elapsed
+    m.tickMsMean = win.ticks ? win.sum / win.ticks : 0
+    m.tickMsMax = win.max
+    m.window = { since: now, ticks: 0, sum: 0, max: 0 }
+  }
+
   const rows = (): ServerCollectionHandle<WorldRow> =>
     context().collection(WORLDS_COLLECTION) as ServerCollectionHandle<WorldRow>
 
   const dueAt = (c: Clock, n: number): number => c.at + (n - c.tick) * period
 
-  const reading = (w: World): { tick: number; ms?: number; epoch?: string } =>
-    w.clock ? { tick: w.tick, ms: Math.round(Date.now() - dueAt(w.clock, w.tick)), epoch: w.clock.epoch } : { tick: w.tick }
+  const reading = (w: World): ClockReading => {
+    const r: ClockReading = w.clock
+      ? { tick: w.tick, ms: Math.round(Date.now() - dueAt(w.clock, w.tick)), epoch: w.clock.epoch }
+      : { tick: w.tick }
+    if (w.meter) r.stats = statsOf(w, w.meter)
+    return r
+  }
 
   const frameOf = (w: World): StateFrame<unknown> => ({ world: w.id, ...reading(w), acks: { ...w.acks }, state: w.state })
 
@@ -171,7 +223,13 @@ export function multiplayer<W extends AnyWorld, Ctx = unknown>(
     }
   }
 
-  const sendFrame = (w: World): void => context().room(roomOf(w.id)).broadcast('mp.state', frameOf(w))
+  const sendFrame = (w: World): void => {
+    const frame = frameOf(w)
+    context().room(roomOf(w.id)).broadcast('mp.state', frame)
+    if (!w.meter) return
+    w.meter.frameBytes = encodedBytes(context().serializer.encode({ t: 'evt', e: 'mp.state', d: frame }))
+    w.meter.framesSent++
+  }
 
   const write = async (w: World): Promise<void> => {
     if (w.deleted || disposed) return
@@ -182,6 +240,7 @@ export function multiplayer<W extends AnyWorld, Ctx = unknown>(
       seats: seatsOf(w),
       updatedAt: Date.now(),
     }
+    const started = performance.now()
     try {
       if (w.persisted) await rows().update(row)
       else {
@@ -192,6 +251,7 @@ export function multiplayer<W extends AnyWorld, Ctx = unknown>(
     } catch (error) {
       log.error('Saving world {world} failed; it keeps running from memory: {error}', { world: w.id, error })
     }
+    if (w.meter) w.meter.saveMs = performance.now() - started
   }
 
   const save = (w: World): Promise<void> => {
@@ -206,6 +266,7 @@ export function multiplayer<W extends AnyWorld, Ctx = unknown>(
   }
 
   const runTick = (w: World): void => {
+    const started = w.meter ? performance.now() : 0
     w.tick++
     const outbox: Outbox = []
     try {
@@ -214,6 +275,13 @@ export function multiplayer<W extends AnyWorld, Ctx = unknown>(
       log.error('onTick threw in world {world} at tick {tick}: {error}', { world: w.id, tick: w.tick, error })
     }
     flush(w, outbox)
+    const m = w.meter
+    if (!m) return
+    const ms = performance.now() - started
+    m.tickMsLast = ms
+    m.window.ticks++
+    m.window.sum += ms
+    m.window.max = Math.max(m.window.max, ms)
   }
 
   const arm = (w: World, c: Clock): void => {
@@ -228,7 +296,11 @@ export function multiplayer<W extends AnyWorld, Ctx = unknown>(
     const due = Math.floor((now - c.at) / period + 1e-6) - (w.tick - c.tick)
     const before = w.tick
     for (let i = 0; i < Math.min(due, MAX_CATCH_UP); i++) runTick(w)
-    if (due > MAX_CATCH_UP) Object.assign(c, { at: now, tick: w.tick, epoch: newEpoch() })
+    if (due > MAX_CATCH_UP) {
+      Object.assign(c, { at: now, tick: w.tick, epoch: newEpoch() })
+      if (w.meter) w.meter.ticksDropped += due - MAX_CATCH_UP
+    }
+    if (w.meter) closeWindow(w.meter, now)
     if (crossed(before, w.tick, sendRate)) sendFrame(w)
     if (crossed(before, w.tick, 1000 / saveEveryMs)) void save(w)
     arm(w, c)
@@ -237,6 +309,7 @@ export function multiplayer<W extends AnyWorld, Ctx = unknown>(
   const startClock = (w: World): void => {
     if (!tickRate || w.clock) return
     w.clock = { at: Date.now(), tick: w.tick, epoch: newEpoch() }
+    if (w.meter) w.meter.window = { since: w.clock.at, ticks: 0, sum: 0, max: 0 }
     arm(w, w.clock)
   }
 
@@ -279,7 +352,16 @@ export function multiplayer<W extends AnyWorld, Ctx = unknown>(
       log.error('World {world} has a saved state that fails the state schema: {error}', { world: row.id, error })
       throw new SuperLineError('STATE_INVALID', `The saved state of world '${row.id}' no longer fits the world's schema`)
     }
-    const w: World = { id: row.id, state, tick: row.tick, seats: new Map(), acks: {}, persisted: true, updatedAt: row.updatedAt }
+    const w: World = {
+      id: row.id,
+      state,
+      tick: row.tick,
+      seats: new Map(),
+      acks: {},
+      persisted: true,
+      updatedAt: row.updatedAt,
+      meter: newMeter(),
+    }
     for (const { player, profile } of row.seats) {
       const seat: Seat = { profile }
       w.seats.set(player, seat)
@@ -422,7 +504,16 @@ export function multiplayer<W extends AnyWorld, Ctx = unknown>(
       if (!w)
         worlds.set(
           id,
-          (w = { id, state: game.initialState(), tick: 0, seats: new Map(), acks: {}, persisted: false, updatedAt: 0 }),
+          (w = {
+            id,
+            state: game.initialState(),
+            tick: 0,
+            seats: new Map(),
+            acks: {},
+            persisted: false,
+            updatedAt: 0,
+            meter: newMeter(),
+          }),
         )
       const raced = w.seats.get(player)
       if (raced) return await joinAgain(w, player, raced, conn)
@@ -492,6 +583,7 @@ export function multiplayer<W extends AnyWorld, Ctx = unknown>(
     seats: seatsOf(w),
     live: true,
     updatedAt: w.updatedAt,
+    ...(w.meter ? { stats: statsOf(w, w.meter) } : {}),
   })
 
   const isLive = (w: World | undefined): w is World => w !== undefined && w.seats.size > 0

@@ -1,5 +1,6 @@
 import { getLogger } from '@logtape/logtape'
 import { SuperLineError } from '@super-line/core'
+import { encodedBytes } from './bytes.js'
 import type { Contract, RoleOf } from '@super-line/core'
 import type { SuperLineClient } from '@super-line/client'
 import { BufferedInterpolator, Glide } from './client/buffered.js'
@@ -7,6 +8,7 @@ import { localNow, ServerClock } from './client/clock.js'
 import { Predictor } from './client/predict.js'
 import type {
   AnyWorld,
+  ClockReading,
   CommandOf,
   CommandResult,
   EntityId,
@@ -18,7 +20,10 @@ import type {
   StateFrame,
   StateOf,
   WorldClosedReason,
+  WorldServerStats,
 } from './index.js'
+
+export type { WorldServerStats } from './index.js'
 
 const log = getLogger(['super-line', 'plugin-multiplayer', 'client'])
 
@@ -33,6 +38,46 @@ export interface WorldEvents<W extends AnyWorld> {
   seat: { player: PlayerId; change: SeatChange }
   rejected: { seq: number; code: string; reason?: string }
   closed: { reason: WorldCloseReason }
+}
+
+/** What a world handle measures, read with `world.stats()`. Durations are local milliseconds. */
+export interface WorldStats {
+  /** Smoothed round trip of the join and clock requests, ms. Undefined until one has come back. */
+  rttMs: number | undefined
+  /** How far clock readings land from the client's estimate of the server clock, smoothed, ms. Lower is steadier. */
+  clockErrorMs: number | undefined
+  /** How far behind the estimated server tick other entities are drawn, in ticks. */
+  renderDelayTicks: number
+  /** The same delay, ms. */
+  renderDelayMs: number
+  /** How late state frames arrive against the estimated server clock, smoothed, ms. */
+  latenessMs: number | undefined
+  /** How much that lateness varies, smoothed, ms. */
+  jitterMs: number
+  /** How many ticks ahead of the latest frame the prediction runs. */
+  predictionLeadTicks: number
+  /** State frames received per second, over about the last second. */
+  framesPerSecond: number
+  /** Size of the latest state frame on the wire with the default JSON serializer, bytes. */
+  frameBytes: number
+  /** Time since the latest state frame arrived, ms. */
+  msSinceFrame: number
+  /** Commands sent and not yet shown in a frame, rejected or failed. */
+  pendingCommands: number
+  commandsSent: number
+  commandsApplied: number
+  commandsRejected: number
+  /** Commands replaced by a newer `send` before they left. */
+  commandsSuperseded: number
+  /**
+   * How far the latest frame moved this player's predicted entity, as the straight-line distance over the numeric
+   * fields `entity` returns. It compares the last prediction made from the previous frame (normally the one just
+   * drawn) with the first made from the new one, worked out on this read; a frame arriving computes nothing. Keeps
+   * its last value when nothing predicted between two frames; undefined without `entity` or before a comparison.
+   */
+  correction: number | undefined
+  /** The server's numbers from the latest clock reply, when the server runs with `stats: true`. */
+  server: WorldServerStats | undefined
 }
 
 export interface World<W extends AnyWorld> {
@@ -59,6 +104,8 @@ export interface World<W extends AnyWorld> {
   at(id: EntityId): EntityOf<W> | undefined
   /** Set once the handle is closed; a closed handle stays closed. */
   readonly closed: WorldCloseReason | undefined
+  /** Plain numbers about this handle's network and prediction, cheap enough to read every render frame. */
+  stats(): WorldStats
   /** The estimated fractional tick the server is on now; undefined until a clock reading arrives. */
   serverTick(now?: number): number | undefined
   /**
@@ -79,7 +126,10 @@ export interface MultiplayerClient<W extends AnyWorld> {
 }
 
 export interface MultiplayerClientOptions {
-  /** How often a world that ticks is pinged for a clock reading, which also keeps it awake (default 5000). */
+  /**
+   * How often a world that ticks is pinged for a clock reading, which also keeps it awake (default 5000). Set it to
+   * 1000 to refresh the server's numbers in `stats()` about once a second.
+   */
   clockEveryMs?: number
 }
 
@@ -87,7 +137,7 @@ interface Dyn {
   mpJoin(i: { world: string }): Promise<JoinResult<unknown>>
   mpLeave(i: { world: string }): Promise<unknown>
   mpCommand(i: { world: string; seq: number; command: unknown }): Promise<CommandResult>
-  mpClock(i: { world: string }): Promise<{ tick: number; ms?: number; epoch?: string }>
+  mpClock(i: { world: string }): Promise<ClockReading>
   on(event: string, handler: (data: never) => void): () => void
   onReconnect(cb: () => void): () => void
   readonly connected: boolean
@@ -105,6 +155,21 @@ interface Handle {
   emit(type: keyof WorldEvents<AnyWorld>, event: unknown): void
   rejoin(): void
   close(reason: WorldCloseReason): void
+}
+
+const distance = (a: unknown, b: unknown): number | undefined => {
+  if (typeof a === 'number' && typeof b === 'number') return Math.abs(a - b)
+  if (typeof a !== 'object' || typeof b !== 'object' || a === null || b === null) return undefined
+  let sum = 0
+  let found = false
+  for (const key in a) {
+    const x = (a as Record<string, unknown>)[key]
+    const y = (b as Record<string, unknown>)[key]
+    if (typeof x !== 'number' || typeof y !== 'number') continue
+    found = true
+    sum += (x - y) ** 2
+  }
+  return found ? Math.sqrt(sum) : undefined
 }
 
 const failedWith = (err: unknown, ...codes: string[]): boolean =>
@@ -134,6 +199,14 @@ export function multiplayerClient<C extends Contract, R extends RoleOf<C>, W ext
     let flushTimer: Timer | undefined
     let pingTimer: Timer | undefined
     let pinging = false
+    const count = { sent: 0, applied: 0, rejected: 0, superseded: 0 }
+    let server: WorldServerStats | undefined
+    let correction: number | undefined
+    let correctFrom: unknown
+    let frameAt = localNow()
+    let sized: StateFrame<unknown> | undefined
+    let frameBytes = 0
+    const rate = { since: frameAt, frames: 0, perSecond: 0 }
 
     const emit = (type: string, event: unknown): void => {
       for (const fn of listeners.get(type) ?? []) {
@@ -159,9 +232,12 @@ export function multiplayerClient<C extends Contract, R extends RoleOf<C>, W ext
       if (!dyn.connected) return Promise.reject(new SuperLineError('DISCONNECTED', 'Not connected'))
       const seq = ++nextSeq
       predictor.sent(seq, command)
+      count.sent++
       return dyn.mpCommand({ world: id, seq, command }).then(
         (result) => {
-          if (!result.applied) {
+          if (result.applied) count.applied++
+          else {
+            count.rejected++
             predictor.settle(seq)
             emit('rejected', { seq, code: result.code, ...(result.reason !== undefined ? { reason: result.reason } : {}) })
           }
@@ -199,6 +275,7 @@ export function multiplayerClient<C extends Contract, R extends RoleOf<C>, W ext
           const now = localNow()
           clock.roundTrip(now - sent)
           clock.reading(r.tick, joined.tickRate, r.ms, r.epoch, now)
+          server = r.stats
         })
         .catch((error: unknown) => {
           if (failedWith(error, 'DISCONNECTED')) clock.reset()
@@ -248,10 +325,48 @@ export function multiplayerClient<C extends Contract, R extends RoleOf<C>, W ext
         return glide.at(now)
       },
       serverTick: (now) => clock.tick(now),
+      stats() {
+        const now = localNow()
+        if (sized !== latest) {
+          sized = latest
+          frameBytes = encodedBytes(JSON.stringify({ t: 'evt', e: 'mp.state', d: latest }))
+        }
+        if (correctFrom !== undefined) {
+          const after = predictor.predicted(now)
+          correction = distance(game.entity!(correctFrom, joined.seat), game.entity!(after, joined.seat))
+          correctFrom = undefined
+        }
+        const elapsed = now - rate.since
+        const msPerTick = joined.tickRate > 0 ? 1000 / joined.tickRate : 0
+        const ticking = msPerTick > 0
+        const lateness = buffer.lateness
+        return {
+          rttMs: clock.rtt,
+          clockErrorMs: clock.error,
+          renderDelayTicks: ticking ? buffer.delay : 0,
+          renderDelayMs: ticking ? buffer.delay * msPerTick : 0,
+          latenessMs: lateness === undefined ? undefined : lateness * msPerTick,
+          jitterMs: buffer.jitter * msPerTick,
+          predictionLeadTicks: ticking ? predictor.lead : 0,
+          framesPerSecond: elapsed >= 2000 ? (rate.frames * 1000) / elapsed : rate.perSecond,
+          frameBytes,
+          msSinceFrame: now - frameAt,
+          pendingCommands: predictor.pendingCount,
+          commandsSent: count.sent,
+          commandsApplied: count.applied,
+          commandsRejected: count.rejected,
+          commandsSuperseded: count.superseded,
+          correction,
+          server,
+        }
+      },
       send(command) {
         if (closed || !joined.tickRate) return dispatch(command)
         return new Promise<CommandResult>((resolve, reject) => {
-          queued?.resolve({ applied: false, code: 'SUPERSEDED' })
+          if (queued) {
+            count.superseded++
+            queued.resolve({ applied: false, code: 'SUPERSEDED' })
+          }
           queued = { command, resolve, reject }
           flushTimer ??= setTimeout(flush, untilNextTick())
         })
@@ -277,11 +392,20 @@ export function multiplayerClient<C extends Contract, R extends RoleOf<C>, W ext
       emit,
       frame(f) {
         if (closed) return
-        latest = f
         const now = localNow()
+        const made = predictor.made
+        correctFrom = game.entity && joined.tickRate > 0 && made && made.base === latest.state ? made.state : undefined
+        latest = f
         if (f.epoch !== clock.epoch) clock.reading(f.tick, joined.tickRate, f.ms, f.epoch, now)
         predictor.shown(f.acks[joined.seat])
         buffer.update(f.state, f.tick, now)
+        frameAt = now
+        rate.frames++
+        if (now - rate.since >= 1000) {
+          rate.perSecond = (rate.frames * 1000) / (now - rate.since)
+          rate.since = now
+          rate.frames = 0
+        }
         emit('frame', f)
       },
       rejoin() {

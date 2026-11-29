@@ -106,6 +106,38 @@ export interface StateFrame<State> {
   state: State
 }
 
+/** A world's own numbers, measured on the server when the kit runs with `stats: true`. */
+export interface WorldServerStats {
+  /** Duration of the latest tick (`onTick` and the messages it sent), ms. */
+  tickMsLast: number
+  /** Mean tick duration over the last completed one-second window, ms. */
+  tickMsMean: number
+  /** Longest tick over the last completed one-second window, ms. */
+  tickMsMax: number
+  /** Ticks run in the last completed one-second window, per second. */
+  ticksPerSecond: number
+  /** Catch-up ticks skipped since the world loaded, because the loop fell more than 5 ticks behind. */
+  ticksDropped: number
+  /** Encoded size of the latest state frame, bytes. */
+  frameBytes: number
+  /** State frames sent since the world loaded. */
+  framesSent: number
+  /** Seats held by a connection. */
+  seated: number
+  /** Seats held for a dropped player. */
+  away: number
+  /** Duration of the latest save, ms. */
+  saveMs: number
+}
+
+export interface ClockReading {
+  tick: number
+  ms?: number
+  epoch?: string
+  /** Present only when the server kit runs with `stats: true`. */
+  stats?: WorldServerStats
+}
+
 export type SeatChange = 'joined' | 'left' | 'dropped' | 'resumed'
 export type WorldClosedReason = 'deleted' | 'replaced' | 'lost'
 
@@ -136,7 +168,7 @@ export interface MultiplayerSurface<W extends AnyWorld> {
       >
       output: Schema<CommandResult>
     }
-    mpClock: { input: Schema<{ world: string }>; output: Schema<{ tick: number; ms?: number; epoch?: string }> }
+    mpClock: { input: Schema<{ world: string }>; output: Schema<ClockReading> }
   }
   serverToClient: {
     'mp.state': { payload: Schema<StateFrame<StateOf<W>>> }
@@ -177,6 +209,19 @@ const surfaceOf = (world: AnyWorld) => {
     state: hostSchema(world.state),
   })
   const rate = z.number().min(0)
+  const n = z.number().min(0)
+  const stats = z.strictObject({
+    tickMsLast: n,
+    tickMsMean: n,
+    tickMsMax: n,
+    ticksPerSecond: n,
+    ticksDropped: n,
+    frameBytes: n,
+    framesSent: n,
+    seated: n,
+    away: n,
+    saveMs: n,
+  })
   return {
     clientToServer: {
       mpJoin: {
@@ -197,7 +242,7 @@ const surfaceOf = (world: AnyWorld) => {
       },
       mpClock: {
         input: z.strictObject({ world: worldId }),
-        output: z.strictObject({ tick, ms: z.number().optional(), epoch: z.string().optional() }),
+        output: z.strictObject({ tick, ms: z.number().optional(), epoch: z.string().optional(), stats: stats.optional() }),
       },
     },
     serverToClient: {

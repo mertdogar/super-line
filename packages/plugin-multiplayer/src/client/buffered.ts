@@ -2,7 +2,7 @@
  * Ported from Tickflare (https://github.com/Giamme/tickflare), src/client/buffered.ts and src/client/interpolate.ts
  * at commit 2dc0fa0. Changes: it keeps whole states by tick and reads entities out of them with the world's `entity`,
  * blending with its `lerp` instead of named numeric fields; no snapDistance, angles or arrival-timed fallback; the
- * glide follows one value.
+ * glide follows one value; lateness and jitter are readable.
  *
  * MIT License
  *
@@ -74,6 +74,16 @@ export class BufferedInterpolator<E> {
   /** The delay it draws at right now, in ticks behind the world's clock. */
   get delay(): number {
     return (this.#lateness ?? 0) + 1 + this.#ticksPerSend() + 2 * this.#jitter
+  }
+
+  /** How late states arrive, smoothed, in ticks. Undefined until one has been measured. */
+  get lateness(): number | undefined {
+    return this.#lateness
+  }
+
+  /** How much that lateness varies, smoothed, in ticks. */
+  get jitter(): number {
+    return this.#jitter
   }
 
   /** The state of tick `tick` arrived at `now`. */

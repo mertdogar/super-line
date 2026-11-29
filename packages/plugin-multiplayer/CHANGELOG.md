@@ -1,0 +1,14 @@
+# Changelog
+
+Generated from conventional commits by [git-cliff](https://git-cliff.org) —
+run `pnpm changelog` rather than editing by hand.
+
+## [plugin-multiplayer-v0.1.0] — 2026-11-29
+
+### Features
+
+- **plugin-multiplayer:** Publishable manifest, license, README corrections ([3091b97])
+- **plugin-multiplayer:** Client and server stats, lazy correction ([60e4384])
+- **plugin-multiplayer:** Server-run game worlds ([739d7da])
+
+

@@ -2,23 +2,26 @@ import { cloudflareCollections } from '@super-line/collections-cloudflare'
 import { auth } from '@super-line/plugin-auth/server'
 import { multiplayer } from '@super-line/plugin-multiplayer/server'
 import { createSuperLineServer } from '@super-line/server'
+import { defineWorld } from '@super-line/plugin-multiplayer'
 import { createDurableNode, routeToNode } from '@super-line/transport-cloudflare'
 import { contract } from './contract.js'
 import { arena } from './world.js'
 
 interface Env {
   WORLDS: DurableObjectNamespace
+  MAX_PLAYERS?: string
 }
 
 // One Durable Object per world, reached by name. It holds that world's accounts too: users sign up per world.
-export class WorldNode extends createDurableNode((ctx, _env: Env, base) => {
+export class WorldNode extends createDurableNode((ctx, env: Env, base) => {
   const name = ctx.id.name
   if (name === undefined) throw new Error('WorldNode must be reached by name')
   const collections = cloudflareCollections(ctx.storage, contract.collections)
   const authKit = auth({ contract, collections, defaultRoles: ['user'] })
   const mp = multiplayer({
-    world: arena,
+    world: env.MAX_PLAYERS ? defineWorld({ ...arena, maxPlayers: Number(env.MAX_PLAYERS) }) : arena,
     onlyWorld: name,
+    stats: true,
     authorize: async ({ joiner }) => {
       if (!joiner.userId) return false
       const user = await authKit.users.get(joiner.userId)

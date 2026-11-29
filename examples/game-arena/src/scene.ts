@@ -22,6 +22,7 @@ import {
   Vec3,
   createGraphicsDevice,
 } from 'playcanvas'
+import type { AppStats } from 'playcanvas'
 import { ARENA, BALL_RADIUS, PLAYER_RADIUS, WALLS } from './world.js'
 import type { Point } from './world.js'
 
@@ -38,14 +39,19 @@ export interface View {
   ball: Point | undefined
 }
 
-/** `frame` runs once per rendered frame with the keyboard's direction and returns what to draw, or nothing. */
+/**
+ * `frame` runs once per rendered frame with the keyboard's direction and returns what to draw, or nothing.
+ * `rendered` runs after each frame is drawn, with the engine's timings.
+ */
 export async function startArena(
   canvas: HTMLCanvasElement,
   tags: HTMLElement,
   frame: (input: Point) => View | undefined,
+  rendered: (stats: AppStats) => void,
 ): Promise<() => void> {
   const device = await createGraphicsDevice(canvas)
   device.maxPixelRatio = Math.min(window.devicePixelRatio, 2)
+  if (device.gpuProfiler) device.gpuProfiler.enabled = true
   const options = new AppOptions()
   options.graphicsDevice = device
   options.keyboard = new Keyboard(window)
@@ -133,6 +139,8 @@ export async function startArena(
     ball.enabled = view?.ball !== undefined
     if (view?.ball) ball.setPosition(view.ball.x, 0, view.ball.y)
   })
+
+  app.on('frameend', () => rendered(app.stats))
 
   app.on('destroy', () => {
     window.removeEventListener('resize', resize)

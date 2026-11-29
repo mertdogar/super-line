@@ -35,6 +35,78 @@ Open the page in two tabs, sign up as two people, and move with WASD or the arro
 
 Each tab keeps its own session (in `sessionStorage`), so tabs of one browser can be different players.
 
+## Simulated network delay
+
+On localhost every frame arrives at once, which hides what the netcode does. The page can hold its own frames back:
+`?delay=150` delays every frame by 150 ms in each direction (so a round trip takes about 300 ms), and `&jitter=20`
+adds up to 20 ms more at random per frame. Frames never overtake each other, as on a real socket. The **network
+delay** control in the bottom-right corner switches between 0, 50, 150 and 300 ms while you play and keeps the URL in
+step, so a reload keeps the setting.
+
+`src/netsim.ts` has no browser dependency: `delayedTransport(transport, { setting })` wraps any client transport,
+reading `setting()` for every frame, so a Node script can delay its own connections the same way.
+
+## Profiling card
+
+The card in the top-left corner is always on. Before you sign in it shows the browser's side only: frame rate and
+frame time, CPU time split into update and render, GPU time where the browser can measure it, and draw calls. Once
+you have a seat it adds the network and the server:
+
+- **Client** (from `world.stats()`): round trip, render delay with lateness and jitter, prediction lead and
+  correction, frames received per second and their size, time since the last frame, and pending, applied, rejected
+  and superseded commands.
+- **Server** (the server runs with `stats: true`; the page asks for a clock reading every second, so these refresh
+  about once a second): tick duration (last, mean and max) against the 33.3 ms a tick may take at 30 ticks a second,
+  achieved tick rate, ticks dropped, and seats seated and away.
+- The simulated network setting in force.
+
+Under the numbers each time series has its own rolling bar chart, newest at the right: frame time (green within
+60 fps, yellow within 30 fps, red slower, with the CPU time in blue over it), and smaller strips for round trip,
+render delay, lateness, jitter, prediction lead, correction, frames in, frame size, time since the last frame,
+pending commands, server tick (max) and tick rate. Bars are coloured against their budget where one exists, which a
+dashed line marks; the others are grey. The `−` in the corner folds the card to its numbers (remembered per
+browser). Switch the delay control to 150 ms and the round trip climbs to about 300 ms and the render delay follows.
+
+## Benchmark with bots
+
+`bench/run.ts` plays N headless players against a world that is already running (it does not start one). Each bot
+signs up, joins, and walks in a random direction that changes every 0.3–1.5 s. After everyone has joined and two
+seconds have passed, it measures for the set duration, prints a table and exits non-zero if anything failed.
+At the end every bot leaves its seat and the script exits at once rather than waiting for sockets to close, which
+under Node against `wrangler dev` takes about 40 s.
+
+```bash
+pnpm dev --var MAX_PLAYERS:100     # terminal 1: the world allows 10 players unless MAX_PLAYERS says otherwise
+pnpm bench --players 50 --duration 20 --json bench-50.json   # terminal 2
+```
+
+| flag | default | |
+| --- | --- | --- |
+| `--players` | 10 | bots to run |
+| `--duration` | 20 | seconds measured, after the ramp |
+| `--world` | `bench-<time>` | world to join; a fresh name means fresh accounts |
+| `--url` | `ws://localhost:8787` | base socket URL |
+| `--delay`, `--jitter` | 0 | simulated one-way delay and jitter per bot, ms (`src/netsim.ts`) |
+| `--ramp` | 5 | bots started per second |
+| `--json` | | also write the whole report to this file |
+| `--timestamp` | now | the run's timestamp in the report |
+
+Per bot it reports the command round trip (from `send` until the command is applied, so up to one tick of
+queueing is included) as median and p95, frames received per second, frame size, and commands sent, applied,
+rejected and superseded, with what was still pending at the end. From the server (`multiplayer({ stats: true })`,
+read through each bot's clock ping once a second) it reports tick duration against the 33 ms budget, the achieved
+tick rate, catch-up ticks dropped and seats. A run fails on any join failure (with its code, e.g. `WORLD_FULL`), a
+closed world, fewer than 90% of the configured ticks or frames, dropped ticks, or a runner that is itself saturated.
+It reports its own CPU and event-loop delay and the machine's load average, because it shares the machine. Bots
+draw nothing and never read the prediction, so the client runs none for them; a browser player, which predicts its
+own character every frame, costs more on the client than a bot does.
+
+**A local run measures this laptop, not Cloudflare.** Under `wrangler dev` the Durable Object, the Worker in front
+of it and every bot share one machine's cores, so a busy machine slows all three at once; real Workers place the
+object elsewhere and bill and limit CPU differently. Check the load average the report prints before trusting a
+number: on a machine already busy with other work a run shows stalls that are not the world's. On deployed Workers
+the server's tick durations read 0, because timers only advance after I/O there.
+
 ## How it fits together
 
 - **`src/world.ts`** — the game, imported by both the Worker and the page: the state and command schemas, the
@@ -49,6 +121,9 @@ Each tab keeps its own session (in `sessionStorage`), so tabs of one browser can
   `multiplayerClient` on the current connection and joins. Signing out leaves the world first, so the character
   disappears at once instead of after the 30-second grace. Each frame it reads `world.at(id)` for every character
   and the ball, sends the keyboard direction whenever it changes, and shows a notice when another tab took the seat.
+- **`src/profiler.ts`** — the profiling card: plain DOM for the numbers and one 2D canvas for the charts, fed once per
+  rendered frame from PlayCanvas's `app.stats` and `world.stats()`; history lives in fixed-size typed-array rings.
+- **`src/netsim.ts`** — the simulated delay: a transport wrapper and the page's current setting.
 - **`src/scene.ts`** — the PlayCanvas side: an orthographic camera looking straight down (screen up is the arena's
   smaller y), cylinders for characters, boxes for walls, a sphere for the ball.
 
@@ -60,4 +135,5 @@ Each tab keeps its own session (in `sessionStorage`), so tabs of one browser can
   running, and each browser's clock request every 5 seconds is a real message to it as well. It saves every 5
   seconds and when someone joins or leaves, so if it is ever evicted it comes back from that save. When the last
   seat empties it stops ticking and can sleep.
-- The collision tests in `test/world.test.ts` run with the repo's fast lane (`pnpm test:fast` from the root).
+- The tests in `test/` (collisions, the simulated delay, the card's ring buffer and scaling) run with the repo's
+  fast lane (`pnpm test:fast` from the root).

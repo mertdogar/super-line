@@ -5,11 +5,14 @@ import { multiplayerClient } from '@super-line/plugin-multiplayer/client'
 import type { MultiplayerClient, World } from '@super-line/plugin-multiplayer/client'
 import { webSocketClientTransport } from '@super-line/transport-websocket'
 import { arenaContract, contract } from './contract.js'
+import { delayedTransport, getNetSim, netSimFromQuery, onNetSim, PRESETS, setNetSim } from './netsim.js'
+import { createProfiler } from './profiler.js'
 import { startArena } from './scene.js'
 import type { View } from './scene.js'
 import type { arena, Point } from './world.js'
 
 const WORLD = new URLSearchParams(location.search).get('world') || 'lobby'
+setNetSim(netSimFromQuery(location.search))
 const url = `${location.protocol === 'https:' ? 'wss' : 'ws'}://${location.host}/ws?world=${encodeURIComponent(WORLD)}`
 
 // Per tab, so two tabs can be two players; a reload keeps the tab's session and so its seat.
@@ -23,7 +26,7 @@ const auth = authClient({
   storage,
   connect: ({ role, params }) =>
     createSuperLineClient(contract, {
-      transport: webSocketClientTransport({ url }),
+      transport: delayedTransport(webSocketClientTransport({ url }), { setting: getNetSim }),
       role: role as 'user',
       params,
       keepalive: 30_000,
@@ -36,6 +39,7 @@ const hud = $<HTMLDivElement>('hud')
 const who = $<HTMLSpanElement>('who')
 const notice = $<HTMLDivElement>('notice')
 const formError = $<HTMLParagraphElement>('form-error')
+const profiler = createProfiler($<HTMLDivElement>('profiler'), getNetSim)
 
 let bound: unknown
 let mp: MultiplayerClient<typeof arena> | undefined
@@ -58,15 +62,20 @@ async function bind(): Promise<void> {
   bound = client
   mp?.close()
   mp = world = sent = undefined
+  profiler.setWorld(undefined)
   if (!client) return
-  const m = (mp = multiplayerClient(client, arenaContract))
+  const m = (mp = multiplayerClient(client, arenaContract, { clockEveryMs: 1000 }))
   try {
     const w = await m.join(WORLD)
     if (mp !== m) return
     world = w
+    profiler.setWorld(w)
     say(undefined)
     w.on('closed', ({ reason }) => {
-      if (world === w) world = undefined
+      if (world === w) {
+        world = undefined
+        profiler.setWorld(undefined)
+      }
       if (reason === 'replaced') say('You opened this world in another tab, which took your seat. Reload to play here.')
       else if (reason !== 'left') say(`You left the world (${reason}). Reload to rejoin.`)
     })
@@ -114,6 +123,24 @@ function frame(input: Point): View | undefined {
   return { players, ball: w.at('ball') }
 }
 
+const net = $<HTMLSelectElement>('net')
+const delays = [...new Set<number>([...PRESETS, getNetSim().delayMs])].sort((a, b) => a - b)
+net.replaceChildren(...delays.map((d) => new Option(`${d} ms`, String(d))))
+const showNet = (): void => {
+  const { delayMs, jitterMs } = getNetSim()
+  net.value = String(delayMs)
+  net.title = `simulated one-way delay${jitterMs ? `, plus up to ${jitterMs} ms jitter` : ''}`
+}
+showNet()
+onNetSim(showNet)
+net.addEventListener('change', () => {
+  setNetSim({ ...getNetSim(), delayMs: Number(net.value) })
+  const q = new URLSearchParams(location.search)
+  q.set('delay', net.value)
+  history.replaceState(null, '', `?${q}`)
+  net.blur()
+})
+
 auth.subscribe(() => void bind())
 void auth.ready.then(bind)
-void startArena($<HTMLCanvasElement>('canvas'), $<HTMLDivElement>('tags'), frame)
+void startArena($<HTMLCanvasElement>('canvas'), $<HTMLDivElement>('tags'), frame, profiler.frame)

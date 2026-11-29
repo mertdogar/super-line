@@ -60,6 +60,7 @@ export default defineConfig({
     // understand (Concepts), look up (Reference) — with Collections lifted out
     // as its own flagship section.
     nav: [
+      { text: 'Start', link: '/start' },
       { text: 'Tutorials', link: '/tutorials/', activeMatch: '/tutorials/' },
       { text: 'How-to', link: '/how-to/', activeMatch: '/how-to/' },
       { text: 'Concepts', link: '/concepts/', activeMatch: '/concepts/' },

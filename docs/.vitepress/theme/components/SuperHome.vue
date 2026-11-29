@@ -16,87 +16,37 @@ function scrollToCluster() {
    everything else stays light on a dark panel. All API calls are real super-line
    (verified against packages/server + the quickstart) — no invented surface. */
 const heroCode = `<span class="c">// one contract — imported by both sides</span>
-<span class="k">const</span> chat = <span class="f">defineContract</span>({
-  shared: {
-    clientToServer: {
-      send: {
-        input:  z.<span class="f">object</span>({ text: z.<span class="f">string</span>() }),
-        output: z.<span class="f">object</span>({ id: z.<span class="f">string</span>() }),
-      },
-    },
-    serverToClient: {
-      message: {
-        payload: z.<span class="f">object</span>({ text: z.<span class="f">string</span>() }),
-      },
-      online: {
-        payload: z.<span class="f">object</span>({ count: z.<span class="f">number</span>() }),
-        subscribe: <span class="k">true</span>,
-      },
-    },
-  },
-  roles: { user: {} },
-})
-
-<span class="c">// client — typed end to end, zero codegen</span>
-<span class="k">await</span> client.<span class="f">send</span>({ text: <span class="s">'hi'</span> })   <span class="c">// req/res</span>
-client.<span class="f">on</span>(<span class="s">'message'</span>, render)        <span class="c">// event</span>
-client.<span class="f">subscribe</span>(<span class="s">'online'</span>, setOnline) <span class="c">// topic</span>`
-
-const lawCode = `srv.<span class="f">implement</span>({
-  shared: {
-    <span class="c">// \`text\` is validated before your handler runs</span>
-    send: <span class="k">async</span> ({ text }, ctx) => {
-      srv.<span class="f">room</span>(<span class="s">'lobby'</span>).<span class="f">broadcast</span>(<span class="s">'message'</span>, { text })
-      <span class="k">return</span> { id: crypto.<span class="f">randomUUID</span>() } <span class="c">// typed reply</span>
-    },
-  },
-})`
-
-/* ── collections: the same contract also declares persisted state ────
-   Rows you filter + subscribe to, and CRDT docs that merge. Real
-   super-line surface (verified against collections + collections-crdt). */
-const collectionsCode = `<span class="c">// the SAME contract declares state: rows + a CRDT doc</span>
-<span class="k">const</span> api = <span class="f">defineContract</span>({
+<span class="k">const</span> app = <span class="f">defineContract</span>({
   collections: {
     messages: { schema: Message, key: <span class="s">'id'</span> },
-    canvas:   { schema: Canvas, crdt: { mode: <span class="s">'document'</span> } },
   },
-  roles: { user: {} },
-})
-
-<span class="c">// a live, filtered row-set — server-authoritative</span>
-<span class="k">const</span> sub = client.<span class="f">collection</span>(<span class="s">'messages'</span>)
-  .<span class="f">subscribe</span>({ filter: <span class="f">eq</span>(<span class="s">'room'</span>, <span class="s">'lobby'</span>) })
-
-<span class="c">// …and a document whose edits merge everywhere</span>
-<span class="k">const</span> doc = client.<span class="f">collection</span>(<span class="s">'canvas'</span>).<span class="f">open</span>(<span class="s">'board'</span>)
-doc.<span class="f">update</span>({ title: <span class="s">'hi'</span> }) <span class="c">// converges across tabs + nodes</span>`
-
-/* ── queues: work that outlives the connection ───────────────────────
-   Declarative worker + concurrency, durable at-least-once jobs and cron.
-   Real super-line surface (verified against plugin-queue's kit). */
-const queueCode = `<span class="c">// the work and its worker, declared once</span>
-<span class="k">const</span> jobs = <span class="f">queue</span>({
-  queues: {
-    sendEmail: {
-      input:  z.<span class="f">object</span>({ to: z.<span class="f">email</span>() }),
-      result: z.<span class="f">object</span>({ messageId: z.<span class="f">string</span>() }),
-      concurrency: <span class="n">3</span>, <span class="c">// enforced by durable slot rows</span>
-      worker: <span class="k">async</span> ({ to }, { signal }) => ({
-        messageId: <span class="k">await</span> <span class="f">sendEmail</span>(to, { signal }),
-      }),
+  roles: {
+    user: {
+      clientToServer: {
+        send: {
+          input:  z.<span class="f">object</span>({ text: z.<span class="f">string</span>() }),
+          output: z.<span class="f">object</span>({ id: z.<span class="f">string</span>() }),
+        },
+      },
     },
   },
 })
 
-<span class="c">// durable: survives a restart, retries, at least once</span>
-<span class="k">await</span> jobs.<span class="f">enqueue</span>(<span class="s">'sendEmail'</span>, { to: <span class="s">'ada@example.com'</span> })
+<span class="c">// client — live rows and a typed request, zero codegen</span>
+<span class="k">const</span> messages = client.<span class="f">collection</span>(<span class="s">'messages'</span>).<span class="f">subscribe</span>()
+messages.<span class="f">subscribe</span>(() => <span class="f">render</span>(messages.<span class="f">rows</span>()))
+<span class="k">await</span> client.<span class="f">send</span>({ text: <span class="s">'hi'</span> })`
 
-<span class="c">// …or every morning at 09:00, cluster-wide</span>
-<span class="k">await</span> jobs.schedules.<span class="f">create</span>({
-  queue: <span class="s">'sendEmail'</span>,
-  cron: <span class="s">'0 9 * * *'</span>,
-  input: { to: <span class="s">'ada@example.com'</span> },
+const lawCode = `srv.<span class="f">implement</span>({
+  user: {
+    <span class="c">// \`text\` is validated before your handler runs</span>
+    send: <span class="k">async</span> ({ text }, ctx) => {
+      <span class="k">const</span> id = crypto.<span class="f">randomUUID</span>()
+      <span class="k">await</span> srv.<span class="f">collection</span>(<span class="s">'messages'</span>)
+        .<span class="f">insert</span>({ id, from: ctx.name, text, at: Date.<span class="f">now</span>() })
+      <span class="k">return</span> { id } <span class="c">// typed reply</span>
+    },
+  },
 })`
 
 /* ── transports: same code, any wire ─────────────────────────────────
@@ -151,7 +101,7 @@ const arrived = ref(false)
 const activeMeta = computed(() => wires.find((w) => w.id === activeWire.value) as Wire)
 const wireCode = computed(
   () => `<span class="c">// one client — identical on every wire</span>
-<span class="k">const</span> client = <span class="f">createSuperLineClient</span>(chat, {
+<span class="k">const</span> client = <span class="f">createSuperLineClient</span>(app, {
   transport: <span class="wl">${activeMeta.value.code}</span>,<span class="c"> // ← the only line that changes</span>
   role: <span class="s">'user'</span>,
 })
@@ -271,13 +221,9 @@ onBeforeUnmount(() => {
           </p>
           <div class="sl-cta">
             <a class="sl-btn sl-btn--primary" :href="withBase('/start')">Get started</a>
-            <a class="sl-btn sl-btn--ghost" :href="withBase('/concepts/the-contract')">The contract</a>
-            <a class="sl-btn sl-btn--ghost" :href="withBase('/reference/')">API reference</a>
+            <a class="sl-btn sl-btn--ghost" href="https://super-line-peer-controller.dogar.workers.dev/" target="_blank" rel="noreferrer">Try it live ↗</a>
+            <a class="sl-btn sl-btn--ghost" href="https://github.com/mertdogar/super-line" target="_blank" rel="noreferrer">GitHub ↗</a>
           </div>
-          <p class="sl-install">
-            <span class="sl-install__p">pnpm add</span>
-            @super-line/core @super-line/server @super-line/client @super-line/transport-websocket zod
-          </p>
           <a class="sl-proof" href="#live-cluster" @click.prevent="scrollToCluster">
             <span class="sl-proof__dot" aria-hidden="true" />
             A real two-node cluster runs on this page — watch a message cross the bus
@@ -357,76 +303,53 @@ onBeforeUnmount(() => {
       </div>
     </section>
 
-    <!-- ░░ STATE THAT PERSISTS — AND CONVERGES (COLLECTIONS) ░░ -->
-    <section class="sl-sec">
-      <div class="sl-shell sl-split">
-        <div class="sl-split__copy reveal">
-          <p class="sl-kicker"><span class="sl-new">New</span> Collections</p>
-          <h2>State that persists — and converges.</h2>
-          <p>
-            The same contract that types your messages also declares
-            <strong>collections</strong> — typed rows you filter and subscribe to
-            in subsets, and CRDT documents whose concurrent edits merge. Every
-            write is schema-validated at the server before it commits.
-          </p>
-          <p>
-            super-line is the <strong>server-authoritative sync source</strong>:
-            it owns the data, enforces row-level security, and streams each client
-            exactly the slice it's allowed to see.
-            <span class="sl-hl">One node or a cluster, it converges.</span>
-          </p>
-          <p class="sl-real">
-            <code>@super-line/collections-memory</code> ·
-            <code>-sqlite</code> · <code>-pglite</code> — plus CRDT tiers.
-            <a :href="withBase('/collections/')">Collections →</a>
-          </p>
-        </div>
-        <div class="sl-split__code reveal">
-          <div class="sl-win">
-            <div class="sl-win__bar">
-              <span class="sl-win__dot" /><span class="sl-win__dot" /><span class="sl-win__dot" />
-              <span class="sl-win__name">contract.ts + client.ts</span>
-            </div>
-            <pre class="sl-pre"><code v-html="collectionsCode" /></pre>
-          </div>
-        </div>
+    <!-- ░░ IT WORKS ON ONE NODE — THEN YOU ADD A SECOND ░░ -->
+    <section id="live-cluster" class="sl-sec">
+      <div class="sl-shell reveal">
+        <ClusterDemo />
       </div>
     </section>
 
-    <!-- ░░ QUEUES — WORK THAT OUTLIVES THE CONNECTION ░░ -->
+    <!-- ░░ WHAT PLUGS IN ░░ -->
     <section class="sl-sec sl-sec--alt">
-      <div class="sl-shell sl-split">
-        <div class="sl-split__copy reveal">
-          <p class="sl-kicker"><span class="sl-new">New</span> Queue plugin</p>
-          <h2>Work that outlives the connection.</h2>
+      <div class="sl-shell">
+        <div class="sl-sec__head reveal">
+          <h2>Everything a realtime app needs, on one contract.</h2>
           <p>
-            Some work can't finish inside a request. Declare a
-            <strong>queue and its worker</strong> and it becomes a durable,
-            at-least-once job: typed <code>input</code> and <code>result</code>,
-            retries, leases, declarative concurrency — and cron, when it should
-            just happen every morning.
-          </p>
-          <p>
-            Jobs are rows in the same collections as the rest of your state, so
-            a job and the row that caused it commit together — no second
-            datastore, no separate worker deployment.
-            <span class="sl-hl">Point it at Postgres and the whole cluster
-            coordinates.</span>
-          </p>
-          <p class="sl-real">
-            <code>@super-line/plugin-queue</code>
-            <a :href="withBase('/how-to/plugin-queue')">Queues &amp; workers →</a>
+            Each plugin adds its own collections and requests to your contract,
+            so what it brings is typed end to end, like code you wrote yourself.
           </p>
         </div>
-        <div class="sl-split__code reveal">
-          <div class="sl-win">
-            <div class="sl-win__bar">
-              <span class="sl-win__dot" /><span class="sl-win__dot" /><span class="sl-win__dot" />
-              <span class="sl-win__name">queue.ts</span>
-            </div>
-            <pre class="sl-pre"><code v-html="queueCode" /></pre>
-          </div>
-        </div>
+        <ul class="sl-plugs reveal">
+          <li>
+            <h3><a :href="withBase('/collections/row-collections')">Live data</a></h3>
+            <p>Typed collections that sync to every client as rows change, with row-level security on the server. Shared documents merge concurrent edits.</p>
+          </li>
+          <li>
+            <h3><a :href="withBase('/how-to/choose-an-adapter')">Scale out</a></h3>
+            <p>Same code on one node or a cluster. Add nodes with one adapter line, or run a node as a Cloudflare Durable Object.</p>
+          </li>
+          <li>
+            <h3><a :href="withBase('/how-to/plugin-auth')">Auth</a></h3>
+            <p>Email and password sign-up, sessions, data-driven roles, API keys and JWT.</p>
+          </li>
+          <li>
+            <h3><a :href="withBase('/how-to/plugin-queue')">Queues</a></h3>
+            <p>Durable jobs with retries, concurrency limits and cron, stored in your collections. No Redis needed.</p>
+          </li>
+          <li>
+            <h3><a :href="withBase('/how-to/plugin-chat')">Chat</a></h3>
+            <p>Channels, members and messages, with streaming AI replies and documents attached to a channel.</p>
+          </li>
+          <li>
+            <h3><a :href="withBase('/how-to/plugin-peer')">Peer</a> &amp; <a :href="withBase('/how-to/plugin-multiplayer')">multiplayer</a></h3>
+            <p>Direct WebRTC links between clients, and game worlds the server runs on a fixed tick.</p>
+          </li>
+        </ul>
+        <p class="sl-real reveal">
+          Every layer underneath is replaceable too: transport, adapter, storage backend.
+          <a :href="withBase('/start#swap-any-part-or-write-your-own')">Swap any part, or write your own →</a>
+        </p>
       </div>
     </section>
 
@@ -434,7 +357,7 @@ onBeforeUnmount(() => {
     <section class="sl-sec">
       <div class="sl-shell">
         <div class="sl-sec__head reveal">
-          <p class="sl-kicker"><span class="sl-new">New</span> Chat plugin</p>
+          <p class="sl-kicker"><span class="sl-new">Live</span> Chat plugin</p>
           <h2>Watch a human and an AI agent share one contract.</h2>
           <p>
             Whole domains drop onto your contract as <strong>plugins</strong>.
@@ -458,48 +381,6 @@ onBeforeUnmount(() => {
           app (with a real LLM agent) is
           <code>examples/collections-chat</code>.
           <a :href="withBase('/how-to/plugin-chat')">Chat plugin →</a>
-        </p>
-      </div>
-    </section>
-
-    <!-- ░░ CHAT-SUPERVISOR — THREE FACES, ONE SERVER ░░ -->
-    <section class="sl-sec">
-      <div class="sl-shell">
-        <div class="sl-sec__head reveal">
-          <p class="sl-kicker"><span class="sl-new">New</span> Channel resources</p>
-          <h2>Three faces. One server.</h2>
-          <p>
-            In <code>examples/chat-supervisor</code>, a human and a Mastra
-            supervisor agent co-edit one CRDT canvas through a chat channel —
-            in the browser, in a full terminal cockpit, and as a headless JSONL
-            line protocol a script can drive.
-            <span class="sl-hl">Same contract, same hooks — three
-            renderers.</span>
-          </p>
-        </div>
-
-        <div class="sl-tui reveal">
-          <div class="sl-win">
-            <div class="sl-win__bar">
-              <span class="sl-win__dot" /><span class="sl-win__dot" /><span class="sl-win__dot" />
-              <span class="sl-win__name">chat-supervisor · terminal cockpit</span>
-            </div>
-            <img
-              class="sl-tui__gif"
-              :src="withBase('/chat-supervisor-tui.gif')"
-              loading="lazy"
-              alt="Terminal recording of the chat-supervisor cockpit: in the chat pane the supervisor agent streams a delegation card with reasoning and tool calls, while the sticky notes it creates land on the canvas pane beside it and the human drags them from the keyboard"
-            />
-          </div>
-        </div>
-
-        <p class="sl-real sl-chat-real">
-          The cockpit mounts the <em>same</em> React hooks the web app uses —
-          <code>useMessages</code>, <code>useChannelResources</code>, the live
-          doc handle — under a terminal renderer, and
-          <code>pnpm tui --json</code> strips the UI entirely.
-          <a :href="withBase('/examples/#chat-supervisor-a-human-and-an-ai-agent-co-edit-a-canvas')">The example →</a> ·
-          <a :href="withBase('/examples/chat-supervisor-tui')">The cockpit →</a>
         </p>
       </div>
     </section>
@@ -661,15 +542,8 @@ onBeforeUnmount(() => {
       </div>
     </section>
 
-    <!-- ░░ IT WORKS ON ONE NODE — THEN YOU ADD A SECOND ░░ -->
-    <section id="live-cluster" class="sl-sec">
-      <div class="sl-shell reveal">
-        <ClusterDemo />
-      </div>
-    </section>
-
     <!-- ░░ CONTROL CENTER ░░ -->
-    <section class="sl-sec sl-sec--alt">
+    <section class="sl-sec">
       <div class="sl-shell sl-split">
         <div class="sl-split__copy reveal">
           <h2>See the whole network.</h2>
@@ -713,7 +587,7 @@ onBeforeUnmount(() => {
     </section>
 
     <!-- ░░ SERVER-AUTHORITATIVE ░░ -->
-    <section class="sl-sec">
+    <section class="sl-sec sl-sec--alt">
       <div class="sl-shell">
         <div class="sl-sec__head reveal">
           <h2>Opinionated, on purpose: the server is in charge.</h2>
@@ -778,12 +652,11 @@ onBeforeUnmount(() => {
     <section class="sl-sec sl-sec--foot">
       <div class="sl-shell sl-foot">
         <div class="reveal">
-          <h2>One bus. Every pattern. Any wire.</h2>
+          <h2>One contract. One server. Every node.</h2>
           <p class="sl-foot__lead">
-            Requests, events, and subscriptions over one typed connection, zero
-            codegen — on WebSocket, HTTP, or libp2p, with reconnection, presence,
-            and a cluster event bus built in. Swap the wire in one line; add an
-            adapter only when you outgrow a single node.
+            Live data, auth, queues, chat and multiplayer over one typed
+            connection, with zero codegen. Start on one node; add an adapter
+            line when you need more.
           </p>
           <div class="sl-term sl-term--install" aria-label="Install command">
             <div class="sl-term__line">
@@ -799,8 +672,9 @@ onBeforeUnmount(() => {
             Pre-1.0 — role-scoped contracts, req/res, events, rooms, topics, the
             cluster event bus, presence, reconnect, collections (typed rows +
             CRDT documents), durable queues with cluster-wide cron, and plugins
-            (auth, queue, chat, inspector) are implemented and tested — over
-            pluggable transports (WebSocket, HTTP, libp2p, loopback) and
+            (auth, queue, chat, peer, multiplayer, inspector) are implemented and
+            tested — over pluggable transports (WebSocket, HTTP, libp2p,
+            Cloudflare, loopback) and
             pluggable adapters (in-memory, Redis, libp2p, RabbitMQ, ZeroMQ).
           </p>
         </div>
@@ -954,16 +828,6 @@ onBeforeUnmount(() => {
   color: var(--sl-cyan-strong);
   transform: translateY(-1px);
 }
-.sl-install {
-  font-family: var(--vp-font-family-mono);
-  font-size: 0.82rem;
-  color: var(--sl-text-2);
-  margin: 0;
-  overflow-wrap: anywhere;
-}
-.sl-install__p { color: var(--sl-cyan-strong); }
-.sl-install__p::before { content: '$ '; opacity: 0.5; }
-
 /* Proof is promised at first paint: anchor down to the live cluster demo. */
 .sl-proof {
   display: inline-flex;
@@ -1469,16 +1333,6 @@ onBeforeUnmount(() => {
   margin-top: clamp(1.2rem, 3vw, 1.9rem);
 }
 
-/* ── chat-supervisor: the terminal cockpit ──────────────────────── */
-.sl-tui {
-  max-width: 56rem;
-  margin: clamp(1.6rem, 3.5vw, 2.4rem) auto 0;
-}
-.sl-tui__gif {
-  display: block;
-  width: 100%;
-}
-
 .sl-axes {
   margin-top: clamp(1.5rem, 3.5vw, 2.2rem);
   display: grid;
@@ -1574,6 +1428,35 @@ onBeforeUnmount(() => {
   .sl-peer { animation: sl-peer 1.7s ease-in-out infinite; animation-delay: var(--d, 0s); }
   .sl-loop { animation: sl-blink 1.3s ease-in-out infinite; transform-box: fill-box; transform-origin: center; }
   .sl-wireboard__code .sl-pre :deep(.wl) { animation: sl-wlin 0.5s ease both; }
+}
+
+/* ── what plugs in ───────────────────────────────────────────────── */
+.sl-plugs {
+  list-style: none;
+  margin: clamp(1.6rem, 3.5vw, 2.4rem) 0 1.4rem;
+  padding: 0;
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(min(100%, 16rem), 1fr));
+  gap: clamp(0.75rem, 2vw, 1.1rem);
+}
+.sl-plugs li {
+  border: 1px solid var(--vp-c-divider);
+  border-radius: 12px;
+  padding: 1.1rem 1.2rem;
+  background: var(--vp-c-bg);
+}
+.sl-plugs h3 {
+  font-size: 1.05rem;
+  font-weight: 700;
+  margin: 0 0 0.4rem;
+}
+.sl-plugs h3 a { color: inherit; text-decoration: none; }
+.sl-plugs h3 a:hover { color: var(--sl-cyan-strong); }
+.sl-plugs p {
+  font-size: 0.93rem;
+  line-height: 1.6;
+  color: var(--sl-text-2);
+  margin: 0;
 }
 
 /* ── tenets ─────────────────────────────────────────────────────── */
@@ -1732,7 +1615,14 @@ onBeforeUnmount(() => {
   .sl-hero__grid,
   .sl-split,
   .sl-split--rev { grid-template-columns: minmax(0, 1fr); }
-  .sl-hero__code { order: 2; min-width: 0; }
+  /* phones: headline, lede, then the code, then the buttons */
+  .sl-hero__grid { gap: 0; }
+  .sl-hero__copy { display: contents; }
+  .sl-h1 { order: 1; }
+  .sl-lede { order: 2; }
+  .sl-hero__code { order: 3; min-width: 0; margin-bottom: 1.6rem; }
+  .sl-cta { order: 4; }
+  .sl-proof { order: 5; }
   .sl-split--rev .sl-split__copy { order: 0; }
   .sl-lede { max-width: none; }
 }

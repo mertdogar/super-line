@@ -1,0 +1,80 @@
+{
+  "name": "@super-line/plugin-multiplayer",
+  "version": "0.0.0",
+  "private": true,
+  "type": "module",
+  "description": "Server-run game worlds for super-line — the server owns one JSON state per world and sends it to every seated player. A paired plugin (contract · server · client).",
+  "license": "MIT",
+  "author": "Mert",
+  "main": "./dist/index.cjs",
+  "module": "./dist/index.js",
+  "types": "./dist/index.d.ts",
+  "exports": {
+    ".": {
+      "import": {
+        "types": "./dist/index.d.ts",
+        "default": "./dist/index.js"
+      },
+      "require": {
+        "types": "./dist/index.d.cts",
+        "default": "./dist/index.cjs"
+      }
+    },
+    "./server": {
+      "import": {
+        "types": "./dist/server.d.ts",
+        "default": "./dist/server.js"
+      },
+      "require": {
+        "types": "./dist/server.d.cts",
+        "default": "./dist/server.cjs"
+      }
+    },
+    "./client": {
+      "import": {
+        "types": "./dist/client.d.ts",
+        "default": "./dist/client.js"
+      },
+      "require": {
+        "types": "./dist/client.d.cts",
+        "default": "./dist/client.cjs"
+      }
+    }
+  },
+  "files": [
+    "dist",
+    "THIRD_PARTY_NOTICES.md"
+  ],
+  "sideEffects": false,
+  "engines": {
+    "node": ">=18"
+  },
+  "scripts": {
+    "build": "tsup"
+  },
+  "dependencies": {
+    "@logtape/logtape": "^2.2.4",
+    "zod": "^4.2.0"
+  },
+  "peerDependencies": {
+    "@super-line/client": ">=0.18.2 <1.0.0",
+    "@super-line/core": ">=0.24.0 <1.0.0",
+    "@super-line/server": ">=0.25.0 <1.0.0"
+  },
+  "peerDependenciesMeta": {
+    "@super-line/client": {
+      "optional": true
+    },
+    "@super-line/server": {
+      "optional": true
+    }
+  },
+  "devDependencies": {
+    "@super-line/client": "workspace:^",
+    "@super-line/collections-memory": "workspace:*",
+    "@super-line/collections-sqlite": "workspace:*",
+    "@super-line/core": "workspace:^",
+    "@super-line/server": "workspace:^",
+    "@super-line/transport-loopback": "workspace:*"
+  }
+}

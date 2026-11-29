@@ -27,6 +27,9 @@ export const alias = {
   '@super-line/plugin-peer/server': src('packages/plugin-peer/src/server.ts'),
   '@super-line/plugin-peer/client': src('packages/plugin-peer/src/client.ts'),
   '@super-line/plugin-peer': src('packages/plugin-peer/src/index.ts'),
+  '@super-line/plugin-multiplayer/server': src('packages/plugin-multiplayer/src/server.ts'),
+  '@super-line/plugin-multiplayer/client': src('packages/plugin-multiplayer/src/client.ts'),
+  '@super-line/plugin-multiplayer': src('packages/plugin-multiplayer/src/index.ts'),
   '@super-line/plugin-queue': src('packages/plugin-queue/src/index.ts'),
   '@super-line/plugin-devtools': src('packages/plugin-devtools/src/index.ts'),
   '@super-line/collections-memory': src('packages/collections-memory/src/index.ts'),
@@ -80,7 +83,7 @@ export const heavy = [
 export default defineConfig({
   resolve: { alias },
   test: {
-    include: ['packages/**/test/**/*.test.ts'],
+    include: ['packages/**/test/**/*.test.ts', 'examples/game-arena/test/**/*.test.ts'],
     exclude: [...configDefaults.exclude, ...heavy, '**/*.workers.test.ts'], // workerd-only files belong to the workers lane
     // The ladder, deliberately ordered: a `waitFor` ceiling is the innermost backstop, a test may
     // exceed one wait, and a hook (booting a libp2p mesh, a PGlite instance) may take longer than any

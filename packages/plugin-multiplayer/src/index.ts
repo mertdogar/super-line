@@ -1,0 +1,230 @@
+import * as z from 'zod'
+import { defineContractPlugin } from '@super-line/core'
+import type { ContractPlugin, InferIn, InferOut, Schema } from '@super-line/core'
+import { hostSchema } from './schema.js'
+
+export type PlayerId = string
+export type EntityId = string
+
+export interface WorldContext<Msg> {
+  readonly tick: number
+  readonly now: number
+  readonly players: readonly PlayerId[]
+  readonly predicting: boolean
+  send(to: PlayerId, message: Msg): void
+  broadcast(message: Msg): void
+}
+export interface PlayerContext<Msg, Profile> extends WorldContext<Msg> {
+  readonly player: PlayerId
+  readonly profile: Profile
+}
+export interface TickContext<Msg> extends WorldContext<Msg> {
+  readonly dt: number
+}
+
+export class CommandRejected extends Error {
+  readonly code: string
+  readonly reason?: string
+  constructor(code: string, reason?: string) {
+    super(reason ?? code)
+    this.name = 'CommandRejected'
+    this.code = code
+    if (reason !== undefined) this.reason = reason
+  }
+}
+
+/** Refuse the command being handled: the world's state is restored and the sender gets `{ applied: false, code, reason }`. */
+export function reject(code: string, reason?: string): never {
+  throw new CommandRejected(code, reason)
+}
+
+export interface WorldDefinition<S extends Schema, C extends Schema, M extends Schema, P extends Schema, E> {
+  state: S
+  command: C
+  message?: M
+  profile?: P
+  tickRate?: number
+  sendRate?: number
+  maxPlayers: number
+  initialState(): InferOut<S>
+  onJoin?(state: InferOut<S>, ctx: PlayerContext<InferOut<M>, InferOut<P>>): void
+  onLeave?(state: InferOut<S>, ctx: PlayerContext<InferOut<M>, InferOut<P>>): void
+  onCommand(state: InferOut<S>, command: InferOut<C>, ctx: PlayerContext<InferOut<M>, InferOut<P>>): void
+  onTick?(state: InferOut<S>, ctx: TickContext<InferOut<M>>): void
+  predict?(state: InferOut<S>, ctx: TickContext<InferOut<M>>): void
+  entity?(state: InferOut<S>, id: EntityId): E | undefined
+  lerp?(from: E, to: E, alpha: number): E
+}
+
+// oxlint-disable-next-line no-explicit-any -- the entity type is free per world; `any` keeps every world assignable
+export type AnyWorld = WorldDefinition<Schema, Schema, Schema, Schema, any>
+
+export type StateOf<W extends AnyWorld> = InferOut<W['state']>
+export type CommandOf<W extends AnyWorld> = InferIn<W['command']>
+export type MessageOf<W extends AnyWorld> =
+  NonNullable<W['message']> extends Schema ? InferOut<NonNullable<W['message']>> : never
+export type ProfileOf<W extends AnyWorld> =
+  NonNullable<W['profile']> extends Schema ? InferIn<NonNullable<W['profile']>> : undefined
+export type EntityOf<W extends AnyWorld> = W extends WorldDefinition<Schema, Schema, Schema, Schema, infer E> ? E : never
+
+const isJson = (value: unknown): boolean => {
+  if (value === null || typeof value === 'string' || typeof value === 'boolean') return true
+  if (typeof value === 'number') return Number.isFinite(value)
+  if (Array.isArray(value)) return value.every(isJson)
+  if (typeof value !== 'object') return false
+  const proto = Object.getPrototypeOf(value)
+  if (proto !== Object.prototype && proto !== null) return false
+  return Object.values(value).every(isJson)
+}
+
+/** Declare a game. Checks the numbers and that `initialState()` is plain JSON, throwing a `TypeError` otherwise. */
+export function defineWorld<
+  S extends Schema,
+  C extends Schema,
+  M extends Schema = Schema<never>,
+  P extends Schema = Schema<undefined>,
+  E = never,
+>(world: WorldDefinition<S, C, M, P, E>): WorldDefinition<S, C, M, P, E> {
+  const { maxPlayers, tickRate, sendRate } = world
+  if (!Number.isFinite(maxPlayers) || maxPlayers <= 0) throw new TypeError('maxPlayers must be a positive number')
+  if (tickRate !== undefined && !(tickRate > 0 && tickRate <= 60))
+    throw new TypeError('tickRate must be greater than 0 and at most 60')
+  if (tickRate !== undefined && sendRate !== undefined && !(sendRate > 0 && sendRate <= tickRate))
+    throw new TypeError('sendRate must be positive and at most tickRate')
+  if (!isJson(world.initialState())) throw new TypeError('initialState() must return plain JSON')
+  return world
+}
+
+export type CommandResult = { applied: true; tick: number } | { applied: false; code: string; reason?: string }
+
+export interface StateFrame<State> {
+  world: string
+  tick: number
+  ms?: number
+  epoch?: string
+  acks: Record<PlayerId, number>
+  state: State
+}
+
+export type SeatChange = 'joined' | 'left' | 'dropped' | 'resumed'
+export type WorldClosedReason = 'deleted' | 'replaced' | 'lost'
+
+export interface WorldRow {
+  id: string
+  state: unknown
+  tick: number
+  seats: { player: PlayerId; profile: unknown }[]
+  updatedAt: number
+}
+
+export interface JoinResult<State> {
+  seat: PlayerId
+  tickRate: number
+  sendRate: number
+  maxPlayers: number
+  frame: StateFrame<State>
+}
+
+export interface MultiplayerSurface<W extends AnyWorld> {
+  clientToServer: {
+    mpJoin: { input: Schema<{ world: string }>; output: Schema<JoinResult<StateOf<W>>> }
+    mpLeave: { input: Schema<{ world: string }>; output: Schema<Record<string, never>> }
+    mpCommand: {
+      input: Schema<
+        { world: string; seq: number; command: InferIn<W['command']> },
+        { world: string; seq: number; command: InferOut<W['command']> }
+      >
+      output: Schema<CommandResult>
+    }
+    mpClock: { input: Schema<{ world: string }>; output: Schema<{ tick: number; ms?: number; epoch?: string }> }
+  }
+  serverToClient: {
+    'mp.state': { payload: Schema<StateFrame<StateOf<W>>> }
+    'mp.message': { payload: Schema<{ world: string; message: MessageOf<W> }> }
+    'mp.seat': { payload: Schema<{ world: string; player: PlayerId; change: SeatChange }> }
+    'mp.closed': { payload: Schema<{ world: string; reason: WorldClosedReason }> }
+  }
+}
+
+export interface MultiplayerFragment<W extends AnyWorld> {
+  shared: MultiplayerSurface<W>
+  collections: { mpWorlds: { schema: Schema<WorldRow>; key: 'id' } }
+}
+
+export type MultiplayerContract<W extends AnyWorld> = ContractPlugin<MultiplayerFragment<W>> & { readonly world: W }
+
+export const WORLDS_COLLECTION = 'mpWorlds'
+
+const worldId = z.string().min(1).max(128)
+const player = z.string().min(1).max(256)
+const tick = z.number().int().min(0)
+
+const rowSchema = z.strictObject({
+  id: worldId,
+  state: z.unknown(),
+  tick,
+  seats: z.array(z.strictObject({ player, profile: z.unknown() })),
+  updatedAt: z.number(),
+})
+
+const surfaceOf = (world: AnyWorld) => {
+  const frame = z.strictObject({
+    world: worldId,
+    tick,
+    ms: z.number().int().min(0).optional(),
+    epoch: z.string().max(64).optional(),
+    acks: z.record(player, z.number().int().min(0)),
+    state: hostSchema(world.state),
+  })
+  const rate = z.number().min(0)
+  return {
+    clientToServer: {
+      mpJoin: {
+        input: z.strictObject({ world: worldId }),
+        output: z.strictObject({ seat: player, tickRate: rate, sendRate: rate, maxPlayers: z.number(), frame }),
+      },
+      mpLeave: { input: z.strictObject({ world: worldId }), output: z.strictObject({}) },
+      mpCommand: {
+        input: z.strictObject({
+          world: worldId,
+          seq: z.number().int().positive().max(Number.MAX_SAFE_INTEGER),
+          command: hostSchema(world.command),
+        }),
+        output: z.union([
+          z.strictObject({ applied: z.literal(true), tick }),
+          z.strictObject({ applied: z.literal(false), code: z.string(), reason: z.string().optional() }),
+        ]),
+      },
+      mpClock: {
+        input: z.strictObject({ world: worldId }),
+        output: z.strictObject({ tick, ms: z.number().optional(), epoch: z.string().optional() }),
+      },
+    },
+    serverToClient: {
+      'mp.state': { payload: frame },
+      'mp.message': {
+        payload: z.strictObject({ world: worldId, message: world.message ? hostSchema(world.message) : z.never() }),
+      },
+      'mp.seat': {
+        payload: z.strictObject({
+          world: worldId,
+          player,
+          change: z.enum(['joined', 'left', 'dropped', 'resumed']),
+        }),
+      },
+      'mp.closed': { payload: z.strictObject({ world: worldId, reason: z.enum(['deleted', 'replaced', 'lost']) }) },
+    },
+  }
+}
+
+/**
+ * The contract-time half of the multiplayer plugin for one game. Pass it in `defineContract({ plugins })`;
+ * the server kit and the client wrapper read the game from its `world`.
+ */
+export function multiplayerContract<W extends AnyWorld>(world: W): MultiplayerContract<W> {
+  const fragment = {
+    shared: surfaceOf(world),
+    collections: { [WORLDS_COLLECTION]: { schema: rowSchema, key: 'id' } },
+  } as unknown as MultiplayerFragment<W>
+  return Object.assign(defineContractPlugin('multiplayer', fragment), { world })
+}

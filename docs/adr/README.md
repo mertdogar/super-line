@@ -1,8 +1,8 @@
 # ADR snapshot — the consolidated position
 
-Where the ADRs *net out*. The ledger lists all 30 as of **2026-11-25**; the standing
+Where the ADRs *net out*. The ledger lists all 31 as of **2026-11-28**; the standing
 position in §2–§4 was compiled on **2026-07-28** and has since gained only the ADR-0030
-paragraph. The individual files are the reasoning and the rejected alternatives; this is the
+and ADR-0031 paragraphs. The individual files are the reasoning and the rejected alternatives; this is the
 standing answer plus the supersession graph, so nobody re-derives a path that was already
 walked and closed.
 
@@ -43,6 +43,7 @@ Repo-internal: `docs/.vitepress/config.ts` excludes `adr/**` from the docs site,
 | 0028 | Liveness belongs to the transport, not a server timer | Accepted 2026-10-14 (cloudflare-workers effort); `liveness: 'socket'` + client `keepalive` |
 | 0029 | A foreign Durable Object's SQLite is a read-only live collection | Accepted 2026-10-21 (remote-rows effort); `syncedSql` trigger capture + `remoteRows` `self` backend + `composeCollections` (a mixed composite is `relay`, its `self` collections read-only) |
 | 0030 | Clients may exchange data directly; the server brokers admission and signaling and stays out of the data path | Accepted 2026-11-25 (plugin-peer effort); authority from the room secret, receiver-side validation, full mesh, no relay. **Qualifies** the server-authoritative tenets for peer-channel payloads only |
+| 0031 | Games run as server-ticked worlds, each owned by one node, sent whole and kept awake by their players | Accepted 2026-11-29 (multiplayer-plugin effort); server runs the game, whole state to everyone, seats held by identity, one Durable Object per world pinned by `onlyWorld`, client ping instead of alarms |
 
 ## 2. The standing position, by subsystem
 
@@ -159,6 +160,15 @@ owner authority is a client-held secret, not server-room membership, because hos
 clients join rooms by name. The receiving client validates every peer message against the
 channel schema; the server never sees, validates or revokes them, kick is enforced by honest
 clients, and the inspector and DevTools see only signaling. `0030`
+
+**A game is a world with one writer, on one node.** `@super-line/plugin-multiplayer` (private)
+runs a game's own functions over one JSON state on the node that owns the world — one Durable
+Object per world on Cloudflare, many worlds per Node process. Commands are requests applied on
+a copy and answered applied or rejected; a fixed-clock tick is optional; the whole state goes to
+every seated player at the send rate, encoded once. Seats belong to the principal and survive a
+drop for a grace period; a wake rebuilds them from the saved row plus world-room membership. A
+ticking world needs no alarms: its clients' clock ping arrives every few seconds (whether that ping or the tick's own timer is what prevents eviction is unsettled — see the ADR's amendment). Clients predict
+their own player and interpolate the rest. `0031`
 
 ## 3. Reversals — closed paths, do not re-walk
 

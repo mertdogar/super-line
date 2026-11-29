@@ -1,0 +1,24 @@
+// One Worker, one Durable Object class, one D1 database. The Worker serves the page from ./dist, Better Auth on
+// /api/auth/* against D1, and forwards a signed-in WebSocket upgrade on /ws?world=<name> to that world's Durable Object.
+{
+  "$schema": "node_modules/wrangler/config-schema.json",
+  "name": "super-line-game-arena-better-auth",
+  "main": "./src/worker.ts",
+  "compatibility_date": "2026-10-01",
+  // Better Auth uses node:crypto and AsyncLocalStorage
+  "compatibility_flags": ["nodejs_compat"],
+  "assets": { "directory": "./dist" },
+  "d1_databases": [
+    {
+      "binding": "DB",
+      "database_name": "game-arena-better-auth",
+      "database_id": "00000000-0000-0000-0000-000000000000",
+      "migrations_dir": "migrations"
+    }
+  ],
+  "durable_objects": {
+    "bindings": [{ "name": "WORLDS", "class_name": "WorldNode" }]
+  },
+  "migrations": [{ "tag": "v1", "new_sqlite_classes": ["WorldNode"] }],
+  "observability": { "enabled": true }
+}

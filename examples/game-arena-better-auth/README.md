@@ -1,0 +1,94 @@
+# example: game-arena-better-auth
+
+The [`game-arena`](../game-arena) game with a different login. The arena signs players in with super-line's own
+auth plugin. This copy uses [Better Auth](https://better-auth.com) instead, so it shows how to put a world behind an
+auth library you already use. The game, the netcode, the profiling card and the simulated delay are unchanged.
+
+- **Better Auth** handles accounts: email and password only, stored in Cloudflare D1 (Cloudflare's SQLite
+  database, bound to the Worker as `DB`).
+- **Hono** (a small web framework) serves Better Auth's routes and the socket route from one Worker.
+- **`@super-line/plugin-multiplayer`** runs the world, one Durable Object per world, as in the arena.
+- **PlayCanvas** draws it.
+
+## Run it locally
+
+From the repo root, once:
+
+```bash
+pnpm install
+```
+
+Then, from this directory:
+
+```bash
+cp .dev.vars.example .dev.vars   # holds BETTER_AUTH_SECRET for wrangler dev
+pnpm dev                         # vite build, apply the D1 migration locally, wrangler dev
+```
+
+`pnpm dev` builds the page, runs `wrangler d1 migrations apply DB --local` and starts `wrangler dev`. Open the URL it
+prints, sign up, and move with WASD or the arrow keys. `?world=<name>` picks a world (the default is `lobby`).
+`?delay=150&jitter=20` simulates network delay, as in the arena.
+
+For a second player, use a private window or another browser. Tabs of one browser share the session cookie, so a
+second tab is the same player and takes the first tab's seat.
+
+## Deploy
+
+Deploying is not scripted. From this directory:
+
+```bash
+wrangler d1 create game-arena-better-auth   # prints the database id
+# paste that id into wrangler.jsonc; it ships with a placeholder
+wrangler secret put BETTER_AUTH_SECRET
+wrangler d1 migrations apply DB --remote
+wrangler deploy
+```
+
+## How it fits together
+
+One Worker serves one origin, so the session cookie set by `/api/auth/*` is sent with the socket request too.
+
+- **`/api/auth/*`** goes to Better Auth.
+- **`/ws?world=<name>`** goes to the Durable Object named after the world, after a session check.
+- **Everything else** is the built page, served from `./dist` as static assets.
+
+The session is checked once, when the socket connects. The Worker calls `auth.api.getSession` with the request's
+cookie:
+
+- **With a session**, the Worker removes any `x-arena-user-id` and `x-arena-user-name` headers the client sent,
+  sets them itself from the session, and forwards the request to the world. The world trusts these headers because
+  only the Worker can reach a Durable Object.
+- **Without a session**, the Worker accepts the upgrade and closes the socket with code 4401. The world never wakes,
+  and the super-line client treats 4401 as a refusal and stops retrying.
+
+The world has no auth code and no database access. `authenticate` reads the two headers. `identify` returns the user
+id, which becomes the principal (the identity a seat belongs to). The multiplayer plugin's `authorize` takes the
+display name from the connection.
+
+The page uses Better Auth's browser client (`createAuthClient` from `better-auth/client`) for the form. It creates
+the super-line client only while a session exists, and drops it on sign-out.
+
+## What changed from game-arena
+
+Three files are rewritten. The rest of `src/` is copied as is.
+
+- **`src/contract.ts`** has the game's fragment only. Without plugin-auth there is no auth fragment and no guest
+  role.
+- **`src/worker.ts`** gains the Hono app, Better Auth on D1 and the session check on `/ws`. The world loses
+  plugin-auth and its collections: it reads identity from the two headers.
+- **`src/main.ts`** signs in with Better Auth's client instead of plugin-auth's, and connects only after sign-in.
+
+New files: `migrations/0001_better_auth.sql` (Better Auth's tables), `.dev.vars.example` and the D1 binding in
+`wrangler.jsonc`.
+
+Left out compared with the arena: the bot runner (`bench/`) and the tests.
+
+## Things to know
+
+- **Accounts are global.** One account in D1 works in every world. The arena keeps accounts per world, in each
+  world's Durable Object.
+- **The session is checked only at connect.** A session revoked elsewhere, or one that expires, keeps its open
+  socket. The next reconnect is refused with 4401.
+- **The schema is a committed SQL migration.** Better Auth's D1 docs show an endpoint that migrates the schema on
+  request. An unprotected schema endpoint is a poor thing to copy from an example, so this one applies the migration
+  with `wrangler d1 migrations apply`.

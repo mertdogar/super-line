@@ -15,6 +15,8 @@ Decide how a connection proves who it is. Both strategies run at connect time th
 
 Reach for the plugin unless you're bringing your own identity system — it's the fastest path to a real login, and every page below builds on it.
 
+To bring your own auth library instead, see [`examples/game-arena-better-auth`](https://github.com/mertdogar/super-line/tree/main/examples/game-arena-better-auth): Better Auth on Cloudflare D1 checks the session cookie in the Worker, and the world reads the verified identity in a hand-rolled `authenticate`.
+
 ## The plugin, in three touch-points
 
 Adding the plugin is the same three edits every time — the contract, the server, the client:

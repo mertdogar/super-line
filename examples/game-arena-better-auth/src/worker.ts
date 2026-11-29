@@ -1,0 +1,84 @@
+import { cloudflareCollections } from '@super-line/collections-cloudflare'
+import { SuperLineError } from '@super-line/core'
+import { defineWorld } from '@super-line/plugin-multiplayer'
+import { multiplayer } from '@super-line/plugin-multiplayer/server'
+import { createSuperLineServer } from '@super-line/server'
+import { createDurableNode, routeToNode } from '@super-line/transport-cloudflare'
+import { betterAuth } from 'better-auth'
+import { Hono } from 'hono'
+import { contract } from './contract.js'
+import { arena } from './world.js'
+
+interface Env {
+  DB: D1Database
+  WORLDS: DurableObjectNamespace
+  BETTER_AUTH_SECRET: string
+  MAX_PLAYERS?: string
+}
+
+interface Player {
+  userId: string
+  name: string
+}
+
+const USER_ID = 'x-arena-user-id'
+const USER_NAME = 'x-arena-user-name'
+
+const authOf = (env: Env, url: string) =>
+  betterAuth({
+    database: env.DB,
+    secret: env.BETTER_AUTH_SECRET,
+    baseURL: new URL(url).origin,
+    emailAndPassword: { enabled: true },
+  })
+
+const header = (value: string | string[] | undefined) => (Array.isArray(value) ? value[0] : value)
+
+// One Durable Object per world, reached by name. It trusts the identity headers the Worker sets; it never sees a cookie.
+export class WorldNode extends createDurableNode((ctx, env: Env, base) => {
+  const name = ctx.id.name
+  if (name === undefined) throw new Error('WorldNode must be reached by name')
+  const mp = multiplayer<typeof arena, Player>({
+    world: env.MAX_PLAYERS ? defineWorld({ ...arena, maxPlayers: Number(env.MAX_PLAYERS) }) : arena,
+    onlyWorld: name,
+    stats: true,
+    authorize: ({ joiner, ctx }) => (joiner.userId ? { profile: { name: ctx.name.slice(0, 64) } } : false),
+  })
+  return createSuperLineServer(contract, {
+    ...base,
+    collections: cloudflareCollections(ctx.storage, contract.collections),
+    authenticate: (handshake) => {
+      const userId = header(handshake.headers[USER_ID])
+      if (!userId) throw new SuperLineError('UNAUTHORIZED', 'Sign in first')
+      const player: Player = { userId, name: decodeURIComponent(header(handshake.headers[USER_NAME]) ?? '') }
+      return { role: 'user' as const, ctx: player }
+    },
+    identify: (conn) => (conn.ctx as Player).userId,
+    plugins: [mp.plugin],
+  })
+}) {}
+
+const app = new Hono<{ Bindings: Env }>()
+
+app.on(['GET', 'POST'], '/api/auth/*', (c) => authOf(c.env, c.req.url).handler(c.req.raw))
+
+// Files in ./dist are served before this runs. Only the socket path reaches a world: every request wakes it.
+app.get('/ws', async (c) => {
+  const world = c.req.query('world')
+  if (!world) return c.text('Missing ?world=', 400)
+  const session = await authOf(c.env, c.req.url).api.getSession({ headers: c.req.raw.headers })
+  if (!session) {
+    if (c.req.header('upgrade') !== 'websocket') return c.text('Unauthorized', 401)
+    // The client stops reconnecting only on close code 4401; an HTTP 401 on the upgrade would make it retry forever.
+    const { 0: client, 1: server } = new WebSocketPair()
+    server.accept()
+    server.close(4401, 'unauthorized')
+    return new Response(null, { status: 101, webSocket: client })
+  }
+  const headers = new Headers(c.req.raw.headers)
+  headers.set(USER_ID, session.user.id)
+  headers.set(USER_NAME, encodeURIComponent(session.user.name))
+  return routeToNode(new Request(c.req.raw, { headers }), c.env.WORLDS, { name: () => world })
+})
+
+export default app

@@ -5,8 +5,17 @@ Server-run game worlds for super-line. A **world** is one JSON state that only t
 every seated player. Clients predict their own player and draw everyone else smoothly a moment behind. The same
 code runs in one Node process, which hosts many worlds, and on Cloudflare, with one Durable Object per world.
 
-> **Private and unpublished.** This package lives in the super-line repo and is not on npm. The API may still
-> change before it is published.
+```bash
+pnpm add @super-line/plugin-multiplayer
+```
+
+Guides: [run a game world](https://super-line.dogar.biz/how-to/plugin-multiplayer) ·
+[game worlds on Cloudflare](https://super-line.dogar.biz/how-to/multiplayer-on-cloudflare) ·
+[measure and tune](https://super-line.dogar.biz/how-to/multiplayer-measure-and-tune) ·
+[tutorial](https://super-line.dogar.biz/tutorials/build-a-multiplayer-game) ·
+[how it works](https://super-line.dogar.biz/concepts/server-ticked-worlds).
+
+> **0.x.** The API may change between minor versions.
 
 ## The game
 
@@ -133,7 +142,7 @@ The server kit's options:
 | --- | --- |
 | `world` | the game from `defineWorld` |
 | `onlyWorld` | `string \| null`, required. A string is the one world id this server hosts; any other id gets `WRONG_WORLD` before `authorize` runs. `null` hosts any id. |
-| `authorize` | required. `({ joiner, player, world, exists, ctx }) => false \| true \| { profile }`, may be async. Deny-by-default: `false`, a throw or a missing hook refuses the join. When the world has a `profile` schema, return `{ profile }`; it is validated and reaches the game as `ctx.profile`. `exists` is whether the world has been created. |
+| `authorize` | required. `({ joiner, player, world, exists, ctx }) => false \| true \| { profile }`, may be async. Deny-by-default: `false` or a missing hook refuses the join with `FORBIDDEN`; a throw fails the join with that error if it is a `SuperLineError`, otherwise with `INTERNAL`. When the world has a `profile` schema, return `{ profile }`; it is validated and reaches the game as `ctx.profile`. `exists` is whether the world has been created. |
 | `seatGraceMs` | how long a dropped player's seat is held, default 30 000; `0` leaves at once |
 | `saveEveryMs` | how often a ticking world saves, default 5 000 |
 | `stats` | measure each world, default `false`. See [Stats](#stats). |
@@ -230,8 +239,7 @@ connection id.
 
 Each world is one row in the server-only collection `mpWorlds`, which the contract fragment declares: the state,
 the tick and the seats with their profiles. Clients get `FORBIDDEN` on it. The row is written on join, on leave
-and grace expiry, every `saveEveryMs` while ticking, after every applied command in a world with no tick, and
-when the last seat leaves. A crash or restart can lose up to one save interval of a ticking world.
+and grace expiry, every `saveEveryMs` while ticking, and after every applied command in a world with no tick. A crash or restart can lose up to one save interval of a ticking world.
 
 On the first join after a restart the world loads from its row with every seat away. A row whose state no longer
 fits the state schema fails the join with `STATE_INVALID` until the host fixes or deletes it.
@@ -272,9 +280,10 @@ export default {
 } satisfies ExportedHandler<Env>
 ```
 
-A world with no tick hibernates between commands. When an object wakes, the plugin reloads each world from its
+A world with no tick can hibernate between commands, once no dropped player's seat is still inside its grace
+period (that timer keeps the object awake). When an object wakes, the plugin reloads each world from its
 row and gives the surviving connections their seats back without `onJoin`. The clock restarts from the saved
-tick, and everyone gets one fresh frame. A connection with nothing saved to go back to gets `closed` with `lost`.
+tick, so a ticking world loses what happened since its last save, and everyone gets one fresh frame. A connection with nothing saved to go back to gets `closed` with `lost`.
 `ctx.id.name` is set on a wake caused by a WebSocket message, so the host does not need to store the name.
 
 ## With plugin-auth

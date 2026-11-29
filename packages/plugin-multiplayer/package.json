@@ -1,11 +1,25 @@
 {
   "name": "@super-line/plugin-multiplayer",
-  "version": "0.0.0",
-  "private": true,
+  "version": "0.1.0",
   "type": "module",
   "description": "Server-run game worlds for super-line — the server owns one JSON state per world and sends it to every seated player. A paired plugin (contract · server · client).",
+  "keywords": [
+    "super-line",
+    "plugin",
+    "multiplayer",
+    "game-server",
+    "realtime",
+    "durable-objects"
+  ],
   "license": "MIT",
   "author": "Mert",
+  "repository": {
+    "type": "git",
+    "url": "git+https://github.com/mertdogar/super-line.git",
+    "directory": "packages/plugin-multiplayer"
+  },
+  "homepage": "https://mertdogar.github.io/super-line/",
+  "bugs": "https://github.com/mertdogar/super-line/issues",
   "main": "./dist/index.cjs",
   "module": "./dist/index.js",
   "types": "./dist/index.d.ts",
@@ -43,14 +57,19 @@
   },
   "files": [
     "dist",
+    "CHANGELOG.md",
     "THIRD_PARTY_NOTICES.md"
   ],
   "sideEffects": false,
   "engines": {
     "node": ">=18"
   },
+  "publishConfig": {
+    "access": "public"
+  },
   "scripts": {
-    "build": "tsup"
+    "build": "tsup",
+    "prepublishOnly": "tsup && node ../../scripts/check-changelog.mjs && node ../../scripts/check-manifest.mjs"
   },
   "dependencies": {
     "@logtape/logtape": "^2.2.4",

@@ -44,7 +44,7 @@ export interface MultiplayerServerOptions<W extends AnyWorld, Ctx> {
   authorize: (args: AuthorizeArgs<Ctx>) => Awaitable<AuthorizeVerdict<W>>
   /** How long a dropped player's seat is held for a reconnect before the game hears `onLeave`. Default 30 000; `0` leaves at once. */
   seatGraceMs?: number
-  /** How often a ticking world saves its row, counted in ticks. Default 5 000. */
+  /** How often a ticking world saves its row, in milliseconds. Default 5 000. */
   saveEveryMs?: number
   /**
    * Measure each world: tick and save durations, tick rate, frame size and counts. The numbers ride in every

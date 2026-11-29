@@ -58,7 +58,7 @@ Read a complete **adapter** (it fits on the page), run a two-node cluster in the
 
 ## Going deeper
 
-Three larger builds continue where the path ends — same project style, bigger payoffs:
+Four larger builds continue where the path ends — same project style, bigger payoffs:
 
 - **[Put a live AI agent in the chat](/tutorials/ai-agent-chat)** — an agent is just a provisioned user with an API key; three library calls make it a live, streaming participant in the Tutorial 5 channel.
 - **[Co-edit a canvas with an agent](/tutorials/collaborative-canvas-with-agent)** — a human and an AI agent as co-writers on one Tutorial 6-style document, attached to a chat channel.

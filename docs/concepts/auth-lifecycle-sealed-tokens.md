@@ -44,7 +44,7 @@ Both kinds land on `conn.ctx` and are dispatched by the server on the compact do
 
 ## Both kinds are server-authored
 
-This is the headline of the 2026-07-24 change. Since client-side minting was retired, **there is no client-facing mint at all** — so `ctx.claims` is server-authored on a signed assertion just as `ctx.sealed` is on a sealed one. The kinds now differ *only* in whether the holder can *read* the payload, never in who *authors* it. Both are forge-proof; a JWS is signed and a JWE is AEAD-authenticated, so neither can be tampered with in flight.
+**There is no client-facing mint at all**, so `ctx.claims` is server-authored on a signed assertion just as `ctx.sealed` is on a sealed one. The kinds now differ *only* in whether the holder can *read* the payload, never in who *authors* it. Both are forge-proof; a JWS is signed and a JWE is AEAD-authenticated, so neither can be tampered with in flight.
 
 ## Why are sealed assertions server-minted only?
 

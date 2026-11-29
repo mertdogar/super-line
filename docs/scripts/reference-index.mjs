@@ -33,7 +33,7 @@ Hand-written quick lookups alongside the generated API:
 ${api('core', '`defineContract`, wire types, `SuperLineError`, transport & collection interfaces')}
 ${api('server', '`createSuperLineServer` — implements the contract, owns rooms/topics/auth, cluster bus, collection co-writers')}
 ${api('client', '`createSuperLineClient` — calls the contract with full inference, reconnection, collections')}
-${api('react', '`createSuperLineHooks` — typed hooks over the client (requests, events, `useCollection`/`useDoc`)')}
+${api('react', '`SuperLineProvider` + module-level hooks typed once through `Register` (`useRequest`, `useEvent`, `useCollection`, `useDoc`)')}
 
 ## Transports — the client ↔ server wire
 

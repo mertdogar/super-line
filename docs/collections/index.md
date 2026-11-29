@@ -1,6 +1,6 @@
 # Collections
 
-A **collection** is super-line's persisted-state primitive: named, typed state you declare **on the contract**, so the server validates every write and the types flow end-to-end with no codegen. It's the relational successor to the retired last-writer-wins Store family.
+A **collection** is super-line's persisted-state primitive: named, typed state you declare **on the contract**, so the server validates every write and the types flow end-to-end with no codegen.
 
 One `collection(n)` concept, **two consistency models**:
 

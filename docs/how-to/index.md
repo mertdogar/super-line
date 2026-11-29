@@ -1,101 +1,88 @@
 # How-to guides
 
-Task-oriented recipes — each solves one problem and assumes you know the basics. If you don't, start with the [Tutorials](/tutorials/) for a guaranteed-success build, then come back here to get a specific thing done.
+Each guide solves one task and assumes you know the basics. New to super-line? Read [Start here](/start), or walk the [tutorials](/tutorials/) first.
 
-## Contract & interactions
+## Contract & wire
 
-The three wire patterns declared on one contract, plus the cross-node bus.
+The three wire patterns on one contract, and how payloads and per-connection state cross it.
 
-- [Requests](/how-to/requests) — typed request/response calls with validated inputs and results.
-- [Events & rooms](/how-to/events-rooms) — push server events to a client, a room, or everyone.
-- [Topics](/how-to/topics) — let clients subscribe to server-owned streams and authorize each subscribe.
-- [Cluster event bus](/how-to/cluster-event-bus) — `server.publish`/`server.subscribe` across nodes with local echo.
+- [Implement requests](/how-to/requests) — typed request/response calls with validated inputs and results.
+- [Push events & broadcast to rooms](/how-to/events-rooms) — push server events to a client, a room, or everyone.
+- [Subscribe to topics](/how-to/topics) — let clients subscribe to server-owned streams and authorize each subscribe.
+- [Use the cluster event bus](/how-to/cluster-event-bus) — `server.publish`/`server.subscribe` across nodes with local echo.
+- [Configure serialization](/how-to/serialization) — control how payloads cross the wire.
+- [Hand a connection its credentials (env)](/how-to/connection-env) — typed, server-owned per-connection state the client reads live.
 
-## Transports
+## Data
 
-The pluggable client↔server wire. Pick one, then wire it on both ends.
+Typed collections on the contract: rows you query, documents you co-edit, and where they are stored.
 
-- [Choose a transport](/how-to/choose-a-transport) — decide between WebSocket, HTTP, libp2p, Cloudflare, and loopback.
-- [WebSocket transport](/how-to/transport-websocket) — the default duplex transport for server and client.
-- [HTTP transport](/how-to/transport-http) — SSE plus long-poll where a socket won't do.
-- [libp2p transport](/how-to/transport-libp2p) — bring your own libp2p node to reach the server over WebRTC or WebTransport. (For client-to-client data, see [Link clients directly](/how-to/plugin-peer).)
-- [Cloudflare Durable Objects](/how-to/cloudflare-durable-objects) — host a node in a Durable Object whose sockets hibernate and resume transparently.
-- [Loopback transport](/how-to/transport-loopback) — in-memory client↔server for fast tests.
+- [Overview: rows vs. documents](/collections/) — the two consistency models and when to use each.
+- [Row collections](/collections/row-collections) — declare, write, and subscribe to live row-sets.
+- [CRDT document collections](/collections/crdt-documents) — documents whose concurrent edits merge, validated before commit.
+- [Row-level security & policies](/collections/policies) — deny-by-default `read` filters and `write` guards.
+- [Query with TanStack DB](/collections/tanstack-db) — joins and optimistic writes over the live sync.
+- [Backends & clustering](/collections/backends) — memory, SQLite, Postgres, Cloudflare, and how each reaches other nodes.
+- [Choose a collection backend](/how-to/choose-a-collection-backend) — match a backend to your durability and clustering needs.
+- [Run pg_durable beside super-line](/how-to/pg-durable-beside-super-line) — share the Postgres tier with Microsoft's durable-execution extension.
+- [Serve another Durable Object's tables](/how-to/cloudflare-remote-rows) — stream SQLite tables of objects beside your Cloudflare node as one live, read-only collection.
 
-## Authentication
+## Auth
 
-Prove who's on a connection — the connect-time primitive, or the batteries-included plugin.
+Prove who is on a connection: the connect-time primitive, or the first-party plugin.
 
 - [Choose an auth strategy](/how-to/choose-an-auth-strategy) — hand-rolled `authenticate` vs. `@super-line/plugin-auth`.
-- [Authenticate & assign roles](/how-to/roles-auth) — freeze a role at connect with `authenticate(handshake)`.
-- [Add authentication (plugin)](/how-to/plugin-auth) — first-party identity, sessions, roles, keys, and JWT in three touch-points.
-- [Sessions, roles & API keys](/how-to/auth-sessions-roles-keys) — durable sessions, roles-as-data, and `slp_` service keys.
+- [Authenticate & assign roles](/how-to/roles-auth) — fix a role at connect with `authenticate(handshake)`.
+- [Add authentication (plugin)](/how-to/plugin-auth) — sign-up, sessions, roles, keys, and JWT in three touch-points.
+- [Sessions, roles & API keys](/how-to/auth-sessions-roles-keys) — durable sessions, roles as data, and `slp_` service keys.
 - [JWT & sealed tokens](/how-to/auth-jwt-sealed-tokens) — server-minted bearer assertions for stateless and cross-service connect.
 - [Server-side hooks](/how-to/auth-hooks) — before/after connection admission, provisioning policy, and audit.
 - [Provision an agent identity](/how-to/auth-agent-identity) — run an AI agent as an ordinary API-key user.
 - [Reset a password](/how-to/auth-password-reset) — logged-out recovery through a host callback.
 
-## Collections
+## React
 
-Where typed collection state lives, and how it reaches other nodes.
+- [Use the React hooks](/how-to/react) — declare `Register` once, wrap the app in `SuperLineProvider`, and use typed `useRequest`, `useEvent`, `useCollection` and `useDoc`.
 
-- [Choose a collection backend](/how-to/choose-a-collection-backend) — match a row and CRDT backend to your durability and clustering needs.
-- [Run pg_durable beside super-line](/how-to/pg-durable-beside-super-line) — share the `self` tier's Postgres with Microsoft's durable-execution extension and watch its workflows through Electric.
-- [Serve another Durable Object's tables](/how-to/cloudflare-remote-rows) — stream the runtime-created SQLite tables of objects beside your Cloudflare node as one live, read-only collection.
+## Plugins
 
-## Queues & workers
+Whole features that merge into your contract. The [plugin catalog](/plugins/) compares them.
 
-- [Add a queue (plugin)](/how-to/plugin-queue) — wire `@super-line/plugin-queue` into one contract and one server.
-- [Enqueue and observe jobs](/how-to/queue-jobs) — create jobs from a request handler and expose safe summaries to a browser.
-- [Schedule periodic jobs](/how-to/queue-schedules) — run cron schedules with timezones, catch-up, and overlap policy.
-- [Run queues across a cluster](/how-to/queue-clusters) — use durable cluster-wide concurrency, leases, and stable node keys.
+- **Queues & workers:** [add a queue](/how-to/plugin-queue) · [enqueue and observe jobs](/how-to/queue-jobs) · [schedule periodic jobs](/how-to/queue-schedules) · [run queues across a cluster](/how-to/queue-clusters)
+- **Chat:** [add a chat backbone](/how-to/plugin-chat) · [stream an agent's turn](/how-to/chat-streaming) · [run an AI chat bot](/how-to/chat-bots) · [attach channel resources](/how-to/chat-resources) · [drive a channel from scripts](/how-to/chat-headless)
+- **Peer:** [link clients directly](/how-to/plugin-peer) — rooms whose members exchange data over WebRTC, with the server brokering admission.
+- **Game worlds:** [add game worlds](/how-to/plugin-multiplayer) · [run them on Cloudflare](/how-to/multiplayer-on-cloudflare) · [measure and tune](/how-to/multiplayer-measure-and-tune)
+- **Super Harness:** [a supervisor and subagent runtime](/plugins/super-harness), maintained in its own repository.
 
-## Server
+## Transports & scaling
 
-Authorize, extend, and observe the server-authoritative core.
+The client ↔ server wire, and the server ↔ server fan-out that lets you add nodes.
 
-- [Connection env](/how-to/connection-env) — vend typed, server-owned per-connection state the client reads live.
-- [Chat backbone](/how-to/plugin-chat) — add channels, membership control, and messages via `@super-line/plugin-chat`.
-- [Plugin-chat 0.5 migration](/how-to/plugin-chat-0-5-migration) — move from assembled feeds and bot helpers to durable per-message parts and host-owned automation policy.
-- [Run a game world (plugin)](/how-to/plugin-multiplayer) — a server-ticked world with seats, commands and whole-state frames via `@super-line/plugin-multiplayer`.
-- [Game worlds on Cloudflare](/how-to/multiplayer-on-cloudflare) — one Durable Object per world, and what a wake does.
-- [Measure and tune a game world](/how-to/multiplayer-measure-and-tune) — client and server stats, simulated delay, and a bot runner.
-- [Migrate to the one React binding](/how-to/react-one-binding-migration) — `Register` moved to `@super-line/react`, plugin-auth/react shrank to the session owner, chat auto-builds its client, `useRequest` unified.
-- [Chat streaming](/how-to/chat-streaming) — store an agent's whole turn as typed parts that stream live and survive reloads.
-- [Chat bots](/how-to/chat-bots) — run an LLM as a regular authenticated user over its own connection.
-- [Chat resources](/how-to/chat-resources) — attach your CRDT documents to channels with membership-gated access.
-- [Chat headless](/how-to/chat-headless) — drive a channel from scripts over a stdin/stdout line protocol.
-- [Middleware & lifecycle](/how-to/middleware-lifecycle) — hook connect, disconnect, and per-message handling.
-- [Errors](/how-to/errors) — throw and handle `SuperLineError` across the wire.
-- [Introspection & presence](/how-to/introspection-and-presence) — inspect topology, connections, and who's online.
-- [Composition](/how-to/composition) — assemble a contract from surfaces with `defineSurface`/`mergeSurfaces`.
-- [Building plugins](/how-to/building-plugins) — ship a paired contract-fragment plus runtime bundle.
-
-## Client
-
-Consume the contract from the browser or Node.
-
-- [React](/how-to/react) — bind requests, events, topics, and collections with `createSuperLineHooks`.
-- [Serialization](/how-to/serialization) — control how payloads cross the wire.
-- [Link clients directly (plugin)](/how-to/plugin-peer) — rooms whose members exchange data over WebRTC data channels, with the server brokering admission and signaling.
-
-## Scaling
-
-Fan out across nodes with a pluggable server↔server adapter.
-
+- [Choose a transport](/how-to/choose-a-transport) — WebSocket, HTTP, libp2p, Cloudflare, or loopback.
+- [WebSocket](/how-to/transport-websocket) · [HTTP — SSE & long-poll](/how-to/transport-http) · [libp2p & WebRTC](/how-to/transport-libp2p) · [Cloudflare Durable Objects](/how-to/cloudflare-durable-objects) · [Loopback (for tests)](/how-to/transport-loopback)
 - [Choose an adapter](/how-to/choose-an-adapter) — match a fan-out backend to your deployment.
-- [Redis adapter](/how-to/adapter-redis) — pub/sub fan-out over Redis.
-- [libp2p adapter](/how-to/adapter-libp2p) — broker-less gossip fan-out.
-- [RabbitMQ adapter](/how-to/adapter-rabbitmq) — fan-out over a RabbitMQ broker.
-- [ZeroMQ adapter](/how-to/adapter-zeromq) — fan-out over ZeroMQ sockets.
+- [Redis](/how-to/adapter-redis) · [libp2p](/how-to/adapter-libp2p) · [RabbitMQ](/how-to/adapter-rabbitmq) · [ZeroMQ](/how-to/adapter-zeromq)
 
-## Tooling & workflow
+## Debug & operate
 
-Develop, test, and operate super-line.
+- [Handle errors](/how-to/errors) — throw and handle `SuperLineError` across the wire.
+- [Debug with logs](/how-to/debugging-with-logs) — turn on super-line's internal diagnostics.
+- [Query presence & topology](/how-to/introspection-and-presence) — inspect nodes, connections, and who is online.
+- [Hook the connection lifecycle](/how-to/middleware-lifecycle) — connect, disconnect, and per-message middleware.
+- [Inspect with Control Center](/how-to/control-center) — topology and live traffic in the browser.
+- [Debug a tab with DevTools](/how-to/devtools-panel) — one client's requests, reconnects, subscriptions, and documents.
+- [Test your app](/how-to/testing) — drive contracts end to end over the loopback transport.
+- [Use with your AI agent](/how-to/ai-agents) — give a coding agent the super-line skill.
 
-- [Control Center](/how-to/control-center) — inspect topology and live message traffic in the browser.
-- [DevTools panel](/how-to/devtools-panel) — debug one tab's client: in-flight requests, reconnect backoff, per-subscription routing, CRDT contents.
-- [Testing](/how-to/testing) — drive contracts end to end with the loopback transport.
-- [AI agents](/how-to/ai-agents) — wire agents as first-class server-authoritative writers.
+## Extend
 
-Want the model behind these recipes rather than the steps? See [Concepts](/concepts/why-super-line). Every export is catalogued in the [API reference](/reference/).
+- [Build a plugin](/how-to/building-plugins) — ship a contract fragment with its server and client halves.
+- [Compose / embed a library](/how-to/composition) — assemble a contract from surfaces with `defineSurface`/`mergeSurfaces`.
+
+## Upgrading
+
+- [Auth to 0.8 (React)](/how-to/plugin-auth-0-8-migration)
+- [Chat from 0.4 to 0.5](/how-to/plugin-chat-0-5-migration)
+- [To the one React binding](/how-to/react-one-binding-migration)
+
+Want the model behind these guides? See [Concepts](/concepts/). Every export is in the [API reference](/reference/).

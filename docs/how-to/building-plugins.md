@@ -51,7 +51,7 @@ The tap costs nothing when no plugin registers one. It is *node-local*: it only 
 
 ## 2 · Add middleware & lifecycle
 
-The server's `use`, `onConnection`, `onDisconnect`, and `onError` used to be singular — one function each, so two concerns couldn't share them. A plugin multiplexes into all of them: the host runs first, then every plugin in array order, each listener error-isolated.
+A plugin can add its own `use`, `onConnection`, `onDisconnect`, and `onError` beside the host's, so two concerns share each hook: the host runs first, then every plugin in array order, each listener error-isolated.
 
 ```ts
 return {
@@ -135,7 +135,7 @@ export function activity(): SuperLinePlugin<typeof activitySurface> {
 }
 ```
 
-The host merges the fragment into a role, and `implement()` no longer requires `activity.totals`:
+The host merges the fragment into a role, and `implement()` doesn't ask the host for `activity.totals`, because the plugin answers it:
 
 ```ts
 import { mergeSurfaces } from '@super-line/core'

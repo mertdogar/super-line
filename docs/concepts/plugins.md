@@ -145,12 +145,13 @@ interface SuperLineClientPlugin {
   onConnect?: () => void                 // first successful connect
   onDisconnect?: (code: number) => void  // socket dropped
   onReconnect?: () => void               // each reconnect after the first
+  onClientSideEvent?: (event: ClientTapEvent) => void  // client tap: frames, requests, deliveries
+  setup?: (ctx: ClientPluginContext) => (() => void) | void  // run once; return a dispose
   implement?: Record<string, (input) => unknown>  // answer the library's server→client requests
-  onEvent?: (event: TapEvent) => void    // reserved; client taps are not instrumented yet
 }
 ```
 
-The matching `onConnect` / `onDisconnect` / `onReconnect` options live on the client directly too, alongside an `onError(error, info)` sink that catches a throw from any lifecycle hook (host or plugin; default logs to console). A client `implement` handler that collides with the app's `implement` or another plugin's throws, naming the key.
+The matching `onConnect` / `onDisconnect` / `onReconnect` options live on the client directly too, alongside an `onError(error, info)` sink that catches a throw from any lifecycle hook (host or plugin; default logs to console). A client `implement` handler that collides with the app's `implement` or another plugin's throws, naming the key. `onClientSideEvent` is the client's tap; the [DevTools panel](/how-to/devtools-panel) is built on it.
 
 ## Collisions never pass silently
 

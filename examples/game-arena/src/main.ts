@@ -1,0 +1,119 @@
+import { createSuperLineClient } from '@super-line/client'
+import { authClient } from '@super-line/plugin-auth/client'
+import type { TokenStorage } from '@super-line/plugin-auth/client'
+import { multiplayerClient } from '@super-line/plugin-multiplayer/client'
+import type { MultiplayerClient, World } from '@super-line/plugin-multiplayer/client'
+import { webSocketClientTransport } from '@super-line/transport-websocket'
+import { arenaContract, contract } from './contract.js'
+import { startArena } from './scene.js'
+import type { View } from './scene.js'
+import type { arena, Point } from './world.js'
+
+const WORLD = new URLSearchParams(location.search).get('world') || 'lobby'
+const url = `${location.protocol === 'https:' ? 'wss' : 'ws'}://${location.host}/ws?world=${encodeURIComponent(WORLD)}`
+
+// Per tab, so two tabs can be two players; a reload keeps the tab's session and so its seat.
+const storage: TokenStorage = {
+  get: () => sessionStorage.getItem('game-arena.token'),
+  set: (t) => (t ? sessionStorage.setItem('game-arena.token', t) : sessionStorage.removeItem('game-arena.token')),
+}
+
+const auth = authClient({
+  authedRole: 'user',
+  storage,
+  connect: ({ role, params }) =>
+    createSuperLineClient(contract, {
+      transport: webSocketClientTransport({ url }),
+      role: role as 'user',
+      params,
+      keepalive: 30_000,
+    }),
+})
+
+const $ = <T extends HTMLElement>(id: string) => document.getElementById(id) as T
+const authForm = $<HTMLFormElement>('auth')
+const hud = $<HTMLDivElement>('hud')
+const who = $<HTMLSpanElement>('who')
+const notice = $<HTMLDivElement>('notice')
+const formError = $<HTMLParagraphElement>('form-error')
+
+let bound: unknown
+let mp: MultiplayerClient<typeof arena> | undefined
+let world: World<typeof arena> | undefined
+let sent: Point | undefined
+
+function say(text: string | undefined): void {
+  notice.textContent = text ?? ''
+  notice.hidden = !text
+}
+
+async function bind(): Promise<void> {
+  const { status, pending, displayName } = auth.state
+  if (pending) return
+  authForm.hidden = status === 'authed'
+  hud.hidden = status !== 'authed'
+  who.textContent = displayName ?? ''
+  const client = status === 'authed' ? auth.client : undefined
+  if (client === bound) return
+  bound = client
+  mp?.close()
+  mp = world = sent = undefined
+  if (!client) return
+  const m = (mp = multiplayerClient(client, arenaContract))
+  try {
+    const w = await m.join(WORLD)
+    if (mp !== m) return
+    world = w
+    say(undefined)
+    w.on('closed', ({ reason }) => {
+      if (world === w) world = undefined
+      if (reason === 'replaced') say('You opened this world in another tab, which took your seat. Reload to play here.')
+      else if (reason !== 'left') say(`You left the world (${reason}). Reload to rejoin.`)
+    })
+  } catch (err) {
+    say(`Could not join: ${(err as Error).message}`)
+  }
+}
+
+authForm.addEventListener('submit', (e) => {
+  e.preventDefault()
+  formError.textContent = ''
+  const form = new FormData(authForm)
+  const email = String(form.get('email'))
+  const password = String(form.get('password'))
+  const signUp = (e.submitter as HTMLButtonElement | null)?.name === 'signUp'
+  const done = signUp
+    ? auth.signUp({ email, password, displayName: String(form.get('displayName')) || email.split('@')[0]! })
+    : auth.signIn({ email, password })
+  done
+    .then(() => {
+      if (auth.state.error) formError.textContent = auth.state.error.reason
+    })
+    .catch((err: Error) => (formError.textContent = err.message))
+})
+
+$('sign-out').addEventListener('click', () => {
+  void (async () => {
+    await world?.leave()
+    await auth.signOut()
+  })()
+})
+
+function frame(input: Point): View | undefined {
+  const w = world
+  if (!w) return undefined
+  if (input.x !== sent?.x || input.y !== sent?.y) {
+    sent = input
+    w.send(input).catch(() => (sent = undefined))
+  }
+  const players: View['players'] = []
+  for (const [id, p] of Object.entries(w.state.players)) {
+    const at = w.at(id)
+    if (at) players.push({ id, name: p.name, x: at.x, y: at.y, me: id === w.seat })
+  }
+  return { players, ball: w.at('ball') }
+}
+
+auth.subscribe(() => void bind())
+void auth.ready.then(bind)
+void startArena($<HTMLCanvasElement>('canvas'), $<HTMLDivElement>('tags'), frame)

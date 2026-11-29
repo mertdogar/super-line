@@ -1,0 +1,16 @@
+// One Worker, one Durable Object class. The Worker serves the page from ./dist and forwards the WebSocket upgrade on
+// /ws?world=<name> to the Durable Object named after that world.
+{
+  "$schema": "node_modules/wrangler/config-schema.json",
+  "name": "super-line-game-arena",
+  "main": "./src/worker.ts",
+  "compatibility_date": "2026-10-01",
+  // plugin-auth uses node:crypto
+  "compatibility_flags": ["nodejs_compat"],
+  "assets": { "directory": "./dist" },
+  "durable_objects": {
+    "bindings": [{ "name": "WORLDS", "class_name": "WorldNode" }]
+  },
+  "migrations": [{ "tag": "v1", "new_sqlite_classes": ["WorldNode"] }],
+  "observability": { "enabled": true }
+}

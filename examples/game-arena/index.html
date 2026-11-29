@@ -1,0 +1,46 @@
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="utf-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1" />
+    <title>game arena</title>
+    <style>
+      html, body { margin: 0; height: 100%; overflow: hidden; background: #14171c; color: #e8e8e8; font: 14px/1.4 system-ui, sans-serif; }
+      canvas { display: block; }
+      #tags { position: fixed; inset: 0; pointer-events: none; }
+      .tag { position: absolute; left: 0; top: 0; white-space: nowrap; font-size: 12px; padding: 1px 6px; border-radius: 4px; background: rgb(0 0 0 / 0.55); }
+      .tag.me { color: #ffb26b; font-weight: 600; }
+      .panel { position: fixed; background: rgb(20 23 28 / 0.92); border: 1px solid #333a44; border-radius: 8px; padding: 12px 14px; }
+      #auth { top: 50%; left: 50%; transform: translate(-50%, -50%); display: grid; gap: 8px; width: min(320px, calc(100vw - 32px)); box-sizing: border-box; }
+      #auth h1 { margin: 0 0 4px; font-size: 18px; }
+      #auth input { padding: 7px 8px; border-radius: 5px; border: 1px solid #444c58; background: #0f1216; color: inherit; }
+      #auth .row { display: flex; gap: 8px; }
+      #auth button { flex: 1; }
+      button { padding: 7px 10px; border-radius: 5px; border: 1px solid #4a5361; background: #262c35; color: inherit; cursor: pointer; }
+      #form-error { margin: 0; color: #ff8a80; min-height: 1em; }
+      #hud { top: 12px; left: 12px; display: flex; gap: 10px; align-items: center; }
+      #hud small { color: #9aa3ad; }
+      #notice { top: 12px; left: 50%; transform: translateX(-50%); border-color: #c98a2b; color: #ffd28a; max-width: calc(100vw - 32px); box-sizing: border-box; }
+      [hidden] { display: none !important; }
+    </style>
+  </head>
+  <body>
+    <canvas id="canvas"></canvas>
+    <div id="tags"></div>
+    <form id="auth" class="panel" hidden>
+      <h1>Game arena</h1>
+      <input name="email" type="email" placeholder="email" required autocomplete="username" />
+      <input name="password" type="password" placeholder="password (8+ characters)" required minlength="8" autocomplete="current-password" />
+      <input name="displayName" placeholder="name above your character (sign up)" maxlength="64" />
+      <div class="row"><button name="signUp">Sign up</button><button name="signIn">Sign in</button></div>
+      <p id="form-error"></p>
+    </form>
+    <div id="hud" class="panel" hidden>
+      <span>Playing as <b id="who"></b></span>
+      <small>WASD or arrow keys</small>
+      <button id="sign-out">Sign out</button>
+    </div>
+    <div id="notice" class="panel" hidden></div>
+    <script type="module" src="/src/main.ts"></script>
+  </body>
+</html>

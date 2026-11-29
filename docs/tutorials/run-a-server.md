@@ -61,34 +61,28 @@ You need `core` (the contract), `server`, a transport, and `zod` for the schemas
 
 ```bash [pnpm]
 pnpm add @super-line/core @super-line/server @super-line/transport-websocket zod
-pnpm add -D tsx typescript
+pnpm add -D tsx typescript @types/node
 ```
 
 ```bash [npm]
 npm install @super-line/core @super-line/server @super-line/transport-websocket zod
-npm install -D tsx typescript
+npm install -D tsx typescript @types/node
 ```
 
 ```bash [yarn]
 yarn add @super-line/core @super-line/server @super-line/transport-websocket zod
-yarn add -D tsx typescript
+yarn add -D tsx typescript @types/node
 ```
 
 :::
 
-super-line is ESM-only, so `package.json` needs `"type": "module"`:
+super-line is ESM-only, so set `"type": "module"` in `package.json`, and add a script that runs the server:
 
-::: code-group
-
-```json [package.json]
-{
-  "name": "my-line",
-  "type": "module",
-  "scripts": {
-    "server": "tsx src/server.ts"
-  }
-}
+```bash
+npm pkg set type=module scripts.server="tsx src/server.ts"
 ```
+
+Then add a `tsconfig.json`:
 
 ```json [tsconfig.json]
 {
@@ -104,7 +98,6 @@ super-line is ESM-only, so `package.json` needs `"type": "module"`:
 }
 ```
 
-:::
 
 > **Node version.** Every package declares `engines.node >= 18`. (On Node < 22 the *client* — next lesson — needs a `WebSocket` shim; the server does not.)
 
@@ -148,6 +141,7 @@ The server is **authoritative**: `authenticate` runs once per connection and fix
 ```ts [src/server.ts]
 import http from 'node:http'
 import { randomUUID } from 'node:crypto'
+import { SuperLineError } from '@super-line/core'
 import { createSuperLineServer } from '@super-line/server'
 import { webSocketServerTransport } from '@super-line/transport-websocket'
 import { chat } from './contract'
@@ -158,7 +152,7 @@ const srv = createSuperLineServer(chat, {
   transports: [webSocketServerTransport({ server })],
   authenticate: (h) => {
     const name = h.query.name // the Handshake: { transport, headers, query, peer?, raw }
-    if (!name) throw new Error('unauthorized') // throw → rejected at the WS upgrade, no socket
+    if (!name) throw new SuperLineError('UNAUTHORIZED', 'no name') // → socket closed with 4401; the client stops retrying
     return { role: 'user' as const, ctx: { name } } // ctx is handed to every handler
   },
 })
@@ -216,7 +210,7 @@ Re-run the server with these at the top of `server.ts` and you'll see the same `
 | --- | --- |
 | `defineContract({ shared, roles })` | Declares every interaction once — requests, events, topics — typed and schema-backed. |
 | `transports: [webSocketServerTransport(…)]` | Picks the wire. Loopback (the demo), HTTP-SSE, and libp2p plug into the same slot. |
-| `authenticate(h)` | Runs at connect, fixes the connection's **role**, returns the `ctx` every handler sees. Throw to reject. |
+| `authenticate(h)` | Runs at connect, fixes the connection's **role**, returns the `ctx` every handler sees. Throw `SuperLineError('UNAUTHORIZED', …)` to refuse the connection. |
 | `srv.implement({ shared, user })` | Type-checked handlers for each role block. Input arrives **already validated**. |
 | `srv.room(…)` / `srv.publish(…)` | Server-owned rooms and topic pushes — clients can't broadcast, they can only ask. |
 

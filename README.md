@@ -5,7 +5,7 @@
   <img alt="super-line" src="assets/logo-light.svg" width="340">
 </picture>
 
-### Strictly-typed realtime data bus — one contract for requests · events · subscriptions · synced state
+### The realtime backend for TypeScript apps
 
 [![License: MIT](https://img.shields.io/badge/license-MIT-22d3ee?style=flat-square&labelColor=1a1d24)](LICENSE)
 [![Built with TypeScript](https://img.shields.io/badge/TypeScript-strict-22d3ee?style=flat-square&labelColor=1a1d24)](https://www.typescriptlang.org/)
@@ -20,7 +20,7 @@
 
 <br />
 
-**super-line** is a strictly-typed realtime data bus for TypeScript. You write **one contract**; the server implements it and the client calls it with full end-to-end type inference — no codegen. The contract is split by **direction** (`clientToServer` / `serverToClient`) and scoped by **role** — a `user` and an `agent` connect to the same server and each get their own typed surface, with a `shared` base in common. Requests, events, topics, rooms, synced state, durable background jobs, and a cluster-wide event bus share one connection — over a **pluggable transport** (WebSocket by default; HTTP/SSE, libp2p and loopback also ship) — and everything fans out across processes through a pluggable **adapter** (in-memory for one node; Redis, RabbitMQ, ZeroMQ or libp2p for many).
+**super-line** is the realtime backend for TypeScript apps. You declare live data, auth, background jobs, chat and multiplayer in **one typed contract** that both the server and the client import, so types flow end to end with no codegen. One server serves it all, and the same code runs on one node or a cluster.
 
 > 🚀 **New here? [Start here](https://super-line.dogar.biz/start)**: what it is, the whole loop in three files, and where to go next.
 >
@@ -43,27 +43,14 @@
 
 | | |
 | --- | --- |
-| 🧩 **Contract-first** | One schema is the SSOT; types flow to both ends with zero codegen. |
-| 🎭 **Role-scoped** | One contract, many client roles (`user`, `agent`…) — each gets its own surface + `ctx`; cross-role calls get `NOT_FOUND`. |
-| 🛡️ **Validator-agnostic** | Any [Standard Schema](https://standardschema.dev) validator — Zod, Valibot, ArkType. |
-| ↔️ **Req/res** | Unary `await client.x()` with typed errors, timeout & `AbortSignal`. |
-| 📣 **Events & rooms** | Server-pushed events; server-controlled room broadcasts. |
-| 📡 **Topics** | Client-subscribed pub/sub streams, authorized server-side. |
-| 🧩 **Collections** | Typed persisted state declared on the contract, validated on every write. Two kinds: relational **rows** — row-level security + live subsets, with [TanStack DB](https://tanstack.com/db) joins & optimistic mutations via the first-party adapter — and CRDT **documents** — a single doc opened by id whose concurrent edits merge (validate-before-commit; keep schemas presence-tolerant — a concurrent merge can transiently drop a field). **Backends:** in-memory · SQLite/libSQL · Durable Object SQLite · self-clustering (Postgres + Electric). The typed successor to the retired Store family. |
-| ⏱️ **Queues & cron** | `queue({ queues })` (from `@super-line/plugin-queue`) — durable, at-least-once jobs with typed `input`/`result`, retries, leases, declarative per-queue concurrency, and cluster-wide cron schedules. Backed by collections, so no Redis and no separate worker service; point it at Postgres and every node coordinates. |
-| 🎮 **Direct client-to-client rooms** | `peerClient(client, fragment)` (from `@super-line/plugin-peer`) — rooms whose members exchange typed messages directly over WebRTC data channels (reliable or lossy), for latency the server hop can't meet, like phones as game controllers. The server authorizes and brokers admission and signaling and never sees the messages; each receiving client validates them against the channel schema. |
-| 🕹️ **Server-run game worlds** | `defineWorld({...})` + `multiplayer({ world, authorize })` (from `@super-line/plugin-multiplayer`) — one JSON state per world that only the game's functions change; the server ticks it on a fixed clock and sends it to every seated player, and the client predicts its own player and interpolates the rest. Seats survive a reload. One node owns a world: many worlds in a Node process, or one Durable Object per world on Cloudflare. |
-| 🧹 **Cluster-wide delete** | Deleting a CRDT document fans out across every node (wire `cddel`); observe it via the client `collection(n).open(id)` `deleted` flag and React `useDoc().deleted` — until then a deleted doc reads as a silent empty snapshot. |
-| 🚌 **Cluster event bus** | `server.publish` / `server.subscribe` on a shared topic — cluster-wide pub/sub to server listeners (every node, local echo) and subscribed clients at once. |
-| 📨 **Server→client req/res** | `await srv.toConn(id).request(...)` — ask a client and await a typed reply, across nodes. |
-| 🛰️ **Presence & introspection** | `srv.local.*` (sync) + `srv.cluster.*` (counts, topology, `isOnline`) backed by a Redis registry. |
-| 🩺 **Control Center** | `plugins: [inspector()]` (from `@super-line/plugin-inspector`) + `npx @super-line/control-center` — a shadcn webapp for live topology, contract, roles & ctx. |
-| 🔬 **Client DevTools** | `plugins: [devtoolsPlugin()]` (from `@super-line/plugin-devtools`) + a [Chrome DevTools panel](https://github.com/mertdogar/super-line/releases/latest) — what **one tab's** client did and knows: a request that never left the socket, the exact reconnect backoff, per-subscription row routing, deliveries with zero listeners. No server config. |
-| 🎯 **Targeted send** | `srv.toConn(id)` / `srv.toUser(uid)` emit or kick any connection on any node. |
-| 🔌 **Composable** | Attaches to your `http.Server`; lifecycle hooks + middleware. |
-| 🔁 **Resilient client** | Auto-reconnect, re-subscribe, in-flight reject, queue-and-flush. |
-| 📈 **Scales** | Rooms, topics, the cluster event bus & presence fan out across nodes via an adapter (Redis included). |
-| ☁️ **Runs on Cloudflare** | One [Durable Object](https://super-line.dogar.biz/how-to/cloudflare-durable-objects) is one node: its sockets hibernate between events and every subscription resumes on wake without the client noticing. Rows and CRDT documents live in the object's own SQLite; auth, chat, queues and the inspector run there too. |
+| 🧩 **Live data** | Typed [collections](https://super-line.dogar.biz/collections/row-collections) that sync to every client as rows change, with row-level security on the server. [Shared documents](https://super-line.dogar.biz/collections/crdt-documents) merge concurrent edits. Storage: memory, SQLite, Postgres, or Cloudflare Durable Object SQLite. |
+| 📈 **Scale out** | Same code on one node or a cluster. Add nodes with one [adapter](https://super-line.dogar.biz/how-to/choose-an-adapter) line (Redis, libp2p, RabbitMQ, ZeroMQ), or run a node as a [Cloudflare Durable Object](https://super-line.dogar.biz/how-to/cloudflare-durable-objects). |
+| 🔐 **Auth** | [Email and password sign-up, sessions, data-driven roles, API keys, JWT](https://super-line.dogar.biz/how-to/plugin-auth). |
+| ⏱️ **Queues** | [Durable jobs](https://super-line.dogar.biz/how-to/plugin-queue) with retries, concurrency limits and cron, stored in your collections. No Redis needed. |
+| 💬 **Chat** | [Channels, members and messages](https://super-line.dogar.biz/how-to/plugin-chat), with streaming AI replies and documents attached to a channel. |
+| 🎮 **Peer and multiplayer** | [Direct WebRTC links between clients](https://super-line.dogar.biz/how-to/plugin-peer), and [game worlds](https://super-line.dogar.biz/how-to/plugin-multiplayer) the server runs on a fixed tick. |
+
+Every layer is replaceable: the client ↔ server **transport** (WebSocket, HTTP, libp2p/WebRTC, Cloudflare, loopback), the server ↔ server **adapter**, the **storage backend**, and **plugins**. Write your own against the published interfaces, or [build a plugin](https://super-line.dogar.biz/how-to/building-plugins). For debugging there's a [Control Center](https://super-line.dogar.biz/how-to/control-center) for the cluster and a [DevTools panel](https://super-line.dogar.biz/how-to/devtools-panel) for one tab.
 
 <br />
 
@@ -114,102 +101,104 @@ Requirements: **Node 18+** (server), or a Cloudflare Durable Object with `nodejs
 
 ## Quickstart
 
-### 1. Define the contract (shared)
+The same three files as [Start here](https://super-line.dogar.biz/start): a contract with a `messages` collection and a `send` request, a server that stores each message, and a client that sees every message live.
+
+### 1. Contract (imported by both sides)
 
 ```ts
+// src/contract.ts
 import * as z from 'zod'
 import { defineContract } from '@super-line/core'
 
-export const chat = defineContract({
-  shared: {
-    clientToServer: {
-      join: { input: z.object({ room: z.string() }), output: z.object({ ok: z.boolean() }) },
-    },
-    serverToClient: {
-      // { payload } = push event; add `subscribe: true` to make it a client-subscribable topic
-      message: { payload: z.object({ room: z.string(), text: z.string(), from: z.string() }) },
-      presence: { payload: z.object({ room: z.string(), count: z.number() }), subscribe: true },
+export const app = defineContract({
+  collections: {
+    messages: {
+      schema: z.object({ id: z.string(), from: z.string(), text: z.string(), at: z.number() }),
+      key: 'id',
     },
   },
   roles: {
     user: {
       clientToServer: {
-        send: { input: z.object({ room: z.string(), text: z.string() }), output: z.object({ id: z.string() }) },
+        send: { input: z.object({ text: z.string().min(1) }), output: z.object({ id: z.string() }) },
       },
     },
   },
 })
 ```
 
-> One role here (`user`). Add more under `roles` — e.g. an `agent` with its own
-> `clientToServer` verbs — and each client gets only its role's surface.
-
 ### 2. Server
 
 ```ts
+// src/server.ts
 import http from 'node:http'
-import { SuperLineError } from '@super-line/core'
+import { randomUUID } from 'node:crypto'
 import { createSuperLineServer } from '@super-line/server'
 import { webSocketServerTransport } from '@super-line/transport-websocket'
-import { chat } from './contract'
+import { memoryCollections } from '@super-line/collections-memory'
+import { app } from './contract'
 
-const server = http.createServer() // or pass your Express/Fastify http.Server
-const srv = createSuperLineServer(chat, {
+const server = http.createServer()
+
+const srv = createSuperLineServer(app, {
   transports: [webSocketServerTransport({ server })],
-  authenticate: (h) => {
-    const name = h.query.name // the Handshake: { transport, headers, query, peer?, raw }
-    if (!name) throw new SuperLineError('UNAUTHORIZED', 'no name') // -> close 4401; the client stops retrying
-    return { role: 'user' as const, ctx: { name } } // role + ctx; ctx in every handler
-  },
+  authenticate: (h) => ({ role: 'user' as const, ctx: { name: h.query.name ?? 'anon' } }),
+  collections: memoryCollections(),
+  // Clients may read every message. Only the server writes them.
+  policies: { messages: { read: () => undefined, write: () => false } },
 })
 
 srv.implement({
-  shared: {
-    join: async ({ room }, _ctx, conn) => {
-      srv.room(room).add(conn)                                          // server-controlled membership
-      srv.forRole('user').publish('presence', { room, count: srv.room(room).size })
-      return { ok: true }
-    },
-  },
   user: {
-    send: async ({ room, text }, ctx) => {
-      srv.room(room).broadcast('message', { room, text, from: ctx.name }) // -> client.on('message')
-      return { id: crypto.randomUUID() }
+    send: async ({ text }, ctx) => {
+      const id = randomUUID()
+      await srv.collection('messages').insert({ id, from: ctx.name, text, at: Date.now() })
+      return { id }
     },
   },
 })
 
-server.listen(3000)
+server.listen(3000, () => console.log('listening on ws://localhost:3000'))
 ```
 
 ### 3. Client
 
 ```ts
+// src/client.ts
 import { createSuperLineClient } from '@super-line/client'
 import { webSocketClientTransport } from '@super-line/transport-websocket'
-import { chat } from './contract'
+import { app } from './contract'
 
-const client = createSuperLineClient(chat, {
+const name = process.argv[2] ?? 'ada'
+const client = createSuperLineClient(app, {
   transport: webSocketClientTransport({ url: 'ws://localhost:3000' }),
-  role: 'user',                 // narrows the surface to shared ∪ user; sent to authenticate to verify
-  params: { name: 'ada' },     // -> ?name=ada, read as h.query.name in authenticate
+  role: 'user',
+  params: { name },
 })
 
-client.on('message', (m) => console.log(`${m.from}: ${m.text}`)) // typed
-const sub = client.subscribe('presence', (p) => console.log(`${p.count} online`))
+const messages = client.collection('messages').subscribe({ orderBy: [{ field: 'at', dir: 'asc' }] })
+messages.subscribe(() => console.log(messages.rows().map((m) => `${m.from}: ${m.text}`)))
+await messages.ready
 
-await client.join({ room: 'lobby' })
-await client.send({ room: 'lobby', text: 'hi' }) // typed input/output; throws typed SuperLineError on failure
+await client.send({ text: `hi from ${name}` })
+```
 
-sub.unsubscribe()
-client.close()
+### Run it
+
+```bash
+npm install @super-line/core @super-line/server @super-line/client @super-line/transport-websocket @super-line/collections-memory zod
+npm install -D tsx typescript @types/node
+npm pkg set type=module
+npx tsx src/server.ts      # terminal 1
+npx tsx src/client.ts ada  # terminal 2
+npx tsx src/client.ts bob  # terminal 3: ada's terminal prints bob's message the moment he sends it
 ```
 
 ### Presence & cross-node reach (optional)
 
 ```ts
 // server: identify connections so the cluster view + toUser can find them
-createSuperLineServer(chat, {
+createSuperLineServer(app, {
   transports: [webSocketServerTransport({ server })],
   authenticate,
   identify: (conn) => conn.ctx.userId,
@@ -230,11 +219,11 @@ See [Introspection & presence](https://super-line.dogar.biz/how-to/introspection
 
 The full docs live at **[super-line.dogar.biz](https://super-line.dogar.biz/)**:
 
-- **Learn** — [Your first typed round-trip](https://super-line.dogar.biz/tutorials/first-round-trip) · [Your first collection](https://super-line.dogar.biz/tutorials/first-collection) · [Go collaborative (CRDT)](https://super-line.dogar.biz/tutorials/go-collaborative) · [Assemble a chat backbone](https://super-line.dogar.biz/tutorials/chat-backbone) · [Put a live AI agent in the chat](https://super-line.dogar.biz/tutorials/ai-agent-chat) · [Co-edit a canvas with an agent](https://super-line.dogar.biz/tutorials/collaborative-canvas-with-agent) · [Run your first durable job](https://super-line.dogar.biz/tutorials/first-queue) · [Build a small multiplayer game](https://super-line.dogar.biz/tutorials/build-a-multiplayer-game)
+- **Learn** — [Start here](https://super-line.dogar.biz/start), then the seven-step path: [Run a server](https://super-line.dogar.biz/tutorials/run-a-server) · [Connect a typed client](https://super-line.dogar.biz/tutorials/connect-a-client) · [Make it React](https://super-line.dogar.biz/tutorials/react-hooks) · [Store your data](https://super-line.dogar.biz/tutorials/store-your-data) · [Add auth + chat](https://super-line.dogar.biz/tutorials/add-auth-and-chat) · [Collaborate on one document](https://super-line.dogar.biz/tutorials/collaborate-with-crdt) · [Go multi-node](https://super-line.dogar.biz/tutorials/go-multi-node). Going deeper: [Put a live AI agent in the chat](https://super-line.dogar.biz/tutorials/ai-agent-chat) · [Co-edit a canvas with an agent](https://super-line.dogar.biz/tutorials/collaborative-canvas-with-agent) · [Run your first durable job](https://super-line.dogar.biz/tutorials/first-queue) · [Build a small multiplayer game](https://super-line.dogar.biz/tutorials/build-a-multiplayer-game)
 - **How-to** — [Requests](https://super-line.dogar.biz/how-to/requests) · [Events & rooms](https://super-line.dogar.biz/how-to/events-rooms) · [Topics](https://super-line.dogar.biz/how-to/topics) · [Roles & auth](https://super-line.dogar.biz/how-to/roles-auth) · [Connection env](https://super-line.dogar.biz/how-to/connection-env) · [Middleware & lifecycle](https://super-line.dogar.biz/how-to/middleware-lifecycle) · [Errors](https://super-line.dogar.biz/how-to/errors) · [Serialization](https://super-line.dogar.biz/how-to/serialization) · [React](https://super-line.dogar.biz/how-to/react) · [Choose an adapter](https://super-line.dogar.biz/how-to/choose-an-adapter) · [Host on Cloudflare Durable Objects](https://super-line.dogar.biz/how-to/cloudflare-durable-objects) · [Testing](https://super-line.dogar.biz/how-to/testing) · [Debug one tab with the DevTools panel](https://super-line.dogar.biz/how-to/devtools-panel)
 - **Plugins** — [Authentication](https://super-line.dogar.biz/how-to/plugin-auth) · [Queues & workers](https://super-line.dogar.biz/how-to/plugin-queue) · [Enqueue & observe jobs](https://super-line.dogar.biz/how-to/queue-jobs) · [Schedule periodic work](https://super-line.dogar.biz/how-to/queue-schedules) · [Run queues across a cluster](https://super-line.dogar.biz/how-to/queue-clusters) · [Chat backbone](https://super-line.dogar.biz/how-to/plugin-chat) · [Stream an agent's turn](https://super-line.dogar.biz/how-to/chat-streaming) · [Run an AI chat bot](https://super-line.dogar.biz/how-to/chat-bots) · [Channel resources](https://super-line.dogar.biz/how-to/chat-resources) · [Drive a channel from scripts](https://super-line.dogar.biz/how-to/chat-headless) · [Peer rooms](https://super-line.dogar.biz/how-to/plugin-peer) · [Game worlds](https://super-line.dogar.biz/how-to/plugin-multiplayer) · [Game worlds on Cloudflare](https://super-line.dogar.biz/how-to/multiplayer-on-cloudflare) · [Measure and tune a game world](https://super-line.dogar.biz/how-to/multiplayer-measure-and-tune)
 - **Collections** — [Overview](https://super-line.dogar.biz/collections/) · [Row collections](https://super-line.dogar.biz/collections/row-collections) · [CRDT documents](https://super-line.dogar.biz/collections/crdt-documents) · [Policies](https://super-line.dogar.biz/collections/policies) · [TanStack DB](https://super-line.dogar.biz/collections/tanstack-db) · [Backends](https://super-line.dogar.biz/collections/backends)
-- **Concepts** — [Why super-line](https://super-line.dogar.biz/concepts/why-super-line) · [The contract](https://super-line.dogar.biz/concepts/the-contract) (roles, direction & the five flavors) · [Server-authoritative](https://super-line.dogar.biz/concepts/server-authoritative) · [Transports vs. adapters](https://super-line.dogar.biz/concepts/transports-and-adapters) · [Reconnection & delivery](https://super-line.dogar.biz/concepts/reconnection-delivery) · [Queues and workers](https://super-line.dogar.biz/concepts/queues-and-workers) · [Server-ticked worlds](https://super-line.dogar.biz/concepts/server-ticked-worlds)
+- **Concepts** — [Why super-line](https://super-line.dogar.biz/concepts/why-super-line) · [The contract](https://super-line.dogar.biz/concepts/the-contract) (roles, direction & the four flavors) · [Server-authoritative](https://super-line.dogar.biz/concepts/server-authoritative) · [Transports vs. adapters](https://super-line.dogar.biz/concepts/transports-and-adapters) · [Reconnection & delivery](https://super-line.dogar.biz/concepts/reconnection-delivery) · [Queues and workers](https://super-line.dogar.biz/concepts/queues-and-workers) · [Server-ticked worlds](https://super-line.dogar.biz/concepts/server-ticked-worlds)
 - **[API reference](https://super-line.dogar.biz/reference/)** — generated from source: every export, option, and type.
 
 ## Examples

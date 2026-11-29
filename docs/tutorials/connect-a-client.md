@@ -54,13 +54,10 @@ yarn add @super-line/client
 
 :::
 
-And a script for it in `package.json`:
+And a script that runs it:
 
-```json
-"scripts": {
-  "server": "tsx src/server.ts",
-  "client": "tsx src/client.ts" // [!code ++]
-}
+```bash
+npm pkg set scripts.client="tsx src/client.ts"
 ```
 
 ## 2. Write the client
@@ -79,7 +76,7 @@ const client = createSuperLineClient(chat, {
 })
 
 client.on('message', (m) => console.log(`💬 ${m.from}: ${m.text}`)) // event
-client.subscribe('presence', (p) => console.log(`👥 ${p.count} online in ${p.room}`)) // topic
+await client.subscribe('presence', (p) => console.log(`👥 ${p.count} online in ${p.room}`)).ready // topic: wait for the server's ack
 
 await client.join({ room: 'lobby' })
 await client.send({ room: 'lobby', text: 'hello, super-line' }) // request → typed { id }

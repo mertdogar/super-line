@@ -42,7 +42,7 @@ function render(name: string) {
 
 onMounted(async () => {
   try {
-    const [{ defineContract }, { z }, { createSuperLineServer }, { createSuperLineClient }, { createLoopbackTransport }, { crdtMemoryCollections, crdtCollectionsClient }] =
+    const [{ defineContract, SuperLineError }, { z }, { createSuperLineServer }, { createSuperLineClient }, { createLoopbackTransport }, { crdtMemoryCollections, crdtCollectionsClient }] =
       await Promise.all([
         import('@super-line/core'),
         import('zod'),
@@ -73,7 +73,7 @@ onMounted(async () => {
       transports: [loop.server],
       authenticate: (h) => {
         const name = h.query.name
-        if (!name) throw new Error('unauthorized')
+        if (!name) throw new SuperLineError('UNAUTHORIZED', 'no name')
         return { role: 'user' as const, ctx: { name } }
       },
       crdtCollections: crdtMemoryCollections(),

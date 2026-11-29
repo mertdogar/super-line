@@ -57,7 +57,7 @@ function subscribePresence(name: string) {
 
 async function boot() {
   try {
-    const [{ defineContract }, { z }, { createSuperLineServer }, { createSuperLineClient }, { createLoopbackTransport }] =
+    const [{ defineContract, SuperLineError }, { z }, { createSuperLineServer }, { createSuperLineClient }, { createLoopbackTransport }] =
       await Promise.all([
         import('@super-line/core'),
         import('zod'),
@@ -90,7 +90,7 @@ async function boot() {
       transports: [loop.server],
       authenticate: (h) => {
         const name = h.query.name
-        if (!name) throw new Error('unauthorized')
+        if (!name) throw new SuperLineError('UNAUTHORIZED', 'no name')
         return { role: 'user' as const, ctx: { name } }
       },
     })

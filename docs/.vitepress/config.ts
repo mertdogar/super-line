@@ -143,7 +143,7 @@ const howToSidebar = [
 export default defineConfig({
   title: 'super-line',
   description:
-    'End-to-end typesafe realtime for TypeScript — role-scoped contracts, req/res, rooms & topics from one contract, over WebSocket, HTTP, or libp2p.',
+    'The realtime backend for TypeScript apps: live data, auth, background jobs, chat and multiplayer, declared in one typed contract and served by one server that scales out across nodes.',
   base: '/',
   cleanUrls: true,
   lastUpdated: true,

@@ -261,13 +261,13 @@ onBeforeUnmount(() => {
       <div class="sl-shell sl-hero__grid">
         <div class="sl-hero__copy">
           <h1 class="sl-h1">
-            The strictly typed, opinionated <span class="sl-h1__beat">data&nbsp;bus</span> for TypeScript.
+            The realtime <span class="sl-h1__beat">backend</span> for TypeScript apps.
           </h1>
           <p class="sl-lede">
-            One contract for every pattern on the wire — requests, events, and
-            subscriptions — with end-to-end types and zero codegen. Run the same
-            code over <strong>WebSocket, HTTP, or libp2p/WebRTC</strong> — the
-            transport is one line — on a single node or a cluster.
+            Live data, auth, background jobs, chat and multiplayer, declared in
+            one typed contract with end-to-end types and zero codegen. The same
+            code runs on <strong>one node or a cluster</strong>, over WebSocket,
+            HTTP or WebRTC.
           </p>
           <div class="sl-cta">
             <a class="sl-btn sl-btn--primary" :href="withBase('/start')">Get started</a>

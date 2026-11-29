@@ -39,7 +39,7 @@ async function boot() {
   busy = true
   status.value = 'booting'
   try {
-    const [{ configureSync }, { defineContract }, { z }, { createSuperLineServer }, { createLoopbackTransport }] =
+    const [{ configureSync }, { defineContract, SuperLineError }, { z }, { createSuperLineServer }, { createLoopbackTransport }] =
       await Promise.all([
         import('@logtape/logtape'),
         import('@super-line/core'),
@@ -91,7 +91,7 @@ async function boot() {
       transports: [loop.server],
       authenticate: (h) => {
         const name = h.query.name
-        if (!name) throw new Error('unauthorized')
+        if (!name) throw new SuperLineError('UNAUTHORIZED', 'no name')
         return { role: 'user' as const, ctx: { name } }
       },
     })

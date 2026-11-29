@@ -764,3 +764,69 @@ lifecycle, the row and its save points, and the wake rebuild are as planned. The
 - **Additions**: the handle exposes `tickRate`, `sendRate`, `maxPlayers`, `closed`; the wrapper has `close()`; the kit's
   dispose stops every timer and blocks late writes; a connection that closes during `authorize` gets `DISCONNECTED`.
 - **No change** to core, server, client or any transport was needed, as the constraints required.
+
+### T14 — stats in the plugin (2026-11-29)
+
+Built as the benchmarking round decided: `world.stats()` on the handle and a `stats` option on the server kit whose
+numbers ride in the `mpClock` reply (`ClockReading.stats?: WorldServerStats`) and in `worlds.get`/`list`. Tests:
+`test/stats.test.ts` (6) and `test/server-stats.test.ts` (5). Where it departs from the ticket or needs saying:
+
+- **Frame size on the server** is a second `ctx.serializer.encode({ t: 'evt', e: 'mp.state', d: frame })` per send,
+  because `room.broadcast` encodes inside the server and returns nothing. It matches the bytes the client's tap
+  reports, but it copies the server's event envelope shape: a change to that envelope makes the number drift, not
+  fail. A string counts as its UTF-8 length.
+- **Frame size on the client** re-encodes the latest frame as JSON, lazily on the first `stats()` read after it
+  arrives. The wrapper cannot see the bytes (a client tap needs a plugin registered when the client is built) nor
+  the client's serializer, so with a non-JSON serializer it is the JSON size, not the wire size.
+- **Windows**: the server's mean, max and tick rate cover the last completed one-second window of the tick
+  clock's own `Date.now()` time, closed on a tick wake; durations use `performance.now()`. A world that stops keeps
+  its last window; a restart of the clock starts a new one.
+- **Tick duration** covers `onTick` and flushing its messages, not the frame send.
+- **Correction** is the straight-line distance over the numeric top-level fields `entity` returns (or the
+  difference of two numbers), measured by predicting once before and once after the frame is taken; the second
+  prediction is the one the next render reads, so it costs one extra prediction per frame, only with `entity`.
+- **Additions not in the ticket**: `clockErrorMs` (the smoothed miss of clock readings against the estimate, the
+  "offset quality"), kept by a new `ServerClock.error`; `BufferedInterpolator.lateness`/`jitter` and
+  `Predictor.pendingCount` getters. The Tickflare headers note the changes.
+- **Unmeasured on Cloudflare**: deployed Workers only advance timers after I/O, so tick (and likely save)
+  durations read 0 there; the README says so. `wrangler dev` advances them.
+- `clockEveryMs` needed no change: any value works, and a test pings at 1000.
+
+### T18 — benchmarking close-out (2026-11-29)
+
+**`correction` no longer costs a prediction per frame.** T14 measured it by predicting once before and once after
+taking each frame, on every client, read or not; T17's profile put a third of a 100-bot runner in it. Now a frame
+arriving computes nothing: it keeps a reference to the predictor's last prediction if that was made from the previous
+frame (`Predictor.made`, a getter, no work), and the first `stats()` read afterwards compares it with the prediction
+from the new frame — the one the render reads anyway, so a page that draws its own player pays nothing extra and a
+client that never predicts never pays. When nothing predicted between two frames, `correction` keeps its last value.
+The two predictions may be at different `now`s (the render's and the read's), so the number can include up to one
+tick of the player's own motion when a tick boundary falls between them; before, both sides ran at one `now` but
+straddled the lead update, so neither version was exact. Test: `test/stats.test.ts` counts `onTick`/`onCommand` runs
+while frames arrive and nothing reads (0; it was 45 over five frames). The bot runner dropped its `entity: undefined`
+workaround: 100 bots on the arena's own definition cost 27% of a core (T17: 102% before the workaround).
+`WorldServerStats` is also exported from `/client`.
+
+**Local numbers — taken under heavy unrelated load, NOT a baseline.** Node 24.18.0, `wrangler dev --var
+MAX_PLAYERS:100`, 10-cpu laptop, ramp 10/s, 30 s measured. The machine never settled (load 11.6–33.5 over a 10-minute
+wait, 73–94 during the runs, from unrelated workerd, emulator and desktop processes). Reports:
+`.scratch/multiplayer-plugin/assets/bench-{10,50,100,10-delay150}.json`.
+
+| players | delay | load (1m) | result | rtt p50 / p95 ms | frames/s (min) | frame B | tick mean / max ms (budget 33.3) | ticks/s mean / min | dropped | runner CPU |
+| --- | --- | --- | --- | --- | --- | --- | --- | --- | --- | --- |
+| 10 | 0 | 94.3 | FAIL | 24.1 / 83.3 | 10.0 (10.0) | 2 170 | 0.14 / 35 | 30.0 / 28.7 | 1 | 3% |
+| 50 | 0 | 89.0 | FAIL | 25.1 / 145.9 | 9.7 (9.6) | 9 535 | 0.35 / 55 | 29.6 / 27.5 | 10 | 13% |
+| 100 | 0 | 91.6 | FAIL | 23.4 / 111.7 | 9.9 (9.9) | 18 722 | 0.36 / 10 | 29.9 / 27.9 | 2 | 27% |
+| 10 | 150 | 73.5 | OK | 324.3 / 345.4 | 10.0 (10.0) | 2 205 | 0.07 / 7 | 30.0 / 29.3 | 0 | 3% |
+
+Every failure is the same shape as T17's: a few single stalled ticks (max 10–55 ms against a 0.07–0.36 ms mean) that
+the runner cannot tell apart from the process being descheduled at load ~90. Tick work stays under 0.4 ms at 100
+players; frames grow ~190 bytes per player. **What a local run does not show:** anything about Cloudflare — under
+`wrangler dev` the object, the Worker and the bots share cores, and deployed Workers read tick durations as 0. The
+real baseline needs a quiet machine (load well under 10):
+
+```bash
+cd examples/game-arena && pnpm dev --var MAX_PLAYERS:100   # terminal 1
+for p in 10 50 100; do pnpm bench --players $p --duration 30 --ramp 10 --json bench-$p.json; done   # terminal 2
+pnpm bench --players 10 --duration 30 --ramp 10 --delay 150 --json bench-10-delay150.json
+```

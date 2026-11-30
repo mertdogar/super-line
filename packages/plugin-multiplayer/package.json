@@ -1,6 +1,6 @@
 {
   "name": "@super-line/plugin-multiplayer",
-  "version": "0.1.0",
+  "version": "0.2.0",
   "type": "module",
   "description": "Server-run game worlds for super-line — the server owns one JSON state per world and sends it to every seated player. A paired plugin (contract · server · client).",
   "keywords": [

@@ -3,6 +3,12 @@
 Generated from conventional commits by [git-cliff](https://git-cliff.org) —
 run `pnpm changelog` rather than editing by hand.
 
+## [transport-websocket-v0.11.0] — 2026-11-30
+
+### Features
+
+- **transport-websocket:** PerMessageDeflate option ([61e7d5d])
+
 ## [transport-websocket-v0.10.0] — 2026-10-18
 
 ### Features

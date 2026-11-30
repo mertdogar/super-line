@@ -6,6 +6,7 @@ import type { SuperLineClient } from '@super-line/client'
 import { BufferedInterpolator, Glide } from './client/buffered.js'
 import { localNow, ServerClock } from './client/clock.js'
 import { Predictor } from './client/predict.js'
+import { applyPatch } from './patch.js'
 import type {
   AnyWorld,
   ClockReading,
@@ -15,6 +16,7 @@ import type {
   EntityOf,
   JoinResult,
   MessageOf,
+  PatchFrame,
   PlayerId,
   SeatChange,
   StateFrame,
@@ -37,7 +39,8 @@ export interface WorldEvents<W extends AnyWorld> {
   message: MessageOf<W>
   seat: { player: PlayerId; change: SeatChange }
   rejected: { seq: number; code: string; reason?: string }
-  closed: { reason: WorldCloseReason }
+  /** `detail` is the server's reason for a `removed` seat. */
+  closed: { reason: WorldCloseReason; detail?: string }
 }
 
 /** What a world handle measures, read with `world.stats()`. Durations are local milliseconds. */
@@ -151,10 +154,10 @@ interface Queued {
 
 interface Handle {
   readonly world: World<AnyWorld>
-  frame(f: StateFrame<unknown>): void
+  frame(f: StateFrame<unknown> | PatchFrame): void
   emit(type: keyof WorldEvents<AnyWorld>, event: unknown): void
   rejoin(): void
-  close(reason: WorldCloseReason): void
+  close(reason: WorldCloseReason, detail?: string): void
 }
 
 const distance = (a: unknown, b: unknown): number | undefined => {
@@ -204,7 +207,9 @@ export function multiplayerClient<C extends Contract, R extends RoleOf<C>, W ext
     let correction: number | undefined
     let correctFrom: unknown
     let frameAt = localNow()
-    let sized: StateFrame<unknown> | undefined
+    let wire: StateFrame<unknown> | PatchFrame = first.frame
+    let sized: StateFrame<unknown> | PatchFrame | undefined
+    let syncing = 0
     let frameBytes = 0
     const rate = { since: frameAt, frames: 0, perSecond: 0 }
 
@@ -221,7 +226,7 @@ export function multiplayerClient<C extends Contract, R extends RoleOf<C>, W ext
     const adopt = (j: JoinResult<unknown>, sent: number): void => {
       const now = localNow()
       joined = j
-      latest = j.frame
+      latest = wire = j.frame
       clock.roundTrip(now - sent)
       clock.reading(j.frame.tick, j.tickRate, j.frame.ms, j.frame.epoch, now)
       buffer.update(j.frame.state, j.frame.tick, now)
@@ -327,9 +332,9 @@ export function multiplayerClient<C extends Contract, R extends RoleOf<C>, W ext
       serverTick: (now) => clock.tick(now),
       stats() {
         const now = localNow()
-        if (sized !== latest) {
-          sized = latest
-          frameBytes = encodedBytes(JSON.stringify({ t: 'evt', e: 'mp.state', d: latest }))
+        if (sized !== wire) {
+          sized = wire
+          frameBytes = encodedBytes(JSON.stringify({ t: 'evt', e: 'mp.state', d: wire }))
         }
         if (correctFrom !== undefined) {
           const after = predictor.predicted(now)
@@ -387,11 +392,38 @@ export function multiplayerClient<C extends Contract, R extends RoleOf<C>, W ext
       },
     }
 
+    const sync = (): void => {
+      syncing++
+      const sent = localNow()
+      dyn.mpJoin({ world: id }).then(
+        (j) => {
+          syncing--
+          if (closed) return
+          adopt(j, sent)
+          emit('frame', latest)
+        },
+        (error: unknown) => {
+          syncing--
+          if (failedWith(error, 'DISCONNECTED')) return
+          log.warn('re-joining world {world} failed: {error}', { world: id, error })
+          handle.close('disconnected')
+        },
+      )
+    }
+
     const handle: Handle = {
       world,
       emit,
-      frame(f) {
+      frame(received) {
         if (closed) return
+        let f: StateFrame<unknown>
+        if ('patch' in received) {
+          if (syncing || received.n <= (latest.n ?? -1)) return
+          if (received.n !== latest.n! + 1) return sync()
+          const { patch, ...rest } = received
+          f = { ...rest, state: applyPatch(latest.state, patch) }
+        } else f = received
+        wire = received
         const now = localNow()
         const made = predictor.made
         correctFrom = game.entity && joined.tickRate > 0 && made && made.base === latest.state ? made.state : undefined
@@ -412,21 +444,9 @@ export function multiplayerClient<C extends Contract, R extends RoleOf<C>, W ext
         if (closed) return
         clock.reset()
         predictor.reconnected()
-        const sent = localNow()
-        dyn.mpJoin({ world: id }).then(
-          (j) => {
-            if (closed) return
-            adopt(j, sent)
-            emit('frame', latest)
-          },
-          (error: unknown) => {
-            if (failedWith(error, 'DISCONNECTED')) return
-            log.warn('re-joining world {world} failed: {error}', { world: id, error })
-            handle.close('disconnected')
-          },
-        )
+        sync()
       },
-      close(reason) {
+      close(reason, detail) {
         if (closed) return
         closed = reason
         handles.delete(id)
@@ -439,7 +459,7 @@ export function multiplayerClient<C extends Contract, R extends RoleOf<C>, W ext
         predictor.clear()
         buffer.clear()
         glide.clear()
-        emit('closed', { reason })
+        emit('closed', detail === undefined ? { reason } : { reason, detail })
       },
     }
 
@@ -454,12 +474,14 @@ export function multiplayerClient<C extends Contract, R extends RoleOf<C>, W ext
   }
 
   const offs = [
-    dyn.on('mp.state', (f: StateFrame<unknown>) => handles.get(f.world)?.frame(f)),
+    dyn.on('mp.state', (f: StateFrame<unknown> | PatchFrame) => handles.get(f.world)?.frame(f)),
     dyn.on('mp.message', (e: { world: string; message: unknown }) => handles.get(e.world)?.emit('message', e.message)),
     dyn.on('mp.seat', (e: { world: string; player: PlayerId; change: SeatChange }) =>
       handles.get(e.world)?.emit('seat', { player: e.player, change: e.change }),
     ),
-    dyn.on('mp.closed', (e: { world: string; reason: WorldClosedReason }) => handles.get(e.world)?.close(e.reason)),
+    dyn.on('mp.closed', (e: { world: string; reason: WorldClosedReason; detail?: string }) =>
+      handles.get(e.world)?.close(e.reason, e.detail),
+    ),
     dyn.onReconnect(() => {
       for (const h of handles.values()) h.rejoin()
     }),

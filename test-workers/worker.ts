@@ -234,7 +234,8 @@ globalThis.setTimeout = ((fn: (...args: unknown[]) => void, ms?: number, ...args
   return handle
 }) as typeof setTimeout
 
-// One game world per object, reached by name at `/mp/<world>`; a name starting `still-` has no tick. Records every
+// One game world per object, reached by name at `/mp/<world>`; a name starting `still-` has no tick, one starting
+// `patch-` sends patch frames. Records every
 // construction with the name it saw, and every `onJoin`, in its own SQLite.
 export class WorldNode extends createDurableNode((ctx, _env, base) => {
   const sql = ctx.storage.sql
@@ -249,6 +250,7 @@ export class WorldNode extends createDurableNode((ctx, _env, base) => {
     onlyWorld: name,
     authorize: () => true,
     saveEveryMs: 1_000,
+    ...(name.startsWith('patch-') ? { frames: 'patch' as const } : {}),
   })
   const srv = worldTimers.run(timers, () =>
     createSuperLineServer(worldContract, {

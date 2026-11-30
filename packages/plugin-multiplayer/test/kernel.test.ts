@@ -82,7 +82,7 @@ function node(opts: Options = allowAll) {
       messages: [] as string[],
       seats: [] as string[],
     }
-    client.on('mp.state', (f) => got.frames.push(f))
+    client.on('mp.state', (f) => got.frames.push(f as (typeof got.frames)[number]))
     client.on('mp.message', (m) => got.messages.push(m.message.text))
     client.on('mp.seat', (e) => got.seats.push(`${e.player} ${e.change}`))
     return Object.assign(client, { got })

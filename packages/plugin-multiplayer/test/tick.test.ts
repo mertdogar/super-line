@@ -57,7 +57,7 @@ function setup(rates: Rates = { tickRate: 30, sendRate: 10 }) {
     })
     cleanups.push(() => client.close())
     const frames: StateFrame<{ n: number; added: number; players: string[] }>[] = []
-    client.on('mp.state', (f) => frames.push(f))
+    client.on('mp.state', (f) => frames.push(f as (typeof frames)[number]))
     return Object.assign(client, { frames })
   }
   return { ticks, connect }

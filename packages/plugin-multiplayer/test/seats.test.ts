@@ -71,7 +71,7 @@ function setup(o: Setup = {}) {
       closed: [] as string[],
       closes,
     }
-    client.on('mp.state', (f) => got.frames.push(f))
+    client.on('mp.state', (f) => got.frames.push(f as (typeof got.frames)[number]))
     client.on('mp.seat', (e) => got.seats.push(`${e.player} ${e.change}`))
     client.on('mp.closed', (e) => got.closed.push(`${e.world} ${e.reason}`))
     return Object.assign(client, { got })

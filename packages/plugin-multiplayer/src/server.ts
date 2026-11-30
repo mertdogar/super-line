@@ -4,12 +4,16 @@ import type { ConnDescriptor } from '@super-line/core'
 import type { Conn, PluginContext, ServerCollectionHandle, SuperLinePlugin } from '@super-line/server'
 import { encodedBytes } from './bytes.js'
 import { CommandRejected, WORLDS_COLLECTION } from './index.js'
+import { applyPatch, diff } from './patch.js'
+import { isJson } from './schema.js'
 import type {
   AnyWorld,
   ClockReading,
   CommandResult,
   JoinResult,
+  MessageOf,
   MultiplayerSurface,
+  PatchFrame,
   PlayerContext,
   PlayerId,
   ProfileOf,
@@ -51,6 +55,17 @@ export interface MultiplayerServerOptions<W extends AnyWorld, Ctx> {
    * `mpClock` response and in `worlds.get` / `worlds.list`. Default `false`: nothing is measured.
    */
   stats?: boolean
+  /**
+   * `'patch'` sends each state frame as a `StatePatch` of what changed since the previous one; a join, a rejoin and
+   * a resync still get the whole state. Default `'whole'`: every frame carries the whole state.
+   */
+  frames?: 'whole' | 'patch'
+  /**
+   * The state a new world starts from, given its id. Runs only when a join creates the world (no row, not in memory);
+   * its result must be plain JSON that fits the state schema, else the join fails and no world is made. Default:
+   * the world's own `initialState()`.
+   */
+  initialState?: (world: string) => Awaitable<StateOf<W>>
 }
 
 export interface WorldInfo<State> {
@@ -67,17 +82,28 @@ export interface WorldInfo<State> {
 
 export type WorldSummary = Omit<WorldInfo<unknown>, 'state'>
 
-export interface MultiplayerWorlds<State> {
+export interface MultiplayerWorlds<State, Msg = never> {
   /** The live in-memory world, else its saved row. */
   get(id: string): Promise<WorldInfo<State> | undefined>
   list(): Promise<WorldSummary[]>
   /** End a world: its row is deleted and every seated connection gets `mp.closed { reason: 'deleted' }`. */
   delete(id: string): Promise<boolean>
+  /**
+   * Change a world from the server, as a command with no sender: `fn` runs on a copy, so a throw (or `reject()`)
+   * leaves the state untouched and rethrows; then the world is saved and framed and its messages sent. Loads the
+   * world from its row if it is not live; resolves `false` when it does not exist.
+   */
+  run(id: string, fn: (state: State, ctx: WorldContext<Msg>) => void): Promise<boolean>
+  /**
+   * End a seat now, held or away: `onLeave` runs and others hear `left`. Its connection gets
+   * `mp.closed { reason: 'removed', detail: opts.reason }` and stays open. Resolves `false` for an unknown world or seat.
+   */
+  removeSeat(id: string, player: PlayerId, opts?: { reason?: string }): Promise<boolean>
 }
 
 export interface MultiplayerServer<W extends AnyWorld> {
   plugin: SuperLinePlugin<MultiplayerSurface<W>>
-  worlds: MultiplayerWorlds<StateOf<W>>
+  worlds: MultiplayerWorlds<StateOf<W>, MessageOf<W>>
 }
 
 interface Seat {
@@ -106,6 +132,8 @@ interface World {
   queued?: Promise<void>
   deleted?: boolean
   meter: Meter | undefined
+  n: number
+  base?: unknown
 }
 
 interface Meter extends Omit<WorldServerStats, 'seated' | 'away'> {
@@ -133,6 +161,8 @@ export function multiplayer<W extends AnyWorld, Ctx = unknown>(
   const game = opts.world as AnyWorld
   const worlds = new Map<string, World>()
   const loading = new Map<string, Promise<World | undefined>>()
+  const seeding = new Map<string, Promise<World>>()
+  const patches = opts.frames === 'patch'
   let sl: PluginContext | undefined
   let disposed = false
   let rebuilt: Promise<void> = Promise.resolve()
@@ -194,7 +224,13 @@ export function multiplayer<W extends AnyWorld, Ctx = unknown>(
     return r
   }
 
-  const frameOf = (w: World): StateFrame<unknown> => ({ world: w.id, ...reading(w), acks: { ...w.acks }, state: w.state })
+  const frameOf = (w: World, state = w.state): StateFrame<unknown> => ({
+    world: w.id,
+    ...reading(w),
+    acks: { ...w.acks },
+    ...(patches ? { n: w.n } : {}),
+    state,
+  })
 
   const seatsOf = (w: World): WorldRow['seats'] => [...w.seats].map(([player, { profile }]) => ({ player, profile }))
 
@@ -223,8 +259,20 @@ export function multiplayer<W extends AnyWorld, Ctx = unknown>(
     }
   }
 
-  const sendFrame = (w: World): void => {
-    const frame = frameOf(w)
+  const sendFrame = (w: World, whole = false): void => {
+    let frame: StateFrame<unknown> | PatchFrame
+    if (!patches) frame = frameOf(w)
+    else {
+      w.n++
+      const patch = whole ? null : diff(w.base, w.state)
+      if (patch !== null) {
+        if (patch) w.base = applyPatch(w.base, structuredClone(patch))
+        frame = { world: w.id, ...reading(w), acks: { ...w.acks }, n: w.n, patch: patch ?? {} }
+      } else {
+        w.base = structuredClone(w.state)
+        frame = frameOf(w, w.base)
+      }
+    }
     context().room(roomOf(w.id)).broadcast('mp.state', frame)
     if (!w.meter) return
     w.meter.frameBytes = encodedBytes(context().serializer.encode({ t: 'evt', e: 'mp.state', d: frame }))
@@ -296,12 +344,13 @@ export function multiplayer<W extends AnyWorld, Ctx = unknown>(
     const due = Math.floor((now - c.at) / period + 1e-6) - (w.tick - c.tick)
     const before = w.tick
     for (let i = 0; i < Math.min(due, MAX_CATCH_UP); i++) runTick(w)
-    if (due > MAX_CATCH_UP) {
+    const fresh = due > MAX_CATCH_UP
+    if (fresh) {
       Object.assign(c, { at: now, tick: w.tick, epoch: newEpoch() })
       if (w.meter) w.meter.ticksDropped += due - MAX_CATCH_UP
     }
     if (w.meter) closeWindow(w.meter, now)
-    if (crossed(before, w.tick, sendRate)) sendFrame(w)
+    if (crossed(before, w.tick, sendRate) || (fresh && patches)) sendFrame(w, fresh)
     if (crossed(before, w.tick, 1000 / saveEveryMs)) void save(w)
     arm(w, c)
   }
@@ -320,13 +369,10 @@ export function multiplayer<W extends AnyWorld, Ctx = unknown>(
     sendFrame(w)
   }
 
-  const joined = (w: World, player: PlayerId): JoinResult<unknown> => ({
-    seat: player,
-    tickRate,
-    sendRate,
-    maxPlayers: game.maxPlayers,
-    frame: frameOf(w),
-  })
+  const joined = (w: World, player: PlayerId): JoinResult<unknown> => {
+    if (patches) sendFrame(w)
+    return { seat: player, tickRate, sendRate, maxPlayers: game.maxPlayers, frame: frameOf(w, patches ? w.base : w.state) }
+  }
 
   const profileOf = (verdict: true | { profile: unknown }): unknown => {
     if (verdict === true) return undefined
@@ -361,6 +407,7 @@ export function multiplayer<W extends AnyWorld, Ctx = unknown>(
       persisted: true,
       updatedAt: row.updatedAt,
       meter: newMeter(),
+      n: 0,
     }
     for (const { player, profile } of row.seats) {
       const seat: Seat = { profile }
@@ -434,8 +481,49 @@ export function multiplayer<W extends AnyWorld, Ctx = unknown>(
   async function joinAgain(w: World, player: PlayerId, seat: Seat, conn: Conn): Promise<JoinResult<unknown>> {
     if (seat.conn === conn) return joined(w, player)
     await bind(w, player, seat, conn)
-    if (!tickRate) sendFrame(w)
+    if (!tickRate && !patches) sendFrame(w)
     return joined(w, player)
+  }
+
+  async function seed(id: string): Promise<unknown> {
+    if (!opts.initialState) return game.initialState()
+    const state = await opts.initialState(id)
+    try {
+      if (!isJson(state)) throw new TypeError('not plain JSON')
+      return validateSync(game.state, state)
+    } catch (error) {
+      log.error('initialState returned a state for world {world} that is not valid: {error}', { world: id, error })
+      throw new SuperLineError('STATE_INVALID', `initialState returned an invalid state for world '${id}'`)
+    }
+  }
+
+  function create(id: string): Promise<World> {
+    let pending = seeding.get(id)
+    if (!pending) {
+      pending = seed(id)
+        .then((state) => {
+          let w = worlds.get(id)
+          if (!w)
+            worlds.set(
+              id,
+              (w = {
+                id,
+                state,
+                tick: 0,
+                seats: new Map(),
+                acks: {},
+                persisted: false,
+                updatedAt: 0,
+                meter: newMeter(),
+                n: 0,
+              }),
+            )
+          return w
+        })
+        .finally(() => seeding.delete(id))
+      seeding.set(id, pending)
+    }
+    return pending
   }
 
   async function rebuild(ctx: PluginContext): Promise<void> {
@@ -462,7 +550,7 @@ export function multiplayer<W extends AnyWorld, Ctx = unknown>(
         await bind(w, player, seat, conn)
         bound = true
       }
-      if (w && bound) sendFrame(w)
+      if (w && bound) sendFrame(w, true)
     }
   }
 
@@ -497,24 +585,10 @@ export function multiplayer<W extends AnyWorld, Ctx = unknown>(
         ? await opts.authorize({ joiner: context().describe(conn), player, world: id, exists: loaded !== undefined, ctx: ctx as Ctx })
         : false
       if (!verdict) throw new SuperLineError('FORBIDDEN', 'Join denied')
-      if (!conn.raw.writable) throw new SuperLineError('DISCONNECTED', 'The connection closed during authorize')
       const profile = profileOf(verdict as true | { profile: unknown })
 
-      let w = worlds.get(id)
-      if (!w)
-        worlds.set(
-          id,
-          (w = {
-            id,
-            state: game.initialState(),
-            tick: 0,
-            seats: new Map(),
-            acks: {},
-            persisted: false,
-            updatedAt: 0,
-            meter: newMeter(),
-          }),
-        )
+      const w = worlds.get(id) ?? (await create(id))
+      if (!conn.raw.writable) throw new SuperLineError('DISCONNECTED', 'The connection closed while joining')
       const raced = w.seats.get(player)
       if (raced) return await joinAgain(w, player, raced, conn)
       assertRoom(w)
@@ -647,6 +721,31 @@ export function multiplayer<W extends AnyWorld, Ctx = unknown>(
         const row = await rows().read(id)
         if (row) await rows().delete(id)
         return w !== undefined || row !== undefined
+      },
+      async run(id, fn) {
+        await rebuilt
+        const w = await load(id)
+        if (!w) return false
+        const outbox: Outbox = []
+        const copy = structuredClone(w.state) as StateOf<W>
+        fn(copy, worldContext(w, outbox) as WorldContext<MessageOf<W>>)
+        w.state = copy
+        if (!w.clock) sendFrame(w)
+        flush(w, outbox)
+        if (!w.clock) await save(w)
+        return true
+      },
+      async removeSeat(id, player, o) {
+        await rebuilt
+        const w = await load(id)
+        const seat = w?.seats.get(player)
+        if (!w || !seat) return false
+        if (seat.conn)
+          context()
+            .toConn(seat.conn.id)
+            .emit('mp.closed', { world: id, reason: 'removed', ...(o?.reason !== undefined ? { detail: o.reason } : {}) })
+        await vacate(w, player, seat)
+        return true
       },
     },
   }

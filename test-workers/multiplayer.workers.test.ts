@@ -3,8 +3,9 @@ import { afterEach, describe, expect, it } from 'vitest'
 import { createSuperLineClient } from '@super-line/client'
 import type { ClientTransport, RawConn } from '@super-line/core'
 import type { StateFrame, WorldRow } from '@super-line/plugin-multiplayer'
+import { multiplayerClient } from '@super-line/plugin-multiplayer/client'
 import { waitFor } from '../packages/core/test/wait.js'
-import { worldContract } from './app.js'
+import { counterWorld, worldContract } from './app.js'
 
 // A ticking world in a real Durable Object, evicted mid-game: the sockets hibernate, the next real message wakes a new
 // instance, and the world comes back from its row with every surviving connection seated again.
@@ -72,7 +73,12 @@ function connect(dial: string, user: string) {
   const got = { frames: [] as Frame[], closed: [] as string[] }
   client.on('mp.state', (f) => got.frames.push(f as Frame))
   client.on('mp.closed', (e) => got.closed.push(e.reason))
-  return Object.assign(client, { got, lifecycle, socket: () => sockets[0]! })
+  return Object.assign(client, {
+    got,
+    lifecycle,
+    socket: () => sockets[0]!,
+    mp: () => multiplayerClient(client, { world: counterWorld(() => {}) }),
+  })
 }
 
 function world(prefix = 'world') {
@@ -183,5 +189,32 @@ describe('a multiplayer world in a Durable Object', () => {
     expect(await a.joins()).toEqual(['ann', 'bob'])
     expect(await b.joins()).toEqual(['cat'])
     expect(await a.boots()).toEqual([a.name])
+  })
+
+  it('patch frames survive an eviction mid-game: a whole frame after the wake, then every client in step', async () => {
+    const w = world('patch')
+    const annClient = connect(w.name, 'ann')
+    const bobClient = connect(w.name, 'bob')
+    const ann = await annClient.mp().join(w.name)
+    const bob = await bobClient.mp().join(w.name)
+    await bob.send({ add: 3 })
+    await sleep(1_600)
+    expect(annClient.got.frames.at(-1)).toHaveProperty('patch')
+
+    expect(await w.stub.freeze()).toBeGreaterThan(0)
+    await evictDurableObject(w.stub)
+    annClient.got.frames.length = 0
+
+    await annClient.mpClock({ world: w.name })
+    await waitFor(() => annClient.got.frames.length > 0)
+    expect(annClient.got.frames[0]).toHaveProperty('state')
+    expect(await bob.send({ add: 1 })).toMatchObject({ applied: true })
+    await waitFor(() => ann.state.n === 4 && bob.state.n === 4)
+    await waitFor(() => annClient.got.frames.length > 3)
+    expect(annClient.got.frames.slice(1).every((f) => 'patch' in f)).toBe(true)
+    await waitFor(() => JSON.stringify(ann.state) === JSON.stringify(bob.state))
+    expect(ann.state.players).toEqual(['ann', 'bob'])
+    expect(await w.joins()).toEqual(['ann', 'bob'])
+    expect([...annClient.lifecycle, ...bobClient.lifecycle, ...annClient.got.closed, ...bobClient.got.closed]).toEqual([])
   })
 })

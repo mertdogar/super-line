@@ -111,7 +111,7 @@ describe.each(Object.entries(backends))('on %s collections', (_name, backend) =>
       const client = createSuperLineClient(contract, { transport: loopback.client(), role: 'user', params: { user } })
       cleanups.push(() => client.close())
       const got = { frames: [] as StateFrame<{ players: string[]; n: number }>[], closed: [] as string[] }
-      client.on('mp.state', (f) => got.frames.push(f))
+      client.on('mp.state', (f) => got.frames.push(f as (typeof got.frames)[number]))
       client.on('mp.closed', (e) => got.closed.push(`${e.world} ${e.reason}`))
       return Object.assign(client, { got })
     }

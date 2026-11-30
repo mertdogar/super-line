@@ -26,3 +26,13 @@ export const hostSchema = <S extends Schema>(schema: S): z.ZodType<InferOut<S>, 
     })
     .meta(shape) as unknown as z.ZodType<InferOut<S>, InferIn<S>>
 }
+
+export const isJson = (value: unknown): boolean => {
+  if (value === null || typeof value === 'string' || typeof value === 'boolean') return true
+  if (typeof value === 'number') return Number.isFinite(value)
+  if (Array.isArray(value)) return value.every(isJson)
+  if (typeof value !== 'object') return false
+  const proto = Object.getPrototypeOf(value)
+  if (proto !== Object.prototype && proto !== null) return false
+  return Object.values(value).every(isJson)
+}

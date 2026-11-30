@@ -7,6 +7,7 @@ import { memoryCollections } from '@super-line/collections-memory'
 import { hibernatingLoopback } from '../../server/test/hibernating-loopback.js'
 import { defineWorld, multiplayerContract, type StateFrame, type WorldRow } from '../src/index.js'
 import { multiplayer } from '../src/server.js'
+import { multiplayerClient } from '../src/client.js'
 
 const cleanups: Array<() => unknown> = []
 beforeEach(() => {
@@ -19,7 +20,7 @@ afterEach(async () => {
 
 const settle = () => vi.advanceTimersByTimeAsync(0)
 
-function setup(tickRate?: number) {
+function setup(tickRate?: number, frames?: 'patch') {
   const calls = { join: [] as string[], leave: [] as string[] }
   const world = defineWorld({
     state: z.object({ players: z.array(z.string()), n: z.number() }),
@@ -39,7 +40,8 @@ function setup(tickRate?: number) {
       state.n += command.add
     },
   })
-  const contract = defineContract({ roles: { user: {} }, plugins: [multiplayerContract(world)] })
+  const fragment = multiplayerContract(world)
+  const contract = defineContract({ roles: { user: {} }, plugins: [fragment] })
   const loop = hibernatingLoopback()
   const store = memoryCollections()
 
@@ -59,7 +61,7 @@ function setup(tickRate?: number) {
       collections: store,
       authenticate: (h) => ({ role: 'user' as const, ctx: { user: h.query.user ?? 'anon' } }),
       identify: (conn) => (conn.ctx as { user: string }).user,
-      plugins: [multiplayer({ world, onlyWorld: null, authorize: () => true, seatGraceMs: 10_000 }).plugin],
+      plugins: [multiplayer({ world, onlyWorld: null, authorize: () => true, seatGraceMs: 10_000, ...(frames ? { frames } : {}) }).plugin],
     })
     cleanups.push(() => srv.close())
     return { srv, release }
@@ -83,10 +85,10 @@ function setup(tickRate?: number) {
     const client = createSuperLineClient(contract, { transport: loop.client(), role: 'user', params: { user } })
     cleanups.push(() => client.close())
     const got = { frames: [] as StateFrame<{ players: string[]; n: number }>[], closed: [] as string[], seats: [] as string[] }
-    client.on('mp.state', (f) => got.frames.push(f))
+    client.on('mp.state', (f) => got.frames.push(f as (typeof got.frames)[number]))
     client.on('mp.closed', (e) => got.closed.push(e.reason))
     client.on('mp.seat', (e) => got.seats.push(`${e.player} ${e.change}`))
-    return Object.assign(client, { got })
+    return Object.assign(client, { got, mp: () => multiplayerClient(client, fragment) })
   }
 
   const row = () => current.srv.collection('mpWorlds').read('w') as Promise<WorldRow | undefined>
@@ -158,5 +160,28 @@ describe('wake rebuild', () => {
     expect(ann.got.frames[0]!.epoch).toBeUndefined()
     expect(calls.join).toEqual(['ann', 'bob'])
     expect(await bob.mpCommand({ world: 'w', seq: 2, command: { add: 1 } })).toMatchObject({ applied: true })
+  })
+
+  it('in patch mode leaves every client in step: one whole frame after the wake, then patches', async () => {
+    const { connect, hibernate, row } = setup(30, 'patch')
+    const ann = await connect('ann').mp().join('w')
+    const bob = await connect('bob').mp().join('w')
+    void ann.send({ add: 2 })
+    await vi.advanceTimersByTimeAsync(5_100)
+    const wire = { ann: [] as unknown[] }
+    ann.on('frame', (f) => wire.ann.push(f.n))
+
+    await hibernate()
+
+    expect(wire.ann[0]).toBe(1)
+    const sent = bob.send({ add: 3 })
+    await vi.advanceTimersByTimeAsync(500)
+    expect(await sent).toMatchObject({ applied: true })
+    await vi.advanceTimersByTimeAsync(5_100)
+    const saved = (await row())!.state
+    expect(saved).toEqual({ players: ['ann', 'bob'], n: 5 })
+    expect(ann.state).toEqual(saved)
+    expect(bob.state).toEqual(saved)
+    expect(wire.ann).toEqual(wire.ann.map((_, i) => i + 1))
   })
 })

@@ -9,6 +9,7 @@ Parts of this package are ported from [Tickflare](https://github.com/Giamme/tick
 | `src/client/clock.ts` | `src/client/clock.ts` (`ServerClock`) |
 | `src/client/predict.ts` | `src/client/predict.ts` (`Predictor`) |
 | `src/client/buffered.ts` | `src/client/buffered.ts` (`BufferedInterpolator`) and `src/client/interpolate.ts` (`Interpolator`, as `Glide`) |
+| `src/patch.ts` | `src/patch.ts` (`diff`, `applyPatch`, `diffArrays`; `Patch` as `StatePatch`) |
 
 ```
 MIT License

@@ -1,7 +1,10 @@
 import * as z from 'zod'
 import { defineContractPlugin } from '@super-line/core'
 import type { ContractPlugin, InferIn, InferOut, Schema } from '@super-line/core'
-import { hostSchema } from './schema.js'
+import type { StatePatch } from './patch.js'
+import { hostSchema, isJson } from './schema.js'
+
+export type { ArrayPatch, StatePatch } from './patch.js'
 
 export type PlayerId = string
 export type EntityId = string
@@ -67,16 +70,6 @@ export type ProfileOf<W extends AnyWorld> =
   NonNullable<W['profile']> extends Schema ? InferIn<NonNullable<W['profile']>> : undefined
 export type EntityOf<W extends AnyWorld> = W extends WorldDefinition<Schema, Schema, Schema, Schema, infer E> ? E : never
 
-const isJson = (value: unknown): boolean => {
-  if (value === null || typeof value === 'string' || typeof value === 'boolean') return true
-  if (typeof value === 'number') return Number.isFinite(value)
-  if (Array.isArray(value)) return value.every(isJson)
-  if (typeof value !== 'object') return false
-  const proto = Object.getPrototypeOf(value)
-  if (proto !== Object.prototype && proto !== null) return false
-  return Object.values(value).every(isJson)
-}
-
 /** Declare a game. Checks the numbers and that `initialState()` is plain JSON, throwing a `TypeError` otherwise. */
 export function defineWorld<
   S extends Schema,
@@ -103,8 +96,13 @@ export interface StateFrame<State> {
   ms?: number
   epoch?: string
   acks: Record<PlayerId, number>
+  /** The world's frame counter, present when the server sends patch frames. */
+  n?: number
   state: State
 }
+
+/** A state frame of a world whose server sends patch frames: what changed since frame `n - 1`. */
+export type PatchFrame = Omit<StateFrame<never>, 'state' | 'n'> & { n: number; patch: StatePatch }
 
 /** A world's own numbers, measured on the server when the kit runs with `stats: true`. */
 export interface WorldServerStats {
@@ -139,7 +137,7 @@ export interface ClockReading {
 }
 
 export type SeatChange = 'joined' | 'left' | 'dropped' | 'resumed'
-export type WorldClosedReason = 'deleted' | 'replaced' | 'lost'
+export type WorldClosedReason = 'deleted' | 'replaced' | 'lost' | 'removed'
 
 export interface WorldRow {
   id: string
@@ -171,10 +169,10 @@ export interface MultiplayerSurface<W extends AnyWorld> {
     mpClock: { input: Schema<{ world: string }>; output: Schema<ClockReading> }
   }
   serverToClient: {
-    'mp.state': { payload: Schema<StateFrame<StateOf<W>>> }
+    'mp.state': { payload: Schema<StateFrame<StateOf<W>> | PatchFrame> }
     'mp.message': { payload: Schema<{ world: string; message: MessageOf<W> }> }
     'mp.seat': { payload: Schema<{ world: string; player: PlayerId; change: SeatChange }> }
-    'mp.closed': { payload: Schema<{ world: string; reason: WorldClosedReason }> }
+    'mp.closed': { payload: Schema<{ world: string; reason: WorldClosedReason; detail?: string }> }
   }
 }
 
@@ -199,15 +197,21 @@ const rowSchema = z.strictObject({
   updatedAt: z.number(),
 })
 
+const element: z.ZodType = z.lazy(() =>
+  z.union([patchSchema, z.tuple([z.unknown()]), z.tuple([z.record(z.string(), element), z.number().int().min(0)])]),
+)
+const patchSchema: z.ZodType<StatePatch> = z.record(z.string(), z.union([element, z.literal(0)])) as z.ZodType<StatePatch>
+
 const surfaceOf = (world: AnyWorld) => {
-  const frame = z.strictObject({
+  const head = {
     world: worldId,
     tick,
     ms: z.number().int().min(0).optional(),
     epoch: z.string().max(64).optional(),
     acks: z.record(player, z.number().int().min(0)),
-    state: hostSchema(world.state),
-  })
+  }
+  const count = z.number().int().min(0)
+  const frame = z.strictObject({ ...head, n: count.optional(), state: hostSchema(world.state) })
   const rate = z.number().min(0)
   const n = z.number().min(0)
   const stats = z.strictObject({
@@ -246,7 +250,7 @@ const surfaceOf = (world: AnyWorld) => {
       },
     },
     serverToClient: {
-      'mp.state': { payload: frame },
+      'mp.state': { payload: z.union([frame, z.strictObject({ ...head, n: count, patch: patchSchema })]) },
       'mp.message': {
         payload: z.strictObject({ world: worldId, message: world.message ? hostSchema(world.message) : z.never() }),
       },
@@ -257,7 +261,13 @@ const surfaceOf = (world: AnyWorld) => {
           change: z.enum(['joined', 'left', 'dropped', 'resumed']),
         }),
       },
-      'mp.closed': { payload: z.strictObject({ world: worldId, reason: z.enum(['deleted', 'replaced', 'lost']) }) },
+      'mp.closed': {
+        payload: z.strictObject({
+          world: worldId,
+          reason: z.enum(['deleted', 'replaced', 'lost', 'removed']),
+          detail: z.string().optional(),
+        }),
+      },
     },
   }
 }

@@ -16,9 +16,10 @@ async function listen(
   authenticate: (h: Handshake) => Promise<AuthOutcome>,
   onConnection: (raw: RawConn, auth: AuthOutcome) => void,
   reserved?: ReservedConnection[],
+  perMessageDeflate?: boolean,
 ) {
   const server = http.createServer()
-  const transport = webSocketServerTransport({ server })
+  const transport = webSocketServerTransport({ server, perMessageDeflate })
   await transport.start({ authenticate, onConnection, reserved })
   await new Promise<void>((r) => server.listen(0, '127.0.0.1', r))
   const { port } = server.address() as AddressInfo
@@ -30,6 +31,19 @@ async function listen(
 }
 
 describe('websocket transport', () => {
+  it('compresses frames only when perMessageDeflate is on', async () => {
+    const negotiated = async (on?: boolean): Promise<string> => {
+      const { url } = await listen(async () => ({ role: 'user', ctx: {} }), () => {}, undefined, on)
+      const ws = new WebSocket(url)
+      await new Promise<void>((resolve, reject) => ws.once('open', () => resolve()).once('error', reject))
+      const { extensions } = ws
+      ws.terminate()
+      return extensions
+    }
+    expect(await negotiated()).toBe('')
+    expect(await negotiated(true)).toContain('permessage-deflate')
+  })
+
   it('builds a Handshake from the URL query and round-trips bytes both ways', async () => {
     let seen: Handshake | undefined
     const serverMsgs: string[] = []

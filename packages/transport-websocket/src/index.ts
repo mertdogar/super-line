@@ -1,7 +1,7 @@
 import type { IncomingMessage, Server as HttpServer } from 'node:http'
 import type { Duplex } from 'node:stream'
 import { getLogger } from '@logtape/logtape'
-import { WebSocketServer, type RawData, type WebSocket as WsServerSocket } from 'ws'
+import { WebSocketServer, type PerMessageDeflateOptions, type RawData, type WebSocket as WsServerSocket } from 'ws'
 import {
   SuperLineError,
   type RawConn,
@@ -30,6 +30,11 @@ export interface WebSocketServerTransportOptions {
   path?: string
   /** Guard against slow consumers: when a connection's send buffer exceeds the limit, close or drop. */
   backpressure?: Backpressure
+  /**
+   * Compress frames for clients that offer `permessage-deflate` (browsers do). Off by default: it trades server
+   * CPU and memory per connection for bytes. `true` uses `ws`'s defaults; an object is passed to `ws` as is.
+   */
+  perMessageDeflate?: boolean | PerMessageDeflateOptions
 }
 
 /** Options for {@link webSocketClientTransport}. */
@@ -53,6 +58,7 @@ export function webSocketServerTransport(opts: WebSocketServerTransportOptions =
   // (after start), so reading `hooks.reserved` is safe even though the server is built before start().
   const wss = new WebSocketServer({
     noServer: true,
+    perMessageDeflate: opts.perMessageDeflate ?? false,
     handleProtocols: (protocols) => {
       for (const rc of negotiable()) if (rc.subprotocol && protocols.has(rc.subprotocol)) return rc.subprotocol
       return false

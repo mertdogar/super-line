@@ -59,6 +59,7 @@ const client = createSuperLineClient(api, {
 | `server` | The `http.Server` to attach to (compose with Express/Fastify/Hono). |
 | `path` | Only handle upgrades for this pathname; other upgrades are left untouched. |
 | `backpressure` | Guard against slow consumers — see below. |
+| `perMessageDeflate` | Compress frames for clients that offer `permessage-deflate` (browsers do). Off by default. `true` uses `ws`'s defaults; an object is passed to `ws` as is. |
 
 `webSocketClientTransport(opts)`:
 

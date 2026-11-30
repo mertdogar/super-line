@@ -18,7 +18,7 @@ function onRenderFrame() {
 }
 ```
 
-Reading it is cheap. Counters and rolling values are kept where frames, commands and clock replies already arrive, and a frame arriving computes nothing for stats. Two numbers are worked out on the first `stats()` read after a frame, and only then: `frameBytes`, which re-encodes the latest frame as JSON, and `correction`, which needs the first prediction made from the new frame. That prediction is the one your next render reads anyway through `world.at(world.seat)` or `world.predicted`, so a page that draws its own player pays nothing extra. A client that never predicts, such as a headless bot, never pays for it.
+Reading it is cheap. Counters and rolling values are kept where frames, commands and clock replies already arrive, and a frame arriving computes nothing for stats. Two numbers are worked out on the first `stats()` read after a frame, and only then: `frameBytes`, which re-encodes the latest frame as it arrived as JSON, and `correction`, which needs the first prediction made from the new frame. That prediction is the one your next render reads anyway through `world.at(world.seat)` or `world.predicted`, so a page that draws its own player pays nothing extra. A client that never predicts, such as a headless bot, never pays for it.
 
 `WorldStats` and `WorldServerStats` are both exported from `@super-line/plugin-multiplayer/client`.
 
@@ -32,7 +32,7 @@ Reading it is cheap. Counters and rolling values are kept where frames, commands
 | `jitterMs` | ms | How much that lateness varies, smoothed. | Large against a tick: the render delay widens to cover it (it adds twice the jitter). |
 | `predictionLeadTicks` | ticks | How many ticks ahead of the latest frame the prediction runs. `0` in a world with no tick. | Many ticks: your own moves are predicted far ahead, so corrections get larger. It is capped at two seconds of ticks. |
 | `framesPerSecond` | per second | State frames received over about the last second. | Below the world's `sendRate`: frames are being lost, delayed, or the server is not sending them on time. |
-| `frameBytes` | bytes | The latest frame's size with the default JSON serializer. | Growing with players until the send rate multiplied by it saturates the connection. See [Frame size](#frame-size-grows-with-players). |
+| `frameBytes` | bytes | The latest frame's size as it arrived, with the default JSON serializer. With [patch frames](#patch-frames) that is the patch, not the whole state. | Growing with players until the send rate multiplied by it saturates the connection. See [Frame size](#frame-size-grows-with-players). |
 | `msSinceFrame` | ms | Time since the latest frame arrived. | Well above `1000 / sendRate`: frames have stalled. Seconds means the world stopped sending or the socket is dead. |
 | `pendingCommands` | count | Commands sent and not yet shown in a frame, rejected or failed. | Growing: the server is not acknowledging commands, so the prediction replays more and more of them. |
 | `commandsSent` | count | Commands sent since the handle opened. | |
@@ -65,7 +65,7 @@ With `stats` off (the default) nothing is measured and the clock reply carries o
 | `tickMsMax` | ms | Longest tick in that window. | Above the budget: that tick made the loop late. |
 | `ticksPerSecond` | per second | Ticks run in that window. | Below `tickRate`: the loop is not keeping up. |
 | `ticksDropped` | ticks | Catch-up ticks skipped since the world loaded. The loop runs at most five late ticks at once; beyond that it skips the rest and starts a new clock epoch. | Anything above `0`: the world stalled long enough that clients saw it jump. |
-| `frameBytes` | bytes | The latest state frame, encoded with the server's serializer as it goes on the wire. | Growing with players (see below). |
+| `frameBytes` | bytes | The latest state frame, encoded with the server's serializer as it goes on the wire: the patch, with [patch frames](#patch-frames). | Growing with players (see below). |
 | `framesSent` | count | State frames sent since the world loaded. | Rising slower than `sendRate` per second. |
 | `seated` | count | Seats held by a connection. | |
 | `away` | count | Seats held for a dropped player. They count toward `maxPlayers` and keep the world ticking. | Many away seats for long: players drop and do not come back within `seatGraceMs`. |
@@ -80,10 +80,11 @@ A world's rates are set in two places: the game's `defineWorld` and the server a
 | Setting | Where | Default | What it trades |
 | --- | --- | --- | --- |
 | `tickRate` | `defineWorld` | none: the world only reacts to commands | Simulation steps a second, at most 60. Each tick must finish in `1000 / tickRate` ms. Higher is finer movement and quicker command handling, and more server CPU. |
-| `sendRate` | `defineWorld` | `min(10, tickRate)` | Frames a second, at most `tickRate`. Every frame is the whole state to every seat, so this multiplies bandwidth directly. Lower it and the render delay grows. |
+| `sendRate` | `defineWorld` | `min(10, tickRate)` | Frames a second, at most `tickRate`. Every frame goes to every seat, so this multiplies bandwidth directly. Lower it and the render delay grows. |
 | `clockEveryMs` | `multiplayerClient` options | 5 000 | How often a seated client of a ticking world asks for a clock reading. Faster keeps the clock estimate and the server numbers fresh, and costs one request per client per interval. On Cloudflare each one is a real message to the world's object. |
 | `seatGraceMs` | `multiplayer` options | 30 000 | How long a dropped player's seat is held. Longer survives slower reconnects; an away seat still counts toward `maxPlayers` and keeps a ticking world running. `0` leaves at once. |
 | `saveEveryMs` | `multiplayer` options | 5 000 | How often a ticking world writes its row. Lower loses less play to a restart or eviction, and writes more often. |
+| `frames` | `multiplayer` options | `'whole'` | `'patch'` sends only what changed since the previous frame. Fewer bytes when most of the state stands still, and one diff of the state per frame on the server. See [Patch frames](#patch-frames). |
 
 How the rates combine on the client:
 
@@ -93,12 +94,44 @@ How the rates combine on the client:
 
 ### Frame size grows with players
 
-There are no deltas and no per-player views: every frame is the whole state, encoded once per world and sent to every seat. In the example arena a frame grows by about 190 bytes per player. Two consequences:
+There are no per-player views: every frame is encoded once per world and sent to every seat. With whole frames (the default), each frame is the whole state. In the example arena a whole frame grows by about 190 bytes per player. Two consequences:
 
 - **Per client**, inbound bytes a second are `frameBytes × sendRate`, and `frameBytes` grows with the number of players.
 - **Per world**, outbound bytes a second are that times the number of seats, so they grow with the square of the player count.
 
 Watch `frameBytes` (client or server) as players join. To keep it down, keep in the state only what clients draw or predict, prefer short keys and flat records, and lower `sendRate` before you raise `tickRate`. This design suits tens of players in a world, not hundreds.
+
+### Patch frames
+
+With `multiplayer({ ..., frames: 'patch' })` a frame carries only what changed since the previous frame of the world (see [Patch frames](/how-to/plugin-multiplayer#patch-frames)). `frameBytes` on both sides then measures that patch as sent on the wire, not the state. The whole state still goes to a player once when it joins, re-joins or falls behind; those whole frames are not what `frameBytes` reports between them.
+
+The rule of thumb: **turn patch frames on when most of the state does not change between frames.** A world with a large map, a board or a layout beside a few moving players is the typical case. A 55 KB state where only the players move drops to frames about the size of the players' changed fields. A world where nearly everything moves every frame, such as the example arena, gains little: the patch is about as large as the state, and the server diffs the state once per frame on top.
+
+That diff walks the whole state, so its cost follows the state's size. As one measurement on one machine, a heavily loaded laptop: on a ~51 KB state (50 players, 247 objects, 60 walls) where only the players changed, one diff plus the baseline update took 0.35 to 0.39 ms on average and about 1 ms at p99. Against a 33 ms tick budget at 30 ticks a second that is small, and it runs once per frame, not per tick. The server stats don't time it (`tickMsLast` excludes the frame), so if your state is much larger, time a diff of it yourself.
+
+To decide, compare `frameBytes` with patches against the whole state's size (about `JSON.stringify(world.state).length` on a client). If the patch is much smaller, keep patch frames on. If it is close, whole frames are simpler and cost the server less. Two things keep patches small:
+
+- **Keep things that come and go in records keyed by id, not arrays.** An array is patched element by element only while its elements keep their places; inserting or removing one before the end shifts the rest, and the whole array is sent.
+- **Keep what stands still apart from what moves.** A patch is as fine as the objects in the state: `{ layout, players }` lets a frame skip the layout entirely.
+
+### Compression
+
+`frameBytes` is the size of a frame as JSON, before the WebSocket compresses it. What crosses the network can be much smaller:
+
+- **On Cloudflare**, a Durable Object's WebSocket is compressed for every client that offers `permessage-deflate`. Browsers offer it. There is nothing to turn on.
+- **On Node**, `@super-line/transport-websocket` sends frames uncompressed unless you pass `webSocketServerTransport({ server, perMessageDeflate: true })`. Compression costs the server CPU and memory per connection.
+- **A client that is not a browser** has to offer `permessage-deflate` itself, or it receives the JSON as it is.
+
+Measured over a real WebSocket: 50 players who all move every frame, positions rounded to one decimal, bytes per frame.
+
+| State | Frame | JSON (`frameBytes`) | Compressed |
+| --- | --- | --- | --- |
+| Players only | whole | 7,120 | 464 |
+| Players only | patch | 4,203 | 432 |
+| Players and a 32 KB layout | whole | 39,318 | 5,510 |
+| Players and a 32 KB layout | patch | 4,363 | 457 |
+
+Compression does most of the work when everything in the state moves: patch frames then save little more. Patch frames still pay when a large part of the state stands still, and they are what a client without compression depends on. Round positions before they reach the state: a number with all its decimals compresses far worse than one rounded to a tenth.
 
 ## Simulate delay and jitter
 
@@ -160,6 +193,6 @@ Under `wrangler dev` the Durable Object, the Worker in front of it and every bot
 
 - [Multiplayer game worlds](/how-to/plugin-multiplayer): the main guide.
 - [Run game worlds on Cloudflare](/how-to/multiplayer-on-cloudflare): one Durable Object per world, wakes and saves.
-- [Server-ticked worlds](/concepts/server-ticked-worlds): why the server ticks and why frames carry the whole state.
+- [Server-ticked worlds](/concepts/server-ticked-worlds): why the server ticks and how frames are sent.
 - [Build a multiplayer game](/tutorials/build-a-multiplayer-game): the tutorial.
 - [`examples/game-arena`](https://github.com/mertdogar/super-line/tree/main/examples/game-arena): the profiling card (`src/profiler.ts`), the delay wrapper (`src/netsim.ts`) and the bot runner (`bench/run.ts`).

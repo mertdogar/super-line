@@ -2,8 +2,8 @@
 
 `@super-line/plugin-multiplayer` runs real-time game worlds on the super-line server. A **world** is one
 JSON state that only your game's functions change: when a player joins or leaves, when a player sends a
-command, and on every tick of a fixed clock. The server runs those functions, sends the whole state to
-every seated player at a fixed rate, and saves the world as a row. Each client predicts its own player
+command, and on every tick of a fixed clock. The server runs those functions, sends the state to every
+seated player at a fixed rate (the whole state, or only what changed), and saves the world as a row. Each client predicts its own player
 and draws everyone else a moment in the past, so movement looks smooth on an ordinary network.
 
 Reach for it when a game needs one authoritative state that many players change at once: an arena, a
@@ -212,6 +212,8 @@ server.listen(8080)
 | `seatGraceMs` | `30000` | How long a dropped player's seat is held for a reconnect. `0` leaves at once. |
 | `saveEveryMs` | `5000` | How often a ticking world saves its row, in milliseconds. |
 | `stats` | `false` | Measure each world's ticks, frames and saves. See [Measure and tune](/how-to/multiplayer-measure-and-tune). |
+| `frames` | `'whole'` | `'whole'` sends the whole state in every frame. `'patch'` sends only what changed since the previous frame. See [Patch frames](#patch-frames). |
+| `initialState(world)` | none | Builds the state of a new world from outside the game, for example from a database. Used instead of `defineWorld`'s `initialState()`. See [Seed a new world](#seed-a-new-world). |
 
 One kit serves one game: mount one `multiplayer(...)` plugin per server.
 
@@ -390,6 +392,8 @@ connection id when there is no `identify`. The player id your functions see is t
   on that client and join.
 - **Without `identify`**, every connection is its own principal, so a reconnect is a new player and the
   old seat runs out after the grace period.
+- **The server can remove a seat.** `mp.worlds.removeSeat(id, player)` ends a seat at once, held or away.
+  See [Remove a seat](#remove-a-seat).
 
 ## Send commands
 
@@ -466,21 +470,22 @@ world.on('frame', (frame) => updateScoreboard(frame.state))
 world.on('seat', ({ player, change }) => showSeat(player, change))
 world.on('message', (message) => playSound(message))
 world.on('rejected', ({ code, reason }) => toast(reason ?? code))
-world.on('closed', ({ reason }) => showNotice(reason))
+world.on('closed', ({ reason, detail }) => showNotice(detail ?? reason))
 ```
 
 | Event | Payload | When |
 | --- | --- | --- |
-| `frame` | `{ world, tick, acks, state, ms?, epoch? }` | A state frame arrived, or the handle re-joined after a reconnect. |
+| `frame` | `{ world, tick, acks, state, ms?, epoch?, n? }` | A state frame arrived, or the handle re-joined after a reconnect. `state` is always the whole state, also when the server sends [patch frames](#patch-frames); then `n` is the frame counter. |
 | `seat` | `{ player, change }` | A seat changed: `joined`, `left`, `dropped` or `resumed`. |
 | `message` | the message | Your game called `send` to this player or `broadcast`. Typed from the `message` schema. |
 | `rejected` | `{ seq, code, reason? }` | One of your commands was rejected. |
-| `closed` | `{ reason }` | The handle closed. It stays closed. |
+| `closed` | `{ reason, detail? }` | The handle closed. It stays closed. `detail` is the text the server passed to `removeSeat`. |
 
 | Close reason | Meaning |
 | --- | --- |
 | `left` | You called `world.leave()`. |
 | `replaced` | Another connection of the same principal took the seat. |
+| `removed` | The server removed the seat with `worlds.removeSeat`. `detail` carries its reason, if it gave one. |
 | `deleted` | The server deleted the world. |
 | `lost` | The server restarted or woke up and had nothing saved for this seat. |
 | `disconnected` | You called `mp.close()`, or re-joining after a reconnect failed. |
@@ -504,6 +509,90 @@ State is what a late joiner must see; a message is what only the players present
 `world.leave()` closes the handle with `left` and gives up the seat at once: the game hears `onLeave`,
 other players get `seat` with `left`, and the world is saved. If the connection is down, the handle still
 closes, and the server lets the seat run out after the grace period.
+
+## Patch frames
+
+By default every frame carries the whole state. That is simple and costs bytes in proportion to the
+state's size, whether or not anything in it moved. A world that holds a large part that rarely changes,
+such as a 50 KB map beside a few moving players, sends that map in every frame.
+
+Turn on patch frames on the server. Here `office` is a world whose state is `{ layout, players }`: a large
+`layout` that changes a few times a session, and `players` that move every tick.
+
+```ts
+const mp = multiplayer({ world: office, onlyWorld: null, authorize, frames: 'patch' })
+```
+
+With `frames: 'patch'`, a frame carries a **patch**: only what changed in the state since the previous
+frame of that world. It is still encoded once and sent to every seated player. Nothing changes in the
+game or on the client:
+
+- A player who joins, re-joins after a reconnect, or falls behind gets the whole state first, and patches
+  after that.
+- The client applies each patch for you. `world.state`, `world.predicted`, `world.at(id)` and the `frame`
+  event all see the whole state, as before. A 0.2.0 client understands both modes with no option. Only a
+  raw `client.on('mp.state', ...)` listener sees the wire: it receives a `StateFrame` or a `PatchFrame`
+  (`{ world, tick, acks, n, patch, ms?, epoch? }`).
+- Parts of the state that a patch did not touch keep their object identity, so you can skip work by
+  comparing references:
+
+```ts
+let layout: unknown
+world.on('frame', ({ state }) => {
+  if (state.layout !== layout) {
+    layout = state.layout
+    rebuildMap(state.layout) // only when something under `layout` changed
+  }
+})
+```
+
+Each patch frame carries a frame counter, `n`. The client handles it for you:
+
+- A patch whose counter is at or below the latest one it holds is dropped. That happens when a join's
+  response and room broadcasts arrive out of order, for example through a broker adapter such as Redis.
+- A patch whose counter skips ahead means a frame was lost on the way, for example one dropped by
+  `webSocketServerTransport({ backpressure: { onExceed: 'drop' } })`. The client drops it, asks the server
+  once for the whole state by joining again on the same connection (which seats nobody again and runs no
+  `onJoin`), and ignores patches until it arrives.
+- Patches are ignored while a join or such a resync is in flight.
+
+A new clock epoch, and a wake, send a whole frame to the room.
+
+### What a patch looks like
+
+A patch is plain JSON, typed as `StatePatch`. It mirrors the shape of the state it changes: it holds
+only the keys that changed, and for each one of these forms:
+
+| Form | Meaning |
+| --- | --- |
+| an object | A nested patch: go into that key and apply it there. |
+| `[value]` | Set the key to `value`. |
+| `[changes, length]` | The key holds an array. `length` is its new length: drop what is past it. `changes` holds, by index, what to do with each element that changed, in these same forms. |
+| `0` | Delete the key. |
+
+For example, this patch moves unit `u7`, removes unit `u3`, sets `phase`, and makes `path` three long
+with `9` as its last element:
+
+```json
+{ "units": { "u7": { "x": [12.5] }, "u3": 0 }, "phase": ["over"], "path": [{ "2": [9] }, 3] }
+```
+
+An array is patched element by element while its elements keep their places. When an element is inserted
+or removed before the end, every element after it shifts, and the array is sent whole as `[value]`. So a
+list of things that come and go, such as players, is cheaper as a record keyed by id than as an array:
+a player who leaves then costs one `0`, not the whole list. A state whose root is not a plain object is
+always sent whole. A frame where nothing changed still goes out with an empty patch, because it also
+carries the tick and the acks.
+
+The format and the diff that produces it are ported from [Tickflare](https://github.com/Giamme/tickflare)
+(MIT), the same project the client's clock, prediction and interpolation come from.
+
+### When to turn it on
+
+Turn patch frames on when most of the state does not change between frames. Watch `frameBytes` in
+[Measure and tune](/how-to/multiplayer-measure-and-tune#patch-frames): if it is close to the state's
+whole size even with patches, most of the state moves every frame, and whole frames are as small and cost
+the server less.
 
 ## One world per server (`onlyWorld`)
 
@@ -540,9 +629,45 @@ no longer fits the `state` schema fails the join with `STATE_INVALID` until you 
 A world doesn't end when its last player leaves: its state stays, and the next join continues from it.
 Deleting is the only way a world ends.
 
+### Seed a new world
+
+A world is created on the first join of an id that has no saved row and isn't in memory. By default its
+state is `defineWorld`'s `initialState()`, which knows nothing about the id. To build a new world from
+data outside the game, such as a room's layout in a database, pass `initialState` to the kit. It receives
+the world id and may be async:
+
+```ts
+import { SuperLineError } from '@super-line/core'
+
+const mp = multiplayer({
+  world: office,
+  onlyWorld: null,
+  authorize,
+  initialState: async (world) => {
+    const room = await db.rooms.find(world)
+    if (!room) throw new SuperLineError('NOT_FOUND', `No room ${world}`) // reaches the joiner
+    return { layout: room.layout, players: {} }
+  },
+})
+```
+
+- It runs only when a world is created. A world loaded from its row, or already in memory, doesn't call
+  it. After `worlds.delete(id)`, the next join of that id creates the world again and calls it again.
+- Several players joining a new world at the same moment share one call.
+- The result must be plain JSON and pass the `state` schema. When it doesn't, or the hook throws, the join
+  fails, no world and no row are created, and the next join tries again. A throw reaches the joiner
+  unchanged: a `SuperLineError` keeps its code, anything else is `INTERNAL`. A result that isn't plain JSON
+  or fails the schema is `STATE_INVALID`.
+- `defineWorld`'s `initialState()` stays required. The client and `defineWorld`'s own JSON check use it,
+  so keep it returning a valid empty state.
+
+On Cloudflare the hook can read D1 or any other binding; see
+[Seed a world from D1](/how-to/multiplayer-on-cloudflare#seed-a-world-from-d1).
+
 ### Manage worlds from the server
 
-The kit's `worlds` object reads and deletes worlds from trusted server code, such as an admin request.
+The kit's `worlds` object reads, changes and deletes worlds from trusted server code, such as an admin
+request.
 
 ```ts
 const info = await mp.worlds.get('lobby')
@@ -561,6 +686,51 @@ await mp.worlds.delete('lobby') // true if there was a world to delete
 - `delete(id)` stops the world's clock, deletes its row, and sends every seated connection `mp.closed`
   with `deleted`. It doesn't call `onLeave`.
 
+### Change a world from the server
+
+The game's functions only run when a player does something or the clock ticks. To change a world from
+outside, for example when an editor saves a new layout, use `worlds.run(id, fn)`:
+
+```ts
+const changed = await mp.worlds.run('lobby', (s, ctx) => {
+  s.layout = newLayout
+  ctx.broadcast({ type: 'layout-changed' })
+})
+// false: there is no world 'lobby'
+```
+
+`fn` receives the state and the same context as the game's functions, with no player as the sender. It
+has the same guarantees as a command:
+
+- It runs on a copy of the state. If it throws, including through `reject()`, the state stays as it was,
+  its messages are dropped, and `run` rejects with the thrown error.
+- After it returns, the change reaches players and the row the way a command's result does. In a world
+  whose clock is running, the loop sends it in the next frame and saves it at the next `saveEveryMs`. In a
+  world with no clock running (no `tickRate`, or a ticking world with no seats, loaded from its row), the
+  frame goes out and the row is saved at once, and `run` resolves after that save.
+- The messages it queued go out after the frame.
+- A world that isn't in memory is loaded from its row first. `run` never creates a world: it resolves
+  `false` when there is none, and `true` after `fn` ran.
+
+### Remove a seat
+
+`worlds.removeSeat(id, player, { reason })` ends a seat now, whether its player is connected or away:
+
+```ts
+await mp.worlds.removeSeat('lobby', playerId, { reason: 'Kicked by a moderator' })
+```
+
+- The game hears `onLeave`, the player leaves the state, and the other players get `seat` with `left`.
+- The seat's connection, if it has one, gets `mp.closed` with reason `removed`, and the `reason` you passed
+  arrives as `detail`. Its handle closes for good and doesn't re-join. Its socket stays **open**, as with
+  `replaced`: closing it would make the client reconnect and join again.
+- A world that isn't in memory is loaded from its row first, so you can remove an away seat after a
+  restart.
+- It resolves `false` when the world or the seat doesn't exist.
+
+A removed player can join again later, through `authorize` like any new seat. To keep them out, refuse
+them in `authorize`.
+
 ## Errors
 
 | Code | Where | When |
@@ -569,6 +739,8 @@ await mp.worlds.delete('lobby') // true if there was a world to delete
 | `WORLD_FULL` | `join` | Every seat is held, counting seats held for dropped players. |
 | `WRONG_WORLD` | `join` | The server's `onlyWorld` is a different id. |
 | `STATE_INVALID` | `join` | The saved row's state no longer fits the `state` schema. |
+| `STATE_INVALID` | `join` | The kit's `initialState` hook returned a state that isn't plain JSON or fails the `state` schema. No world is created. |
+| the thrown code, or `INTERNAL` | `join` | The kit's `initialState` hook threw: a `SuperLineError` keeps its code, anything else is `INTERNAL`. No world is created. |
 | `INTERNAL` | `join` | `authorize` returned a profile that fails the `profile` schema. |
 | `DISCONNECTED` | `join`, `send` | The connection is down, closed during `authorize`, or `mp.close()` was called. |
 | `NOT_SEATED` | `send`, `leave`, clock requests | The handle is closed, or this connection doesn't hold the seat. `leave()` ignores it. |
@@ -588,10 +760,10 @@ Know these before you design around the plugin.
   world must reach the same process; on Cloudflare, the world's Durable Object is that node.
 - **One game per server.** A kit takes one world definition, and a server mounts one kit. Different
   games need different servers, or different Durable Object classes.
-- **Whole-state frames.** Every frame carries the whole state, the same for every player. There are no
-  diffs and no per-player views, so don't put anything in the state that a player must not see. In the
-  example arena, each player adds roughly 190 bytes to every frame. That suits tens of players per world,
-  not hundreds.
+- **One view for everyone.** Every frame, whole or a [patch](#patch-frames), is the same for every
+  player. There are no per-player views, so don't put anything in the state that a player must not see.
+  In the example arena, each player adds roughly 190 bytes to every whole frame. That suits tens of
+  players per world, not hundreds.
 - **Commands aren't carried across a reconnect.** A command sent while disconnected fails with
   `DISCONNECTED`; send it again after the reconnect if it still matters.
 - **One row per world**, capped by the backend, with no splitting.

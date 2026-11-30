@@ -85,6 +85,53 @@ authorize: ({ exists, joiner }) => (exists || joiner.role === 'host') && { profi
 
 Here only a connection with a `host` role can start a world; everyone else can join one that exists.
 
+## Seed a world from D1
+
+A new world's object starts with an empty SQLite, so its state comes from `defineWorld`'s `initialState()`, which knows nothing about the world. When a world's starting state lives elsewhere, such as a room's layout in a [D1](https://developers.cloudflare.com/d1/) database, pass the kit an `initialState` hook. It receives the world id and may be async. Bind the database in `wrangler.jsonc`:
+
+```jsonc
+"d1_databases": [{ "binding": "DB", "database_name": "my-game", "database_id": "<id>" }]
+```
+
+and read it in the hook:
+
+```ts
+import { SuperLineError } from '@super-line/core'
+
+interface Env {
+  WORLDS: DurableObjectNamespace
+  DB: D1Database
+}
+
+export class WorldNode extends createDurableNode((ctx, env: Env, base) => {
+  const name = ctx.id.name
+  if (name === undefined) throw new Error('WorldNode must be reached by name')
+  const collections = cloudflareCollections(ctx.storage, contract.collections)
+  const mp = multiplayer({
+    world: office,
+    onlyWorld: name,
+    authorize: () => ({ profile: { name: 'guest' } }),
+    initialState: async (world) => {
+      const room = await env.DB.prepare('SELECT layout FROM rooms WHERE id = ?').bind(world).first<{ layout: string }>()
+      if (!room) throw new SuperLineError('NOT_FOUND', `No room ${world}`) // reaches the joiner
+      return { layout: JSON.parse(room.layout), players: {} }
+    },
+  })
+  return createSuperLineServer(contract, {
+    ...base,
+    collections,
+    authenticate: () => ({ role: 'user', ctx: {} }),
+    plugins: [mp.plugin],
+  })
+}) {}
+```
+
+- **It runs once per world.** Only when the world is created: the object has no saved row and no world in memory. A wake loads the row and doesn't call it. After `worlds.delete(id)`, the next join seeds again.
+- **A failed seed creates nothing.** If the hook throws, the joiner gets that error (a `SuperLineError` keeps its code, anything else is `INTERNAL`); if it returns a state that fails the `state` schema, the join fails with `STATE_INVALID`. Either way no row is written, and the next join tries again. Players who join at the same moment share one call.
+- **Change the world later with `worlds.run`.** When the layout in D1 changes while the world is live, apply it from server code with [`mp.worlds.run(id, fn)`](/how-to/plugin-multiplayer#change-a-world-from-the-server). The kit lives in the world's own object, so call it from code that runs there, such as an RPC method you add to the class (see [Write the Durable Object class yourself](/how-to/cloudflare-durable-objects#write-the-durable-object-class-yourself)) or one of your game's own request handlers.
+
+A large layout that rarely changes is also the case for [patch frames](/how-to/plugin-multiplayer#patch-frames): pass `frames: 'patch'` and each frame carries only what moved.
+
 ## Route only the socket path
 
 The Worker in front of the objects reads the world name from the request and forwards only the WebSocket path. Everything else is answered by the Worker or by static assets:
@@ -137,7 +184,7 @@ When an object that left memory receives the next message, Cloudflare constructs
 2. **Surviving connections keep their seats.** Each socket still in the world is seated again under its principal. `authorize` and `onJoin` do not run; the profile comes from the row.
 3. **Seats with no surviving connection are held away.** They wait `seatGraceMs` for a reconnect, as after any drop, and the game hears `onLeave` when the grace runs out.
 4. **The clock restarts with a new epoch.** A ticking world starts its loop again from the saved tick. The epoch is random, so clients can tell the clock restarted and re-sync their estimate.
-5. **Everyone gets one frame.** It carries the rebuilt state, so every client draws from the save point.
+5. **Everyone gets one whole frame.** It carries the rebuilt state, so every client draws from the save point. With [patch frames](/how-to/plugin-multiplayer#patch-frames) on, patches continue from it.
 
 A socket that was in a world with no row to go back to, for example one deleted while the object slept, gets `closed` with reason `lost` and leaves the world. The socket itself stays open.
 
@@ -223,6 +270,6 @@ To simulate a slower network than localhost, see [Simulate delay and jitter](/ho
 
 - [Multiplayer game worlds](/how-to/plugin-multiplayer): the main guide to `defineWorld`, seats, commands and the client.
 - [Measure and tune a game world](/how-to/multiplayer-measure-and-tune): stats, rates, and load runs with bots.
-- [Server-ticked worlds](/concepts/server-ticked-worlds): why a world is owned by one node and why frames carry the whole state.
+- [Server-ticked worlds](/concepts/server-ticked-worlds): why a world is owned by one node and how frames are sent.
 - [Build a multiplayer game](/tutorials/build-a-multiplayer-game): the tutorial.
 - [Host a node on Cloudflare Durable Objects](/how-to/cloudflare-durable-objects) and [Hibernation & resumption](/concepts/hibernation): the node underneath.

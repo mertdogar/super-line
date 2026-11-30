@@ -299,7 +299,7 @@ Pass to `transports: [...]` (server) / `transport:` (client). WebSocket is the d
 
 ```ts
 // @super-line/transport-websocket — default
-webSocketServerTransport(opts?: { server?; path?; backpressure? }): ServerTransport   // inspector is now a plugin — plugins: [inspector()], not a transport option
+webSocketServerTransport(opts?: { server?; path?; backpressure?; perMessageDeflate? }): ServerTransport   // perMessageDeflate: boolean | ws options, off by default; compresses frames for clients that offer it   // inspector is now a plugin — plugins: [inspector()], not a transport option
 webSocketClientTransport(opts: { url: string; WebSocket?: typeof WebSocket }): ClientTransport
 wsServerRawConn(ws, backpressure?): RawConn        // adopt a raw ws (e.g. attach to an existing server)
 
@@ -1040,7 +1040,7 @@ type PeerCloseReason = 'left' | 'closed' | 'kicked' | 'ended' | 'refused' | 'los
 
 ## @super-line/plugin-multiplayer
 
-**Server-ticked game worlds.** A world is one JSON state that only the game's own functions change. The server runs them, ticks the world on a fixed clock and sends the whole state to every seated player; the client predicts its own player and draws everyone else a moment behind. Subpaths: `.` (contract + `defineWorld`) · `/server` · `/client`. No React half (use the vanilla client from components). TypeScript clients only — there is no written wire protocol. Reach for it when the server must referee a shared simulation; latency-critical data that needs no referee belongs on `@super-line/plugin-peer`, and turn-based or low-rate state on requests + collections/topics.
+**Server-ticked game worlds.** A world is one JSON state that only the game's own functions change. The server runs them, ticks the world on a fixed clock and sends the state to every seated player (whole by default, or patches of what changed with `frames: 'patch'`); the client predicts its own player and draws everyone else a moment behind. Subpaths: `.` (contract + `defineWorld`) · `/server` · `/client`. No React half (use the vanilla client from components). TypeScript clients only — there is no written wire protocol. Reach for it when the server must referee a shared simulation; latency-critical data that needs no referee belongs on `@super-line/plugin-peer`, and turn-based or low-rate state on requests + collections/topics.
 
 ```ts
 // . (contract half)
@@ -1075,7 +1075,15 @@ multiplayerContract<W>(world: W): ContractPlugin & { world: W }
 //   — internal; use the client wrapper. Plus the server-only collection `mpWorlds` (deny-all to clients → FORBIDDEN)
 // world ids are 1..128 chars; player ids (principals) 1..256
 // also exports: CommandRejected, WORLDS_COLLECTION, types StateOf/CommandOf/MessageOf/ProfileOf/EntityOf<W>, CommandResult,
-//   StateFrame, WorldServerStats, ClockReading, SeatChange, WorldClosedReason, WorldRow, JoinResult, PlayerId, EntityId
+//   StateFrame (has n?: number), PatchFrame, StatePatch, ArrayPatch, WorldServerStats, ClockReading, SeatChange, WorldClosedReason, WorldRow, JoinResult, PlayerId, EntityId
+// StatePatch mirrors the state's shape, holding only changed keys, each one of:
+//   a nested patch object (go into the key) · [value] (set the key) · 0 (delete the key)
+//   · [changes, length] (the key holds an array: new length; changes = by-index element changes in these same forms)
+//   e.g. { "units": { "u7": { "x": [12.5] }, "u3": 0 }, "phase": ["over"], "path": [{ "2": [9] }, 3] }
+//   an array whose elements shifted (insert/remove before the end) is sent whole as [value]
+// PatchFrame = { world, tick, acks, n, patch: StatePatch, ms?, epoch? }. A raw client.on('mp.state') listener receives
+//   StateFrame | PatchFrame; the world handle's 'frame' event is always a whole StateFrame (with n in patch mode)
+// WorldClosedReason = 'deleted' | 'replaced' | 'lost' | 'removed'
 
 // /server — factory is `multiplayer`
 multiplayer<W, Ctx = unknown>(opts: {
@@ -1086,12 +1094,34 @@ multiplayer<W, Ctx = unknown>(opts: {
   seatGraceMs?: number      // a dropped seat is held this long for a reconnect, default 30000; 0 = leave at once
   saveEveryMs?: number      // a ticking world saves its row this often, ms, default 5000
   stats?: boolean           // measure each world (one extra encode per frame); default false = nothing measured
+  frames?: 'whole' | 'patch' // default 'whole'. 'patch': each frame carries only what changed since the previous frame of
+                            //   the world (one baseline per world, encoded once per room, frame counter `n`). Client: a patch at or
+                            //   below its latest n is dropped (out-of-order join response vs broadcast, e.g. Redis adapter); one that
+                            //   skips ahead (a frame lost, e.g. backpressure onExceed: 'drop') triggers ONE resync via mpJoin on the
+                            //   same connection (no new seat, no onJoin); patches are ignored while a join/resync is in flight.
+                            //   Joins, resyncs, a new clock epoch and a wake send a whole frame
+  initialState?: (world: string) => Awaitable<State> // seeds a NEW world (no row, not in memory) from outside, e.g. a database.
+                            //   Concurrent first joins share one call. Not plain JSON / fails the state schema → join fails STATE_INVALID;
+                            //   a throw reaches the joiner (SuperLineError keeps its code, else INTERNAL). No world/row is
+                            //   created either way, and the next join retries. Re-runs after delete(id).
+                            //   Without it, defineWorld's initialState() is used (which stays required)
 }): {
   plugin: SuperLinePlugin   // createSuperLineServer({ collections, plugins: [mp.plugin] }) — no `collections` → throws at startup
   worlds: {
     get(id): Promise<WorldInfo<State> | undefined>  // the live world, else its saved row
     list(): Promise<WorldSummary[]>                  // WorldInfo without `state`
     delete(id): Promise<boolean>                     // the ONLY way a world ends: row deleted, seated conns get closed 'deleted'
+    run(id, fn: (state, ctx: WorldContext<MessageOf<W>>) => void): Promise<boolean>
+      // change a world from trusted code, no player as sender, with a command's guarantees: runs on a copy, a throw
+      //   (incl. reject()) leaves the state untouched and rethrows. Clock running → the loop frames it next frame and saves
+      //   at the next saveEveryMs; no clock running (no tickRate, or a ticking world with no seats) → framed + saved at
+      //   once, and run awaits the save. Messages go out after the frame. Loads a non-live world from its row; resolves
+      //   false when the world doesn't exist (never creates one)
+    removeSeat(id, player: PlayerId, opts?: { reason?: string }): Promise<boolean>
+      // ends a seat now (held or away): onLeave runs, others get seat 'left'; its connection gets closed 'removed'
+      //   with detail = opts.reason, socket stays OPEN, handle does not re-join. Loads a non-live world from its row (so an
+      //   away seat can be removed after a restart). false when the world or seat doesn't exist. The player may join
+      //   again later through authorize
   }
 }
 // WorldInfo = { id, tick, state, seats: { player, profile }[], live: boolean, updatedAt, stats?: WorldServerStats }
@@ -1120,14 +1150,15 @@ interface World<W> {
   leave(): Promise<void>                  // closes 'left' and vacates the seat (game hears onLeave)
 }
 // events: frame StateFrame · message MessageOf<W> · seat { player, change: 'joined'|'left'|'dropped'|'resumed' }
-//   · rejected { seq, code, reason? } · closed { reason: WorldCloseReason }
-type WorldCloseReason = 'deleted' | 'replaced' | 'lost' | 'left' | 'disconnected'
+//   · rejected { seq, code, reason? } · closed { reason: WorldCloseReason, detail?: string }
+// frame and world.state are ALWAYS whole, also under patch frames (the client applies patches; untouched subtrees keep identity)
+type WorldCloseReason = 'deleted' | 'replaced' | 'lost' | 'removed' | 'left' | 'disconnected'
 // also exports types: WorldStats, WorldServerStats, WorldEvents, MultiplayerClientOptions
 ```
 
 **Commands.** In a ticking world at most one command leaves per tick: a newer `send` before the next tick resolves the waiting one `{ applied: false, code: 'SUPERSEDED' }`, so sending every render frame is fine. In a world with no tick each `send` goes out at once. `send` rejects `DISCONNECTED` while the connection is down (never queued across a reconnect) and `NOT_SEATED` on a closed handle. Each command runs on a copy of the state, so `reject()` leaves nothing behind. A command counts as confirmed when a frame shows the server handled it, not when its response arrives — the two can arrive in either order.
 
-**Close reasons.** `left` you called `world.leave()` · `disconnected` `mp.close()`, or the automatic re-join after a reconnect failed · `deleted` the host called `worlds.delete(id)` · `replaced` the same principal joined from another connection, which took the seat (this socket stays open; the handle is closed for good — don't re-join automatically) · `lost` after a Durable Object wake, nothing saved to go back to.
+**Close reasons.** `left` you called `world.leave()` · `disconnected` `mp.close()`, or the automatic re-join after a reconnect failed · `deleted` the host called `worlds.delete(id)` · `replaced` the same principal joined from another connection, which took the seat (this socket stays open; the handle is closed for good — don't re-join automatically) · `removed` the host called `worlds.removeSeat` (`detail` carries its reason; socket stays open; don't re-join automatically) · `lost` after a Durable Object wake, nothing saved to go back to.
 
 **Seats.** A seat belongs to the connection's principal (`identify(conn)`, else the connection id) — with plugin-auth that is the user id, so a seat follows the account across reloads. A drop puts the seat away for `seatGraceMs` (others get `seat` `dropped`; the character stays; it still counts toward `maxPlayers` and keeps the world ticking); a reconnect within the grace resumes it with no `authorize` or `onJoin` (the wrapper re-joins on its own). Without `identify` every connection is its own principal, so a reconnect is a new player.
 
@@ -1143,16 +1174,20 @@ type WorldCloseReason = 'deleted' | 'replaced' | 'lost' | 'left' | 'disconnected
 | `NOT_SEATED` | `send` on a closed handle · the server's answer to a connection that no longer holds the seat |
 | `DISCONNECTED` | `send` while the connection is down · the connection closed during `authorize` · `join` after `mp.close()` |
 | `INTERNAL` | `authorize` returned a `profile` failing the profile schema |
+| `STATE_INVALID` (seed) | the kit's `initialState` hook returned a state that isn't plain JSON or fails the state schema; no world is created |
+| thrown code / `INTERNAL` | the kit's `initialState` hook threw: a `SuperLineError` keeps its code, anything else is `INTERNAL`; no world is created |
 
 `CommandResult` codes (not thrown): your `reject(code)` codes · `INTERNAL` (onCommand threw something else) · `SUPERSEDED` (client-side, replaced before it left).
 
-**Stats.** `world.stats(): WorldStats` = `{ rttMs, clockErrorMs, renderDelayTicks, renderDelayMs, latenessMs, jitterMs, predictionLeadTicks, framesPerSecond, frameBytes, msSinceFrame, pendingCommands, commandsSent, commandsApplied, commandsRejected, commandsSuperseded, correction, server }` (`rttMs`/`clockErrorMs`/`latenessMs`/`correction` may be `undefined`; `correction` = how far the latest frame moved your predicted entity, over the numeric fields `entity` returns). `server` is `WorldServerStats | undefined` from the latest clock reply, present only when the server runs `stats: true`: `{ tickMsLast, tickMsMean, tickMsMax, ticksPerSecond, ticksDropped, frameBytes, framesSent, seated, away, saveMs }` (mean/max/rate over the last completed one-second window; `ticksDropped` = catch-up ticks skipped after the loop fell more than 5 behind). The kit returns the same as `stats` from `worlds.get`/`worlds.list`. Pass `clockEveryMs: 1000` to refresh `server` about once a second. On deployed Cloudflare Workers `performance.now()` advances only on I/O, so tick (and save) durations read `0`; `wrangler dev` measures them.
+**Stats.** `world.stats(): WorldStats` = `{ rttMs, clockErrorMs, renderDelayTicks, renderDelayMs, latenessMs, jitterMs, predictionLeadTicks, framesPerSecond, frameBytes, msSinceFrame, pendingCommands, commandsSent, commandsApplied, commandsRejected, commandsSuperseded, correction, server }` (`rttMs`/`clockErrorMs`/`latenessMs`/`correction` may be `undefined`; `frameBytes` on client and server is the frame as sent on the wire, so the patch under `frames: 'patch'`; `correction` = how far the latest frame moved your predicted entity, over the numeric fields `entity` returns). `server` is `WorldServerStats | undefined` from the latest clock reply, present only when the server runs `stats: true`: `{ tickMsLast, tickMsMean, tickMsMax, ticksPerSecond, ticksDropped, frameBytes, framesSent, seated, away, saveMs }` (mean/max/rate over the last completed one-second window; `ticksDropped` = catch-up ticks skipped after the loop fell more than 5 behind). The kit returns the same as `stats` from `worlds.get`/`worlds.list`. Pass `clockEveryMs: 1000` to refresh `server` about once a second. On deployed Cloudflare Workers `performance.now()` advances only on I/O, so tick (and save) durations read `0`; `wrangler dev` measures them.
 
-**Saving.** Each world is one row in `mpWorlds` (state, tick, seats with profiles), written on join, leave/grace expiry, every `saveEveryMs` while ticking, and after every applied command in a world with no tick. A crash can lose up to one save interval of a ticking world. On the first join after a restart the world loads from its row with every seat away. A row is capped at 2 MB on Durable Object SQLite; a failed save is logged and the world keeps running from memory.
+**Saving.** A new world's state comes from the kit's `initialState(worldId)` hook when given, else `defineWorld`'s `initialState()`. Each world is one row in `mpWorlds` (state, tick, seats with profiles), written on join, leave/grace expiry, every `saveEveryMs` while ticking, and after every applied command in a world with no tick. A crash can lose up to one save interval of a ticking world. On the first join after a restart the world loads from its row with every seat away. A row is capped at 2 MB on Durable Object SQLite; a failed save is logged and the world keeps running from memory.
 
 **On Cloudflare.** One Durable Object per world, reached by name, with `onlyWorld: ctx.id.name`; route only the socket path to the object (every request wakes it). A world with no tick hibernates between commands; on a wake the plugin reloads each world from its row and gives surviving connections their seats back without `onJoin`, with one fresh frame (no saved seat → `closed` `lost`).
 
-**Limits.** Every player gets the same whole state at the send rate — no deltas, no per-player views, so tens of players rather than hundreds, and no per-player secrets in the state (player ids are visible to all; send private data as a `message` to one player). A world lives on one node (no cluster routing; one kit — one world definition — per server). No physics engine, matchmaking, lockstep, spectators or lag compensation. The client imports no rendering engine.
+**Patch frames.** `frames: 'patch'` cuts bytes when most of the state does not change between frames (a big layout beside moving players). When nearly everything moves every frame it gains little and costs a diff per frame, so whole is the default. An array is patched per element only while its elements keep their places (an insert or removal before the end sends it whole): keep things that come and go in records keyed by id, and keep still parts apart from moving ones (`{ layout, players }`).
+
+**Limits.** Every player gets the same frames at the send rate, whole or patched. No per-player views, so tens of players rather than hundreds with whole frames, and no per-player secrets in the state (player ids are visible to all; send private data as a `message` to one player). A world lives on one node (no cluster routing; one kit — one world definition — per server). No physics engine, matchmaking, lockstep, spectators or lag compensation. The client imports no rendering engine.
 
 ## Contract plugins (compile-time contract merge)
 

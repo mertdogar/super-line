@@ -13,6 +13,8 @@
   heartbeat timer on a Durable Object)
 - Contrasts with: [ADR-0030](0030-clients-exchange-data-directly-and-the-server-only-brokers.md) — there the
   server leaves the data path; here it is the only writer of the state
+- Amended by: [ADR-0032](0032-a-world-may-send-patches-against-its-previous-broadcast.md) (a world may send
+  patch frames against its previous broadcast; whole frames stay the default)
 
 ## Context
 
@@ -50,7 +52,8 @@ the state in place), the contract fragment built from it, the server kit, and a 
 
 2. **The whole state goes to everyone.** Each send interval the world room receives one frame — tick, clock
    stamp, epoch, the last command each seat had handled, and the state — encoded once. No per-player view,
-   no patches in this version.
+   no patches in this version. *(Amended by ADR-0032: a kit may opt into patch frames against the previous
+   broadcast, still one encoding per room; whole frames stay the default.)*
 
 3. **A world is owned by one node and kept awake by its players.** On Node one process holds many worlds; on
    Cloudflare one Durable Object holds exactly one, named by the world, and the kit is pinned to that name
@@ -88,7 +91,8 @@ the state in place), the contract fragment built from it, the server kit, and a 
 - **Per-player views and patches in the first version.** What Tickflare needed for hundreds of players, and
   the right next step for hidden information or large states. At ten players a whole frame is small, one
   encoding serves everyone, and a client can rebuild from any single frame, which keeps prediction and
-  wake recovery simple. Deferred until the whole-state version is measured.
+  wake recovery simple. Deferred until the whole-state version is measured. *(Patches arrived in ADR-0032,
+  opt-in and against one per-world baseline; per-player views remain deferred.)*
 
 ## Consequences
 

@@ -10,9 +10,11 @@ Three roles fall out of that:
 
 - **Players hold seats.** A seat is a place in one world, held by one principal. A world has at most `maxPlayers` of them.
 - **Clients send commands.** A command is a small input, such as "move left" or "fire", validated against the command schema and handed to `onCommand`. A client never writes the state.
-- **The server sends frames.** A frame is the world's whole state at a tick, sent to every seated player at the send rate.
+- **The server sends frames.** A frame is the world's state at a tick, sent to every seated player at the send rate: the whole state, or a patch of what changed (see [Frames: whole or patched](#frames-whole-or-patched)).
 
 The functions change the state in place. A command runs on a copy of the state, so when `onCommand` calls `reject()`, the copy is thrown away and the world is exactly as it was before the command.
+
+Trusted server code has one way in: `worlds.run(id, fn)` runs a function over the state with no player as the sender and the same guarantees as a command. It is how an admin action or a change from outside the game, such as a new map from a database, reaches a live world without breaking the rule that the world's functions are the only writers.
 
 ## The server runs the tick
 
@@ -47,11 +49,20 @@ That maps directly onto both hosts:
 
 The world map lives in the server kit, so one server runs one world definition. A different game is a different server, or on Cloudflare a different Durable Object class.
 
-## Frames carry the whole state
+## Frames: whole or patched
 
-Every frame is the full state, encoded once and sent to everyone in the world. The alternative, sending only what changed since a player's last acknowledged frame, needs the server to remember what each player has seen and to compute a different diff for each one. Whole-state frames need none of that. A frame that goes missing or arrives late costs nothing, because the next one replaces it entirely, and a player who reconnects or joins late needs nothing special.
+By default every frame is the full state, encoded once and sent to everyone in the world. A frame that goes missing or arrives late costs nothing, because the next one replaces it entirely, and a player who reconnects or joins late needs nothing special.
 
-The cost grows with the world. Each frame's size grows with the state, and the number of frames sent grows with the number of players, so the bytes a world sends grow roughly with the square of its player count. That suits tens of players, not hundreds. Keep state that only the server needs out of the world's state, and measure frame sizes with the stats described in [Measure and tune a world](/how-to/multiplayer-measure-and-tune).
+The cost is that a frame's size follows the state's size, not how much of it moved. Each frame grows with the state, and the number of frames sent grows with the number of players, so the bytes a world sends grow roughly with the square of its player count. That suits tens of players, not hundreds. It also means a world that keeps a large, mostly still part in its state, such as a map or a layout beside a few moving players, sends that part in every frame.
+
+For such worlds the server can send **patch frames** instead (`frames: 'patch'`): each frame carries only what changed since the previous frame of that world. The design keeps what made whole frames simple:
+
+- **One baseline per world, not per player.** The server remembers the state as of its last frame and diffs against that, so a patch is still encoded once and sent to everyone. The usual alternative, used by games over lossy UDP, remembers what each player has acknowledged and computes a different diff for each one. super-line's transports deliver frames in order, and almost always either deliver every frame or drop the connection, so a connected player nearly always holds the previous frame. A per-player baseline would cost a diff and an encoding per player for a loss that is rare.
+- **A counter guards the rest.** A frame can still be lost on a connection that stays open: a WebSocket server configured to drop frames under backpressure (`backpressure: { onExceed: 'drop' }`) does exactly that, silently. So each patch frame is numbered. A client that sees the counter skip ahead asks for the whole state once and ignores patches until it arrives. A counter at or below the one it holds is dropped without a resync, because a join's response and room broadcasts can arrive out of order through a broker adapter such as Redis. Joining, re-joining, a new clock epoch and a wake all start from a whole frame.
+- **A patch mirrors the state.** It holds only the keys that changed: a nested patch for an object, `[value]` to set a key, `0` to delete one, and an index-by-index form for an array whose elements kept their places. The format and the diff are ported from Tickflare, like the client pieces below.
+- **Clients still see whole states.** The client applies each patch and keeps the parts it didn't touch as the same objects, so a renderer can skip an unchanged map by comparing references, and prediction and interpolation work as before.
+
+The world is still one state. Patches change only how it travels. Whole frames stay the default, because a world where most of the state moves every frame gains little from patches and pays a diff per frame. [Measure and tune a world](/how-to/multiplayer-measure-and-tune#patch-frames) has the numbers to decide with.
 
 ### A command is confirmed by a frame, not by its response
 
@@ -85,7 +96,7 @@ An away seat still counts toward `maxPlayers` and keeps the clock running.
 
 ## Sleep and wake
 
-Each world is one row in a server-only collection the plugin declares, holding the state, the tick, and the seats with their profiles. Clients can't read it. The row is written when a player joins or leaves, when a grace runs out, after every applied command in a world without a tick, and every `saveEveryMs` (5 seconds by default) while a world ticks. A crash or restart can lose up to one save interval of a ticking world, because writing every tick would cost far more than the state is worth.
+A world is created on the first join of an id with no saved row. Its state comes from the game's `initialState()`, or from an `initialState(world)` hook on the server kit when the starting state lives outside the game, such as a room's layout in a database. Each world is one row in a server-only collection the plugin declares, holding the state, the tick, and the seats with their profiles. Clients can't read it. The row is written when a player joins or leaves, when a grace runs out, after every applied command in a world without a tick, and every `saveEveryMs` (5 seconds by default) while a world ticks. A crash or restart can lose up to one save interval of a ticking world, because writing every tick would cost far more than the state is worth.
 
 After a restart, the first join loads the world from its row with every seat away, so returning players resume their seats within the grace.
 
@@ -95,7 +106,7 @@ A ticking world runs a timer for every tick, and a pending timer keeps an object
 
 ## What it deliberately does not do
 
-- **No diffs and no per-player views.** Every player receives the same whole state, so there is no hidden information per player. A card game where each player sees only their own hand doesn't fit; anything in the state is visible to every seated client, including player ids.
+- **No per-player views.** Every player receives the same frames, whole or patched, so there is no hidden information per player. A card game where each player sees only their own hand doesn't fit; anything in the state is visible to every seated client, including player ids.
 - **No world spanning nodes.** A world's player count is bounded by what one node can tick and send.
 - **One world definition per server.** One server hosts many worlds of one game, never two games.
 - **TypeScript clients only.** There is no written wire protocol for other languages yet.

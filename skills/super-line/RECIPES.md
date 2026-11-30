@@ -881,7 +881,7 @@ room.onClose((reason) => showJoinAgain(reason)) // 'ended' | 'kicked' | 'refused
 
 ## A server-ticked game world (`@super-line/plugin-multiplayer`)
 
-The server referees: it owns one JSON state per world, runs the game's functions on a fixed tick and sends the whole state to every seated player. The browser predicts its own player and interpolates everyone else. Use it when cheating or disagreement matters (positions, collisions, a shared ball); for referee-free low-latency input use `plugin-peer` above, and for turn-based or low-rate state plain requests + a row collection.
+The server referees: it owns one JSON state per world, runs the game's functions on a fixed tick and sends it to every seated player (whole by default; `frames: 'patch'` sends only what changed). The browser predicts its own player and interpolates everyone else. Use it when cheating or disagreement matters (positions, collisions, a shared ball); for referee-free low-latency input use `plugin-peer` above, and for turn-based or low-rate state plain requests + a row collection.
 
 ```ts
 // world.ts — imported by the server AND the browser. Schemas: any Standard Schema with a sync validator.
@@ -1051,6 +1051,32 @@ signOutButton.onclick = async () => {
 - **The server is the referee.** Clients only send commands; the server validates each against `command`, runs `onCommand` on a copy and sends the result in the next frame. A command is confirmed by a frame's acks, not by the `send` response — the two arrive in either order.
 - **Seats survive a drop.** A dropped player's seat is held `seatGraceMs` (default 30 s; still counts toward `maxPlayers`), and the wrapper re-joins on its own after a reconnect, skipping `authorize` and `onJoin`. The game hears `onLeave` only when the grace runs out or the player calls `leave()`.
 - **One world, one node.** Every player of a world must reach the same process (or Durable Object name) — there is no cluster fan-out. One `multiplayer(...)` kit per server. End a world with `mp.worlds.delete(id)`; seated clients get `closed` `deleted`.
+- **A big state that mostly stands still → patch frames.** A world holding a large layout beside moving players sends the layout in every whole frame. Pass `frames: 'patch'` and each frame carries only what changed; the client applies it, `world.state` stays whole, and untouched subtrees keep identity (`if (state.layout !== last) rebuild()`). Keep things that come and go in records keyed by id (an array whose elements shift, by an insert or removal before the end, is sent whole). Leave it off when nearly everything moves every frame.
+- **Seed and change worlds from the server.** Seed a NEW world from outside the game with the kit's `initialState`; change a live or saved world with `worlds.run`; end one seat with `worlds.removeSeat`:
+
+```ts
+import { SuperLineError } from '@super-line/core'
+
+const mp = multiplayer({
+  world: office, // state: { layout, players }
+  onlyWorld: null,
+  authorize,
+  frames: 'patch',
+  initialState: async (worldId) => { // only when the world is created; a throw fails the join (SuperLineError code, else INTERNAL) and creates nothing
+    const room = await db.rooms.find(worldId)
+    if (!room) throw new SuperLineError('NOT_FOUND', `No room ${worldId}`) // reaches the joiner as NOT_FOUND
+    return { layout: room.layout, players: {} } // must pass the state schema
+  },
+})
+
+await mp.worlds.run('lobby', (s, ctx) => { // a command's guarantees: on a copy, a throw leaves the state untouched
+  s.layout = newLayout
+  ctx.broadcast({ type: 'layout-changed' })
+}) // false → no such world (run never creates one)
+
+await mp.worlds.removeSeat('lobby', playerId, { reason: 'Kicked' }) // onLeave runs; client gets closed 'removed', detail 'Kicked'
+```
+
 - **Profiling.** `multiplayer({ ..., stats: true })` + `multiplayerClient(client, arenaContract, { clockEveryMs: 1000 })` → `world.stats()` (network, prediction, command counters, `server` tick/frame numbers) cheap enough to render every frame. On deployed Workers tick/save durations read `0`; measure them under `wrangler dev`.
 - Runnable: `examples/game-arena` (PlayCanvas arena on a Durable Object per world, with plugin-auth, a profiling card, simulated delay and a bot runner).
 

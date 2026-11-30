@@ -30,6 +30,7 @@ server.listen(3000)
 | `server` | — | the `http.Server` to attach to (required) |
 | `path` | any | only handle upgrades for this pathname; others pass through |
 | `backpressure` | off | `{ maxBufferedBytes, onExceed: 'close' \| 'drop' }` — guard against slow consumers (the byte-buffer threshold is WS-specific) |
+| `perMessageDeflate` | off | compress frames for clients that offer `permessage-deflate` (browsers do); `true` uses `ws`'s defaults, an object is passed to `ws` as is. It trades server CPU and memory per connection for bytes |
 | `inspector` | off | accept Control Center inspector clients on the `superline.inspector.v1` subprotocol — see [Control Center](/how-to/control-center) |
 
 `path`, `backpressure`, and `inspector` are WebSocket-transport concerns, so they live on the transport, not on the server.

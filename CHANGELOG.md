@@ -3,6 +3,50 @@
 Generated from conventional commits by [git-cliff](https://git-cliff.org) —
 run `pnpm changelog` rather than editing by hand.
 
+## 2026-11-30
+
+### Features
+
+- **transport-websocket:** PerMessageDeflate option ([61e7d5d])
+- **plugin-multiplayer:** Patch frames, world seeding, worlds.run and removeSeat ([c790a00])
+- **examples:** Game-arena-better-auth, the arena on Better Auth + D1 ([cd1bc60])
+
+### Documentation
+
+- **plugin-multiplayer:** ADR-0032, patch frames, seeding, server control and compression ([45eb62e])
+- **home:** Code first on phones, one plugin grid, live demo up front ([f6cb311])
+- One tagline and one first-code path ([70466d6])
+- How-to index matches the sidebar, history lines removed ([6188f2c])
+- One How-to sidebar and a six-item nav ([f092867])
+- Add a Start here page and point Get started at it ([f788d0e])
+
+## 2026-11-29
+
+### Features
+
+- **plugin-multiplayer:** Publishable manifest, license, README corrections ([3091b97])
+- **examples:** Game-arena profiling card, simulated delay and bot runner ([3d3eb3f])
+- **plugin-multiplayer:** Client and server stats, lazy correction ([60e4384])
+- **plugin-multiplayer:** Server-run game worlds ([739d7da])
+
+### Testing
+
+- **plugin-multiplayer:** Sleep and wake on a Durable Object ([89e95a7])
+
+### Chores
+
+- PlayCanvas agent skills ([b0c71ce])
+
+### Documentation
+
+- **plugin-multiplayer:** Guides, tutorial, concept page and the agent skill ([c330e99])
+- **plan:** Multiplayer-plugin wayfinder map ([d9edc8a])
+- **plugin-multiplayer:** Benchmarking as built, CLAUDE.md ([fae0ad2])
+- **plugin-multiplayer:** Plan, ADR-0031, glossary and CLAUDE.md ([63f2a82])
+- **examples:** Game-arena, a PlayCanvas arena on plugin-multiplayer and plugin-auth ([1fa3a4f])
+- **examples:** Deploy peer-controller as a Cloudflare Worker ([bfe03ad])
+- **changelog:** Regenerate the root aggregate ([bd69e50])
+
 ## 2026-11-25
 
 ### Features

@@ -16,19 +16,17 @@ export interface Wall {
   h: number
 }
 
-export const WALLS: readonly Wall[] = [
+export const BORDER: readonly Wall[] = [
   { x: 0, y: -0.5, w: ARENA.w, h: 1 },
   { x: 0, y: ARENA.h - 0.5, w: ARENA.w, h: 1 },
   { x: -0.5, y: 0, w: 1, h: ARENA.h },
   { x: ARENA.w - 0.5, y: 0, w: 1, h: ARENA.h },
-  { x: 7, y: 4, w: 1, h: 5 },
-  { x: 24, y: 9, w: 1, h: 5 },
-  { x: 13, y: 13.5, w: 6, h: 1 },
 ]
 
+const rect = z.object({ x: z.number(), y: z.number(), w: z.number(), h: z.number() })
 const player = z.object({ name: z.string(), x: z.number(), y: z.number(), ix: z.number(), iy: z.number() })
 const ball = z.object({ x: z.number(), y: z.number(), vx: z.number(), vy: z.number() })
-const state = z.object({ players: z.record(z.string(), player), ball })
+const state = z.object({ players: z.record(z.string(), player), ball, walls: z.array(rect) })
 const command = z.object({ x: z.number().min(-1).max(1), y: z.number().min(-1).max(1) })
 const profile = z.object({ name: z.string().max(64) })
 
@@ -40,7 +38,7 @@ export interface Point {
   y: number
 }
 
-const SPAWNS: readonly Point[] = [
+export const SPAWNS: readonly Point[] = [
   { x: 3, y: 3 },
   { x: 29, y: 15 },
   { x: 29, y: 3 },
@@ -52,6 +50,45 @@ const SPAWNS: readonly Point[] = [
   { x: 11, y: 3 },
   { x: 21, y: 15 },
 ]
+
+export const CENTRE: Point = { x: ARENA.w / 2, y: ARENA.h / 2 }
+const CLEARANCE = 2
+const INTERIOR_WALLS = 12
+
+/** The border plus interior walls placed from `seed`: the same seed always gives the same arena. */
+export function layout(seed: string): Wall[] {
+  let hash = 2166136261
+  for (let i = 0; i < seed.length; i++) hash = Math.imul(hash ^ seed.charCodeAt(i), 16777619)
+  const random = () => {
+    hash = (hash + 0x6d2b79f5) | 0
+    let t = Math.imul(hash ^ (hash >>> 15), 1 | hash)
+    t = (t + Math.imul(t ^ (t >>> 7), 61 | t)) ^ t
+    return ((t ^ (t >>> 14)) >>> 0) / 4294967296
+  }
+  const walls: Wall[] = []
+  const clear = [CENTRE, ...SPAWNS]
+  for (let tries = 0; walls.length < INTERIOR_WALLS && tries < 500; tries++) {
+    const long = 2 + Math.floor(random() * 5)
+    const across = random() < 0.5
+    const w = across ? long : 1
+    const h = across ? 1 : long
+    const candidate = {
+      x: 1 + Math.floor(random() * (ARENA.w - 2 - w)),
+      y: 1 + Math.floor(random() * (ARENA.h - 2 - h)),
+      w,
+      h,
+    }
+    const apart = walls.every(
+      (o) =>
+        o.x > candidate.x + w + 1 ||
+        candidate.x > o.x + o.w + 1 ||
+        o.y > candidate.y + h + 1 ||
+        candidate.y > o.y + o.h + 1,
+    )
+    if (apart && clear.every((p) => !pushOutOfWall({ ...p }, CLEARANCE, candidate))) walls.push(candidate)
+  }
+  return [...BORDER, ...walls]
+}
 
 export function spawnPoint(s: State): Point {
   const taken = Object.values(s.players)
@@ -136,13 +173,13 @@ export function step(s: State, dt: number): void {
   }
   for (let i = 0; i < players.length; i++)
     for (let j = i + 1; j < players.length; j++) separate(players[i]!, players[j]!, PLAYER_RADIUS)
-  for (const p of players) for (const wall of WALLS) pushOutOfWall(p, PLAYER_RADIUS, wall)
+  for (const p of players) for (const wall of s.walls) pushOutOfWall(p, PLAYER_RADIUS, wall)
 
   const b = s.ball
   for (const p of players) kick(p, b)
   b.x += b.vx * dt
   b.y += b.vy * dt
-  for (const wall of WALLS) {
+  for (const wall of s.walls) {
     const n = pushOutOfWall(b, BALL_RADIUS, wall)
     if (!n) continue
     const into = b.vx * n.x + b.vy * n.y
@@ -164,7 +201,7 @@ export const arena = defineWorld({
   sendRate: 10,
   maxPlayers: 10,
 
-  initialState: () => ({ players: {}, ball: { x: ARENA.w / 2, y: ARENA.h / 2, vx: 0, vy: 0 } }),
+  initialState: () => ({ players: {}, ball: { ...CENTRE, vx: 0, vy: 0 }, walls: [...BORDER] }),
 
   onJoin(s, { player: id, profile: p }) {
     s.players[id] = { name: p.name, ...spawnPoint(s), ix: 0, iy: 0 }

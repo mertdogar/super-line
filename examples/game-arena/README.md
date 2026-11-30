@@ -4,7 +4,7 @@ A top-down 2D arena for up to ten signed-in players: round characters walk aroun
 other, and push one shared ball. The server runs the game; each browser predicts its own character and draws
 everyone else smoothly a moment behind.
 
-- **`@super-line/plugin-multiplayer`** runs the world: 30 ticks a second, the whole state sent 10 times a second.
+- **`@super-line/plugin-multiplayer`** runs the world: 30 ticks a second, what changed sent 10 times a second.
 - **`@super-line/plugin-auth`** gates it: sign up or sign in first; a guest cannot take a seat. The account name
   floats above each character.
 - **Cloudflare**: one Durable Object per world, under `wrangler dev`.
@@ -34,6 +34,22 @@ Open the page in two tabs, sign up as two people, and move with WASD or the arro
 - **Another world** — `http://localhost:8787/?world=cellar` is a separate world on its own Durable Object.
 
 Each tab keeps its own session (in `sessionStorage`), so tabs of one browser can be different players.
+
+## What this shows from plugin-multiplayer 0.2.0
+
+- **Patch frames** (`frames: 'patch'`): each frame carries only what changed since the last one. The walls are part
+  of the state but never move, so they cost nothing after the join. Compare the profiling card's frame size with
+  `pnpm dev --var FRAMES:whole`, which sends the whole state every frame. Cloudflare compresses frames for clients
+  that offer `permessage-deflate`; the card's frame size is measured before compression.
+- **Seeding a world** (`initialState: (world) => …`): a new world gets its own walls, placed from its name. Open
+  `?world=other` to see a different arena; the same name always gives the same one.
+- **Trusted changes** (`worlds.run`): open the page with `?operator=dev` and press **New layout**. The server swaps
+  the walls with no player as the sender, and the next tick pushes anyone caught inside a wall out of it.
+- **Removing a seat** (`worlds.removeSeat`): with two tabs in one world and `?operator=dev` on one of them, press
+  **Remove** next to the other player. That tab shows the operator's reason and keeps its connection.
+
+The operator key is the `OPERATOR_KEY` var in `wrangler.jsonc` (`dev` locally); a wrong key is `FORBIDDEN`. Change
+it before deploying.
 
 ## Simulated network delay
 
@@ -110,13 +126,14 @@ the server's tick durations read 0, because timers only advance after I/O there.
 ## How it fits together
 
 - **`src/world.ts`** — the game, imported by both the Worker and the page: the state and command schemas, the
-  walls, and the plain collision code (circle against rectangle, circle against circle, the ball's kick, bounce and
+  seeded wall `layout`, and the plain collision code (circle against rectangle, circle against circle, the ball's kick, bounce and
   friction). It never reads who is connected, because the browser runs the same code to predict its own moves.
 - **`src/contract.ts`** — one contract with plugin-auth's fragment and the game's fragment.
 - **`src/worker.ts`** — the Worker answers only `/ws?world=<name>` and sends it to the Durable Object named after the
   world; everything else is a static file or a 404. The object runs plugin-auth (users and sessions in its own
   SQLite) and the multiplayer plugin, whose `authorize` lets only signed-in users in and hands the game their
-  account name. `onlyWorld` is the object's own name, so one socket only ever reaches its own world.
+  account name. `onlyWorld` is the object's own name, so one socket only ever reaches its own world. The two
+  operator requests check the key and call `worlds.run` and `worlds.removeSeat`.
 - **`src/main.ts`** — `authClient` for the form; after every sign-in, sign-out or reload it builds a fresh
   `multiplayerClient` on the current connection and joins. Signing out leaves the world first, so the character
   disappears at once instead of after the 30-second grace. Each frame it reads `world.at(id)` for every character
@@ -135,5 +152,8 @@ the server's tick durations read 0, because timers only advance after I/O there.
   running, and each browser's clock request every 5 seconds is a real message to it as well. It saves every 5
   seconds and when someone joins or leaves, so if it is ever evicted it comes back from that save. When the last
   seat empties it stops ticking and can sleep.
+- **Worlds saved before the walls joined the state** fail to load: the join fails with `STATE_INVALID` because the
+  saved row no longer fits the state schema. Delete the local state with `rm -rf .wrangler/state` (this also
+  deletes the accounts) and sign up again.
 - The tests in `test/` (collisions, the simulated delay, the card's ring buffer and scaling) run with the repo's
   fast lane (`pnpm test:fast` from the root).

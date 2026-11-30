@@ -32,6 +32,23 @@ prints, sign up, and move with WASD or the arrow keys. `?world=<name>` picks a w
 For a second player, use a private window or another browser. Tabs of one browser share the session cookie, so a
 second tab is the same player and takes the first tab's seat.
 
+## What this shows from plugin-multiplayer 0.2.0
+
+- **Patch frames** (`frames: 'patch'`): each frame carries only what changed since the last one. The walls are part
+  of the state but never move, so they cost nothing after the join. Compare the profiling card's frame size with
+  `pnpm dev --var FRAMES:whole`, which sends the whole state every frame. Cloudflare compresses frames for clients
+  that offer `permessage-deflate`; the card's frame size is measured before compression.
+- **Seeding a world** (`initialState: (world) => …`): a new world gets its own walls, placed from its name. Open
+  `?world=other` to see a different arena; the same name always gives the same one.
+- **Trusted changes** (`worlds.run`): open the page with `?operator=dev` and press **New layout**. The server swaps
+  the walls with no player as the sender, and the next tick pushes anyone caught inside a wall out of it.
+- **Removing a seat** (`worlds.removeSeat`): with a second player in the same world (a private window) and
+  `?operator=dev` on your page, press **Remove** next to them. Their page shows the operator's reason and keeps its
+  connection.
+
+The operator key is the `OPERATOR_KEY` var in `wrangler.jsonc` (`dev` locally); a wrong key is `FORBIDDEN`. Change
+it before deploying.
+
 ## Deploy
 
 Deploying is not scripted. From this directory:
@@ -72,8 +89,8 @@ the super-line client only while a session exists, and drops it on sign-out.
 
 Three files are rewritten. The rest of `src/` is copied as is.
 
-- **`src/contract.ts`** has the game's fragment only. Without plugin-auth there is no auth fragment and no guest
-  role.
+- **`src/contract.ts`** has the game's fragment and the two operator requests only. Without plugin-auth there is no
+  auth fragment and no guest role.
 - **`src/worker.ts`** gains the Hono app, Better Auth on D1 and the session check on `/ws`. The world loses
   plugin-auth and its collections: it reads identity from the two headers.
 - **`src/main.ts`** signs in with Better Auth's client instead of plugin-auth's, and connects only after sign-in.
@@ -89,6 +106,9 @@ Left out compared with the arena: the bot runner (`bench/`) and the tests.
   world's Durable Object.
 - **The session is checked only at connect.** A session revoked elsewhere, or one that expires, keeps its open
   socket. The next reconnect is refused with 4401.
+- **Worlds saved before the walls joined the state** fail to load: the join fails with `STATE_INVALID` because the
+  saved row no longer fits the state schema. Delete the local state with `rm -rf .wrangler/state` (this also
+  deletes the local D1 accounts; `pnpm dev` re-applies the migration) and sign up again.
 - **The schema is a committed SQL migration.** Better Auth's D1 docs show an endpoint that migrates the schema on
   request. An unprotected schema endpoint is a poor thing to copy from an example, so this one applies the migration
   with `wrangler d1 migrations apply`.

@@ -2,11 +2,14 @@ import { describe, expect, it } from 'vitest'
 import {
   ARENA,
   BALL_RADIUS,
+  BORDER,
+  CENTRE,
   PLAYER_RADIUS,
+  SPAWNS,
   SPEED,
-  WALLS,
   arena,
   kick,
+  layout,
   pushOutOfWall,
   separate,
   spawnPoint,
@@ -16,7 +19,12 @@ import type { Player, State } from '../src/world.js'
 
 const dt = 1 / 30
 const at = (x: number, y: number, ix = 0, iy = 0): Player => ({ name: 'p', x, y, ix, iy })
-const world = (players: Record<string, Player>, ball = { x: 16, y: 9, vx: 0, vy: 0 }): State => ({ players, ball })
+const pillar = { x: 7, y: 4, w: 1, h: 5 }
+const world = (players: Record<string, Player>, ball = { x: 16, y: 9, vx: 0, vy: 0 }): State => ({
+  players,
+  ball,
+  walls: [...BORDER, pillar],
+})
 const run = (s: State, ticks: number) => {
   for (let i = 0; i < ticks; i++) step(s, dt)
 }
@@ -47,6 +55,27 @@ describe('pushOutOfWall', () => {
     const c = { x: 12, y: 11.8 }
     expect(pushOutOfWall(c, 0.5, wall)).toEqual({ x: 0, y: 1 })
     expect(c.y).toBeCloseTo(12.5)
+  })
+})
+
+describe('layout', () => {
+  it('gives the same walls for the same seed and different walls for another', () => {
+    expect(layout('lobby')).toEqual(layout('lobby'))
+    expect(layout('lobby')).not.toEqual(layout('other'))
+  })
+
+  it('keeps the border and adds interior walls', () => {
+    const walls = layout('lobby')
+    expect(walls.slice(0, BORDER.length)).toEqual(BORDER)
+    expect(walls.length).toBeGreaterThan(BORDER.length + 6)
+  })
+
+  it('keeps every spawn point and the centre clear', () => {
+    for (const seed of ['lobby', 'other', 'a', 'b', 'lobby:1', '']) {
+      for (const w of layout(seed).slice(BORDER.length)) {
+        for (const p of [CENTRE, ...SPAWNS]) expect(pushOutOfWall({ ...p }, 2, w)).toBeUndefined()
+      }
+    }
   })
 })
 
@@ -143,10 +172,10 @@ describe('the world definition', () => {
   const ctx = { tick: 0, now: 0, predicting: false, players: [], send() {}, broadcast() {} }
 
   it('spawns joiners apart and off the walls', () => {
-    const s = arena.initialState()
+    const s = { ...arena.initialState(), walls: layout('lobby') }
     for (const id of ['a', 'b', 'c', 'd', 'e']) arena.onJoin!(s, { ...ctx, player: id, profile: { name: id } })
     const ps = Object.values(s.players)
-    for (const p of ps) for (const w of WALLS) expect(pushOutOfWall({ ...p }, PLAYER_RADIUS, w)).toBeUndefined()
+    for (const p of ps) for (const w of s.walls) expect(pushOutOfWall({ ...p }, PLAYER_RADIUS, w)).toBeUndefined()
     for (const p of ps) for (const q of ps) if (p !== q) expect(Math.hypot(p.x - q.x, p.y - q.y)).toBeGreaterThan(1.2)
     expect(spawnPoint(s)).toBeDefined()
   })

@@ -23,8 +23,8 @@ import {
   createGraphicsDevice,
 } from 'playcanvas'
 import type { AppStats } from 'playcanvas'
-import { ARENA, BALL_RADIUS, PLAYER_RADIUS, WALLS } from './world.js'
-import type { Point } from './world.js'
+import { ARENA, BALL_RADIUS, BORDER, PLAYER_RADIUS } from './world.js'
+import type { Point, Wall } from './world.js'
 
 export interface Drawn {
   id: string
@@ -37,6 +37,7 @@ export interface Drawn {
 export interface View {
   players: Drawn[]
   ball: Point | undefined
+  walls: readonly Wall[]
 }
 
 /**
@@ -97,7 +98,13 @@ export async function startArena(
   const floor = shape('box', material(0.16, 0.18, 0.21), ARENA.w / 2, ARENA.h / 2, ARENA.w, ARENA.h)
   floor.setPosition(ARENA.w / 2, -1, ARENA.h / 2)
   const wallMaterial = material(0.42, 0.45, 0.52)
-  for (const w of WALLS) shape('box', wallMaterial, w.x + w.w / 2, w.y + w.h / 2, w.w, w.h)
+  let walls: readonly Wall[] | undefined
+  let wallEntities: Entity[] = []
+  const drawWalls = (next: readonly Wall[]) => {
+    for (const e of wallEntities) e.destroy()
+    walls = next
+    wallEntities = next.map((w) => shape('box', wallMaterial, w.x + w.w / 2, w.y + w.h / 2, w.w, w.h))
+  }
 
   const ball = shape('sphere', material(0.96, 0.96, 0.92), ARENA.w / 2, ARENA.h / 2, BALL_RADIUS * 2, BALL_RADIUS * 2)
   const mine = material(1, 0.55, 0.18)
@@ -114,6 +121,9 @@ export async function startArena(
       y: held(KEY_S, KEY_DOWN) - held(KEY_W, KEY_UP),
     }
     const view = frame(input)
+    // Patch frames keep an unchanged `walls` array identical, so this rebuilds only when the layout changes.
+    const nextWalls = view?.walls ?? BORDER
+    if (nextWalls !== walls) drawWalls(nextWalls)
     const seen = new Set<string>()
     for (const p of view?.players ?? []) {
       seen.add(p.id)

@@ -12,6 +12,7 @@ import type { View } from './scene.js'
 import type { arena, Point } from './world.js'
 
 const WORLD = new URLSearchParams(location.search).get('world') || 'lobby'
+const OPERATOR_KEY = new URLSearchParams(location.search).get('operator')
 setNetSim(netSimFromQuery(location.search))
 const url = `${location.protocol === 'https:' ? 'wss' : 'ws'}://${location.host}/ws?world=${encodeURIComponent(WORLD)}`
 
@@ -39,9 +40,12 @@ const hud = $<HTMLDivElement>('hud')
 const who = $<HTMLSpanElement>('who')
 const notice = $<HTMLDivElement>('notice')
 const formError = $<HTMLParagraphElement>('form-error')
+const operatorPanel = $<HTMLDivElement>('operator')
+const removeList = $<HTMLDivElement>('remove')
 const profiler = createProfiler($<HTMLDivElement>('profiler'), getNetSim)
 
-let bound: unknown
+let bound: typeof auth.client | undefined
+let listed = ''
 let mp: MultiplayerClient<typeof arena> | undefined
 let world: World<typeof arena> | undefined
 let sent: Point | undefined
@@ -56,10 +60,13 @@ async function bind(): Promise<void> {
   if (pending) return
   authForm.hidden = status === 'authed'
   hud.hidden = status !== 'authed'
+  operatorPanel.hidden = status !== 'authed' || !OPERATOR_KEY
   who.textContent = displayName ?? ''
   const client = status === 'authed' ? auth.client : undefined
   if (client === bound) return
   bound = client
+  listed = ''
+  removeList.replaceChildren()
   mp?.close()
   mp = world = sent = undefined
   profiler.setWorld(undefined)
@@ -71,12 +78,14 @@ async function bind(): Promise<void> {
     world = w
     profiler.setWorld(w)
     say(undefined)
-    w.on('closed', ({ reason }) => {
+    w.on('closed', ({ reason, detail }) => {
       if (world === w) {
         world = undefined
         profiler.setWorld(undefined)
       }
-      if (reason === 'replaced') say('You opened this world in another tab, which took your seat. Reload to play here.')
+      if (reason === 'removed') say(`An operator removed you: ${detail ?? 'no reason given'}. Reload to rejoin.`)
+      else if (reason === 'replaced')
+        say('You opened this world in another tab, which took your seat. Reload to play here.')
       else if (reason !== 'left') say(`You left the world (${reason}). Reload to rejoin.`)
     })
   } catch (err) {
@@ -108,9 +117,33 @@ $('sign-out').addEventListener('click', () => {
   })()
 })
 
+function operate(run: (c: NonNullable<typeof bound>, key: string) => Promise<unknown>): void {
+  if (bound && OPERATOR_KEY) run(bound, OPERATOR_KEY).catch((err: Error) => say(`Operator: ${err.message}`))
+}
+
+$('new-layout').addEventListener('click', () => operate((c, key) => c.arenaNewLayout({ key })))
+
+function listPlayers(w: World<typeof arena>): void {
+  const others = Object.entries(w.state.players).filter(([id]) => id !== w.seat)
+  const names = others.map(([id, p]) => `${id}:${p.name}`).join()
+  if (names === listed) return
+  listed = names
+  removeList.replaceChildren(
+    ...others.map(([player, p]) => {
+      const button = document.createElement('button')
+      button.textContent = `Remove ${p.name}`
+      button.addEventListener('click', () =>
+        operate((c, key) => c.arenaRemove({ key, player, reason: 'removed by the operator' })),
+      )
+      return button
+    }),
+  )
+}
+
 function frame(input: Point): View | undefined {
   const w = world
   if (!w) return undefined
+  if (OPERATOR_KEY) listPlayers(w)
   if (input.x !== sent?.x || input.y !== sent?.y) {
     sent = input
     w.send(input).catch(() => (sent = undefined))
@@ -120,7 +153,7 @@ function frame(input: Point): View | undefined {
     const at = w.at(id)
     if (at) players.push({ id, name: p.name, x: at.x, y: at.y, me: id === w.seat })
   }
-  return { players, ball: w.at('ball') }
+  return { players, ball: w.at('ball'), walls: w.state.walls }
 }
 
 const net = $<HTMLSelectElement>('net')

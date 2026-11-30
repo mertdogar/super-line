@@ -7,13 +7,15 @@ import { createDurableNode, routeToNode } from '@super-line/transport-cloudflare
 import { betterAuth } from 'better-auth'
 import { Hono } from 'hono'
 import { contract } from './contract.js'
-import { arena } from './world.js'
+import { arena, layout } from './world.js'
 
 interface Env {
   DB: D1Database
   WORLDS: DurableObjectNamespace
   BETTER_AUTH_SECRET: string
   MAX_PLAYERS?: string
+  FRAMES?: string
+  OPERATOR_KEY: string
 }
 
 interface Player {
@@ -42,9 +44,14 @@ export class WorldNode extends createDurableNode((ctx, env: Env, base) => {
     world: env.MAX_PLAYERS ? defineWorld({ ...arena, maxPlayers: Number(env.MAX_PLAYERS) }) : arena,
     onlyWorld: name,
     stats: true,
+    frames: env.FRAMES === 'whole' ? 'whole' : 'patch',
+    initialState: (world) => ({ ...arena.initialState(), walls: layout(world) }),
     authorize: ({ joiner, ctx }) => (joiner.userId ? { profile: { name: ctx.name.slice(0, 64) } } : false),
   })
-  return createSuperLineServer(contract, {
+  const operator = (key: string) => {
+    if (key !== env.OPERATOR_KEY) throw new SuperLineError('FORBIDDEN', 'Wrong operator key')
+  }
+  const srv = createSuperLineServer(contract, {
     ...base,
     collections: cloudflareCollections(ctx.storage, contract.collections),
     authenticate: (handshake) => {
@@ -56,6 +63,22 @@ export class WorldNode extends createDurableNode((ctx, env: Env, base) => {
     identify: (conn) => (conn.ctx as Player).userId,
     plugins: [mp.plugin],
   })
+  srv.implement({
+    user: {
+      arenaNewLayout: async ({ key }) => {
+        operator(key)
+        const ok = await mp.worlds.run(name, (s) => {
+          s.walls = layout(`${name}:${Date.now()}`)
+        })
+        return { ok }
+      },
+      arenaRemove: async ({ key, player, reason }) => {
+        operator(key)
+        return { ok: await mp.worlds.removeSeat(name, player, { reason }) }
+      },
+    },
+  })
+  return srv
 }) {}
 
 const app = new Hono<{ Bindings: Env }>()

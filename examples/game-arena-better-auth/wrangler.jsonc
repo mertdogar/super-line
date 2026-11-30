@@ -19,6 +19,8 @@
   "durable_objects": {
     "bindings": [{ "name": "WORLDS", "class_name": "WorldNode" }]
   },
+  // Checked by the operator requests (?operator=dev on the page). Change it before deploying.
+  "vars": { "OPERATOR_KEY": "dev" },
   "migrations": [{ "tag": "v1", "new_sqlite_classes": ["WorldNode"] }],
   "observability": { "enabled": true }
 }

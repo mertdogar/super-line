@@ -3,6 +3,20 @@
 Generated from conventional commits by [git-cliff](https://git-cliff.org) —
 run `pnpm changelog` rather than editing by hand.
 
+## 2026-12-01
+
+### Features
+
+- **examples:** Show plugin-multiplayer 0.2.0 in both arena examples ([fbafdb9])
+
+### Bug Fixes
+
+- **plugin-multiplayer:** Stop the own player stepping back when a key is released ([3a623bb])
+
+### Documentation
+
+- **changelog:** Regenerate the root aggregate ([71cda59])
+
 ## 2026-11-30
 
 ### Features

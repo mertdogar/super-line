@@ -257,11 +257,11 @@ draws its own player pays nothing extra; a client that never predicts, such as a
 
 | Field | Unit | Meaning |
 | --- | --- | --- |
-| `rttMs` | ms | smoothed round trip of the join and clock requests; undefined until one returns |
+| `rttMs` | ms | smoothed round trip of the clock requests; undefined until one returns, and in a world with no tick |
 | `clockErrorMs` | ms | how far clock readings land from the client's estimate of the server clock, smoothed |
 | `renderDelayTicks`, `renderDelayMs` | ticks, ms | how far behind the server clock other entities are drawn |
 | `latenessMs`, `jitterMs` | ms | how late frames arrive against the clock, and how much that varies |
-| `predictionLeadTicks` | ticks | how far ahead of the latest frame the prediction runs |
+| `predictionLeadTicks` | ticks | how many ticks after it is sent a command first shows; the prediction runs that far ahead of the server's clock |
 | `framesPerSecond` | per second | state frames received over about the last second |
 | `frameBytes` | bytes | the latest frame's size on the wire with the default JSON serializer; with patch frames, the patch |
 | `msSinceFrame` | ms | time since the latest frame arrived |

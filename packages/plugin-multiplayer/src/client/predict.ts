@@ -1,7 +1,8 @@
 /*
  * Ported from Tickflare (https://github.com/Giamme/tickflare), src/client/predict.ts at commit 2dc0fa0.
  * Changes: it runs the world's own onCommand / predict ?? onTick on a structuredClone, keeps the pending list itself,
- * drops a command when a frame's acks cover it, and reads the tick from the world's ServerClock.
+ * drops a command when a frame's acks cover it, reads the tick from the world's ServerClock, and takes the tick a
+ * command lands at from the server's response (a frame only says it landed by then).
  *
  * MIT License
  *
@@ -45,6 +46,7 @@ interface Pending {
   command: unknown
   sentAt: number
   link: number
+  at?: number
 }
 
 /** How many of the latest commands the lead is worked out from. */
@@ -72,7 +74,7 @@ export class Predictor {
     this.#source = source
   }
 
-  /** How many ticks ahead of the latest frame the prediction runs: how long a command takes to show. */
+  /** How many ticks after it is sent a command first shows: how far ahead of the clock the prediction runs. */
   get lead(): number {
     return this.#lead
   }
@@ -95,6 +97,16 @@ export class Predictor {
     this.#version++
   }
 
+  /** The server applied a command to the state of `tick`, so it first shows at the tick after. */
+  applied(seq: number, tick: number): void {
+    const p = this.#pending.find((q) => q.seq === seq)
+    if (!p) return
+    p.at = tick + 1
+    const { tickRate } = this.#source
+    if (tickRate > 0 && p.link === this.#link) this.#learn(p.at - p.sentAt, tickRate)
+    this.#version++
+  }
+
   /** A command was rejected or its request failed: its effect goes at once. */
   settle(seq: number): void {
     const at = this.#pending.findIndex((p) => p.seq === seq)
@@ -106,12 +118,7 @@ export class Predictor {
   /** A frame arrived, with the highest seq of this player's the server has handled. Call it after the source moved on. */
   shown(acked: number | undefined): void {
     if (acked === undefined) return
-    const { tick, tickRate } = this.#source
-    const kept = this.#pending.filter((p) => {
-      if (p.seq > acked) return true
-      if (tickRate > 0 && p.link === this.#link) this.#learn(tick - p.sentAt, tickRate)
-      return false
-    })
+    const kept = this.#pending.filter((p) => p.seq > acked)
     if (kept.length === this.#pending.length) return
     this.#pending = kept
     this.#version++
@@ -156,7 +163,7 @@ export class Predictor {
     let next = 0
     const base_ = { now: Date.now(), players: [seat], predicting: true, send: noop, broadcast: noop }
     const applyDue = (before: number, at: number): void => {
-      while (next < pending.length && pending[next]!.sentAt + this.#lead <= before) {
+      while (next < pending.length && (pending[next]!.at ?? pending[next]!.sentAt + this.#lead) <= before) {
         const copy = structuredClone(state)
         try {
           world.onCommand(copy, pending[next]!.command, { ...base_, tick: at, player: seat, profile: undefined } satisfies PlayerContext<unknown, unknown>)
@@ -180,7 +187,7 @@ export class Predictor {
 
   #learn(ticks: number, tickRate: number): void {
     if (!Number.isFinite(ticks)) return
-    this.#leads.push(Math.max(1, Math.min(ticks, 2 * tickRate)))
+    this.#leads.push(Math.max(-2 * tickRate, Math.min(ticks, 2 * tickRate)))
     if (this.#leads.length > LEADS_KEPT) this.#leads.shift()
     const sorted = [...this.#leads].sort((a, b) => a - b)
     this.#lead = sorted[Math.floor(sorted.length / 2)]!

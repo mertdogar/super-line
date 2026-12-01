@@ -45,7 +45,7 @@ export interface WorldEvents<W extends AnyWorld> {
 
 /** What a world handle measures, read with `world.stats()`. Durations are local milliseconds. */
 export interface WorldStats {
-  /** Smoothed round trip of the join and clock requests, ms. Undefined until one has come back. */
+  /** Smoothed round trip of the clock requests, ms. Undefined until one has come back, and in a world with no tick. */
   rttMs: number | undefined
   /** How far clock readings land from the client's estimate of the server clock, smoothed, ms. Lower is steadier. */
   clockErrorMs: number | undefined
@@ -57,7 +57,7 @@ export interface WorldStats {
   latenessMs: number | undefined
   /** How much that lateness varies, smoothed, ms. */
   jitterMs: number
-  /** How many ticks ahead of the latest frame the prediction runs. */
+  /** How many ticks after it is sent a command first shows: how far ahead of the server's clock the prediction runs. */
   predictionLeadTicks: number
   /** State frames received per second, over about the last second. */
   framesPerSecond: number
@@ -192,7 +192,7 @@ export function multiplayerClient<C extends Contract, R extends RoleOf<C>, W ext
   let nextSeq = 0
   let detached = false
 
-  const open = (id: string, first: JoinResult<unknown>, sentAt: number): Handle => {
+  const open = (id: string, first: JoinResult<unknown>): Handle => {
     const clock = new ServerClock()
     const listeners = new Map<string, Set<(event: unknown) => void>>()
     let joined = first
@@ -223,11 +223,11 @@ export function multiplayerClient<C extends Contract, R extends RoleOf<C>, W ext
       }
     }
 
-    const adopt = (j: JoinResult<unknown>, sent: number): void => {
+    const adopt = (j: JoinResult<unknown>): void => {
       const now = localNow()
       joined = j
       latest = wire = j.frame
-      clock.roundTrip(now - sent)
+      nextSeq = Math.max(nextSeq, j.frame.acks[j.seat] ?? 0)
       clock.reading(j.frame.tick, j.tickRate, j.frame.ms, j.frame.epoch, now)
       buffer.update(j.frame.state, j.frame.tick, now)
     }
@@ -240,8 +240,10 @@ export function multiplayerClient<C extends Contract, R extends RoleOf<C>, W ext
       count.sent++
       return dyn.mpCommand({ world: id, seq, command }).then(
         (result) => {
-          if (result.applied) count.applied++
-          else {
+          if (result.applied) {
+            count.applied++
+            predictor.applied(seq, result.tick)
+          } else {
             count.rejected++
             predictor.settle(seq)
             emit('rejected', { seq, code: result.code, ...(result.reason !== undefined ? { reason: result.reason } : {}) })
@@ -255,10 +257,19 @@ export function multiplayerClient<C extends Contract, R extends RoleOf<C>, W ext
       )
     }
 
+    /**
+     * The server's clock half a tick on. Commands leave on its boundaries, so over a short link they reach the server
+     * between two ticks, not at the moment one runs, where the tick they land in would be a coin toss.
+     */
+    const sendTick = (now?: number): number | undefined => {
+      const t = clock.tick(now)
+      return t === undefined || !(joined.tickRate > 0) ? t : t + 0.5
+    }
+
     const untilNextTick = (): number => {
       const msPerTick = 1000 / joined.tickRate
-      const t = clock.tick()
-      return t === undefined ? msPerTick : (Math.floor(t) + 1 - t) * msPerTick
+      const t = sendTick()
+      return t === undefined ? msPerTick : Math.ceil((Math.floor(t) + 1 - t) * msPerTick)
     }
 
     const flush = (): void => {
@@ -394,12 +405,11 @@ export function multiplayerClient<C extends Contract, R extends RoleOf<C>, W ext
 
     const sync = (): void => {
       syncing++
-      const sent = localNow()
       dyn.mpJoin({ world: id }).then(
         (j) => {
           syncing--
           if (closed) return
-          adopt(j, sent)
+          adopt(j)
           emit('frame', latest)
         },
         (error: unknown) => {
@@ -463,13 +473,13 @@ export function multiplayerClient<C extends Contract, R extends RoleOf<C>, W ext
       },
     }
 
-    const predictor = new Predictor(game, world)
+    const predictor = new Predictor(game, Object.create(world, { serverTick: { value: sendTick } }) as World<AnyWorld>)
     const buffer = new BufferedInterpolator(game, world)
     const glide = new Glide<unknown>((a, b, t) => (game.lerp ? game.lerp(a, b, t) : b), 1000 / (first.tickRate || 1))
     let glidedFrom: unknown
 
-    adopt(first, sentAt)
-    if (first.tickRate > 0) pingTimer = setTimeout(ping, clockEveryMs)
+    adopt(first)
+    if (first.tickRate > 0) ping()
     return handle
   }
 
@@ -494,7 +504,6 @@ export function multiplayerClient<C extends Contract, R extends RoleOf<C>, W ext
       if (held) return Promise.resolve(held.world as World<W>)
       const inFlight = joining.get(world)
       if (inFlight) return inFlight
-      const sent = localNow()
       const p = dyn
         .mpJoin({ world })
         .then((j) => {
@@ -502,7 +511,7 @@ export function multiplayerClient<C extends Contract, R extends RoleOf<C>, W ext
             void dyn.mpLeave({ world }).catch(() => {})
             throw new SuperLineError('DISCONNECTED', 'Multiplayer client closed')
           }
-          const h = open(world, j, sent)
+          const h = open(world, j)
           handles.set(world, h)
           return h.world as World<W>
         })

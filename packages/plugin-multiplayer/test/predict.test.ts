@@ -158,6 +158,7 @@ describe('Predictor — a world that ticks', () => {
     samples.forEach((ticks, i) => {
       clock.now = src.tick
       p.sent(i + 1, { v: 0 })
+      p.applied(i + 1, src.tick + ticks - 1)
       src.tick += ticks
       p.shown(i + 1)
     })
@@ -166,18 +167,27 @@ describe('Predictor — a world that ticks', () => {
   })
 
   it('ignores lead samples from commands that waited through a reconnect', () => {
-    const { src, clock, p } = ticking()
+    const { clock, p } = ticking()
     clock.now = 0
     p.sent(1, { v: 0 })
     p.reconnected()
-    src.tick = 40
-    p.shown(1)
+    p.applied(1, 39)
     expect(p.lead).toBe(1)
     clock.now = 40
     p.sent(2, { v: 0 })
-    src.tick = 43
-    p.shown(2)
+    p.applied(2, 42)
     expect(p.lead).toBe(3)
+  })
+
+  it('learns the lead from the tick the server applied a command at, not from the frame that acks it', () => {
+    const { src, clock, p } = ticking()
+    clock.now = 10
+    p.sent(1, { v: 1 })
+    p.applied(1, 10)
+    src.tick = 12
+    src.state = { x: 1, v: 1 }
+    p.shown(1)
+    expect(p.lead).toBe(1)
   })
 
   it('is the same object until something it is made from changes', () => {
@@ -222,7 +232,7 @@ afterEach(async () => {
 })
 
 /** A hand-written server: it answers commands as told and sends the frames the test writes. */
-async function scriptedField() {
+async function scriptedField(ackedBefore = 0) {
   vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout', 'performance'] })
   const loopback = createLoopbackTransport()
   const conns: string[] = []
@@ -238,7 +248,14 @@ async function scriptedField() {
         tickRate: 30,
         sendRate: 10,
         maxPlayers: 4,
-        frame: { world, tick: 0, ms: 0, epoch: 'e1', acks: {}, state: { players: { [conn.id]: { x: 0, v: 0 }, bot: { x: 0, v: 0 } } } },
+        frame: {
+          world,
+          tick: 0,
+          ms: 0,
+          epoch: 'e1',
+          acks: ackedBefore ? { [conn.id]: ackedBefore } : {},
+          state: { players: { [conn.id]: { x: 0, v: 0 }, bot: { x: 0, v: 0 } } },
+        },
       }),
       mpLeave: () => ({}),
       mpCommand: () => new Promise<CommandResult>((resolve) => answers.push(resolve)),
@@ -277,6 +294,17 @@ describe('world.predicted and world.at — the handle', () => {
     expect(world.predicted.players[me]?.v).toBe(0)
   })
 
+  it('numbers commands on from what the seat had acked, so a frame cannot ack a new client\'s command early', async () => {
+    const { world, frame } = await scriptedField(37)
+    const me = world.seat
+    void world.send({ v: 2 })
+    await vi.advanceTimersByTimeAsync(40)
+    await frame({ tick: 3, ms: 0, epoch: 'e1', acks: { [me]: 37 }, state: { players: { [me]: { x: 0, v: 0 }, bot: { x: 0, v: 0 } } } })
+    expect(world.predicted.players[me]?.v).toBe(2)
+    await frame({ tick: 6, ms: 0, epoch: 'e1', acks: { [me]: 38 }, state: { players: { [me]: { x: 0, v: 0 }, bot: { x: 0, v: 0 } } } })
+    expect(world.predicted.players[me]?.v).toBe(0)
+  })
+
   it('a rejected command disappears from the prediction when the answer comes', async () => {
     const { world, answer } = await scriptedField()
     const sent = world.send({ v: -1 })
@@ -301,7 +329,7 @@ describe('world.predicted and world.at — the handle', () => {
     expect(target).toBeGreaterThan(20)
     expect(Math.abs(world.at(me)!.x - before)).toBeLessThan(0.5)
     await vi.advanceTimersByTimeAsync(1000 / 30)
-    expect(world.at(me)!.x).toBeCloseTo(world.predicted.players[me]!.x, 5)
+    expect(world.at(me)!.x).toBeCloseTo(target, 5)
   })
 
   it('draws others in the past; a restore with a lower tick and a new epoch clears the buffer and the clock', async () => {

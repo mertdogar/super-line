@@ -214,7 +214,7 @@ describe('world.stats() — the clock ping', () => {
     const first = world.stats()
     expect(first.server).toEqual(serverNumbers)
     expect(first.rttMs).toBe(0)
-    expect(first.clockErrorMs).toBeCloseTo(10, 5)
+    expect(first.clockErrorMs).toBeCloseTo(1.25, 5)
     clock.next = { tick: 60, ms: 0, epoch: 'e1', stats: { ...serverNumbers, framesSent: 20 } }
     await vi.advanceTimersByTimeAsync(1000)
     expect(world.stats().server?.framesSent).toBe(20)

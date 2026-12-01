@@ -102,8 +102,9 @@ function scripted(tickRate = 30) {
     onConnection: (conn) => void conns.push(conn.id),
   }).implement({
     shared: {
-      mpJoin: ({ world }, _ctx, conn) => {
+      mpJoin: async ({ world }, _ctx, conn) => {
         seen.joins++
+        if (out.joinDelayMs) await new Promise((r) => setTimeout(r, out.joinDelayMs))
         if (out.refuseJoins) throw new SuperLineError('FORBIDDEN', 'no')
         const r = reading(world)
         return {
@@ -135,7 +136,7 @@ function scripted(tickRate = 30) {
   cleanups.push(() => client.close())
   const mp = multiplayerClient(client, arenaContract)
   cleanups.push(() => mp.close())
-  const out = { srv, mp, clocks, seen, conns, refuseJoins: false }
+  const out = { srv, mp, clocks, seen, conns, refuseJoins: false, joinDelayMs: 0 }
   return out
 }
 
@@ -220,19 +221,30 @@ describe('multiplayerClient — a ticking world', () => {
     expect(s.seen.commands).toEqual([2])
   })
 
-  it('pings every 5 s while seated, and stops on leave', async () => {
+  it('pings on joining and every 5 s while seated, and stops on leave', async () => {
     vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout'] })
     const s = scripted()
     const w = await s.mp.join('w')
     await vi.advanceTimersByTimeAsync(4_999)
-    expect(s.seen.clocks).toEqual([])
-    await vi.advanceTimersByTimeAsync(1)
     expect(s.seen.clocks).toEqual(['w'])
+    await vi.advanceTimersByTimeAsync(1)
+    expect(s.seen.clocks).toEqual(['w', 'w'])
     await vi.advanceTimersByTimeAsync(10_000)
-    expect(s.seen.clocks).toHaveLength(3)
+    expect(s.seen.clocks).toHaveLength(4)
     await w.leave()
     await vi.advanceTimersByTimeAsync(20_000)
-    expect(s.seen.clocks).toHaveLength(3)
+    expect(s.seen.clocks).toHaveLength(4)
+  })
+
+  it('measures the round trip from clock pings, not from a join that took long on the server', async () => {
+    vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout', 'performance'] })
+    const s = scripted()
+    s.joinDelayMs = 800
+    const joining = s.mp.join('w')
+    await vi.advanceTimersByTimeAsync(800)
+    const w = await joining
+    await vi.advanceTimersByTimeAsync(0)
+    expect(w.stats().rttMs).toBe(0)
   })
 
   it('stops pinging when the server closes the world', async () => {
@@ -244,7 +256,7 @@ describe('multiplayerClient — a ticking world', () => {
     s.srv.toConn(s.conns[0]!).emit('mp.closed', { world: 'w', reason: 'deleted' })
     await vi.advanceTimersByTimeAsync(20_000)
     expect(reasons).toEqual(['deleted'])
-    expect(s.seen.clocks).toEqual([])
+    expect(s.seen.clocks).toEqual(['w'])
   })
 
   it('never pings a world with no tick', async () => {

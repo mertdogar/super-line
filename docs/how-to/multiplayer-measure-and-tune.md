@@ -24,13 +24,13 @@ Reading it is cheap. Counters and rolling values are kept where frames, commands
 
 | Field | Unit | Meaning | A bad value |
 | --- | --- | --- | --- |
-| `rttMs` | ms | Smoothed round trip of the join and clock requests. `undefined` until one comes back. | Much higher than the network's ping: the server or the client's event loop is slow to answer. |
+| `rttMs` | ms | Smoothed round trip of the clock requests; the first leaves on joining. `undefined` until one comes back, and in a world with no tick. | Much higher than the network's ping: the server or the client's event loop is slow to answer. |
 | `clockErrorMs` | ms | How far clock readings land from the client's estimate of the server clock, smoothed. | Growing or large against a tick (33 ms at 30 ticks): the estimate is unsteady, so prediction lead and render delay wobble. |
 | `renderDelayTicks` | ticks | How far behind the estimated server tick other entities are drawn. `0` in a world with no tick. | Far above `1 + tickRate / sendRate`: frames arrive late or unevenly, and other players look delayed. |
 | `renderDelayMs` | ms | The same delay in milliseconds. | As above. |
 | `latenessMs` | ms | How late state frames arrive against the estimated server clock, smoothed. `undefined` before the first measurement. | Rising steadily: the server or the network is falling behind. |
 | `jitterMs` | ms | How much that lateness varies, smoothed. | Large against a tick: the render delay widens to cover it (it adds twice the jitter). |
-| `predictionLeadTicks` | ticks | How many ticks ahead of the latest frame the prediction runs. `0` in a world with no tick. | Many ticks: your own moves are predicted far ahead, so corrections get larger. It is capped at two seconds of ticks. |
+| `predictionLeadTicks` | ticks | How many ticks after it is sent a command first shows, which is how far ahead of the server's clock the prediction runs. Near `0` on a short link, and `0` in a world with no tick. | Many ticks: your own moves are predicted far ahead, so corrections get larger. It is capped at two seconds of ticks. |
 | `framesPerSecond` | per second | State frames received over about the last second. | Below the world's `sendRate`: frames are being lost, delayed, or the server is not sending them on time. |
 | `frameBytes` | bytes | The latest frame's size as it arrived, with the default JSON serializer. With [patch frames](#patch-frames) that is the patch, not the whole state. | Growing with players until the send rate multiplied by it saturates the connection. See [Frame size](#frame-size-grows-with-players). |
 | `msSinceFrame` | ms | Time since the latest frame arrived. | Well above `1000 / sendRate`: frames have stalled. Seconds means the world stopped sending or the socket is dead. |
@@ -89,7 +89,7 @@ A world's rates are set in two places: the game's `defineWorld` and the server a
 How the rates combine on the client:
 
 - **Render delay.** Other players are drawn `lateness + 1 + tickRate / sendRate + 2 × jitter` ticks behind the estimated server tick. At 30 ticks and 10 sends a second with frames on time, that is 4 ticks, about 133 ms, plus whatever the network adds. To draw others closer to now, raise `sendRate`; the cost is bandwidth.
-- **Prediction lead.** Your own entity is predicted ahead to the tick a command sent now would first show at, worked out from recent commands and held between one tick and two seconds of ticks. It grows with the round trip, not with the rates.
+- **Prediction lead.** Your own entity is predicted ahead to the tick a command sent now would first show at, worked out from the tick the server says it applied each recent command at, and capped at two seconds of ticks. It grows with the round trip, not with the rates.
 - **Command rate.** In a ticking world at most one command goes out per tick; a newer `send` before the next tick supersedes the queued one. So `tickRate` is also the highest input rate the server sees.
 
 ### Frame size grows with players

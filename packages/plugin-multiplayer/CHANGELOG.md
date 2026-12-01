@@ -3,6 +3,12 @@
 Generated from conventional commits by [git-cliff](https://git-cliff.org) —
 run `pnpm changelog` rather than editing by hand.
 
+## [plugin-multiplayer-v0.2.1] — 2026-12-01
+
+### Bug Fixes
+
+- **plugin-multiplayer:** Stop the own player stepping back when a key is released ([3a623bb])
+
 ## [plugin-multiplayer-v0.2.0] — 2026-11-30
 
 ### Features

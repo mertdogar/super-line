@@ -37,6 +37,11 @@
       #profiler .pf-toggle { position: absolute; top: 4px; right: 4px; width: 18px; height: 18px; padding: 0; line-height: 16px; font-size: 13px; border: 0; background: none; color: #9a9a9a; }
       #profiler .pf-toggle:hover { color: #e6e6e6; }
       #profiler:not(.bound) .net, #profiler.collapsed canvas, #profiler.collapsed .pf-legend { display: none; }
+      #chat { bottom: 12px; left: 12px; width: min(340px, calc(100vw - 24px)); box-sizing: border-box; padding: 8px 10px; display: grid; gap: 6px; }
+      #chat-log { margin: 0; padding: 0; list-style: none; max-height: 180px; overflow-y: auto; font-size: 13px; overflow-wrap: anywhere; }
+      #chat-log b { color: #6bb8ff; }
+      #chat-log .me b { color: #ffb26b; }
+      #chat-input { width: 100%; box-sizing: border-box; padding: 6px 8px; border-radius: 5px; border: 1px solid #444c58; background: #0f1216; color: inherit; font: inherit; }
       [hidden] { display: none !important; }
     </style>
   </head>
@@ -54,7 +59,7 @@
     </form>
     <div id="hud" class="panel" hidden>
       <span>Playing as <b id="who"></b></span>
-      <small>WASD or arrow keys</small>
+      <small>WASD or arrow keys · Enter to chat</small>
       <button id="sign-out">Sign out</button>
     </div>
     <div id="operator" class="panel" hidden>
@@ -63,6 +68,10 @@
       <div id="remove"></div>
     </div>
     <div id="notice" class="panel" hidden></div>
+    <div id="chat" class="panel" hidden>
+      <ol id="chat-log"></ol>
+      <form id="chat-form"><input id="chat-input" maxlength="280" placeholder="Enter to chat, Esc to play" autocomplete="off" /></form>
+    </div>
     <label id="netsim" class="panel">network delay <select id="net"></select></label>
     <script type="module" src="/src/main.ts"></script>
   </body>

@@ -1,6 +1,8 @@
 import { createAuthClient } from 'better-auth/client'
 import { createSuperLineClient } from '@super-line/client'
 import type { SuperLineClient } from '@super-line/client'
+import { chatClient } from '@super-line/plugin-chat/client'
+import type { ChatClient } from '@super-line/plugin-chat/client'
 import { multiplayerClient } from '@super-line/plugin-multiplayer/client'
 import type { MultiplayerClient, World } from '@super-line/plugin-multiplayer/client'
 import { webSocketClientTransport } from '@super-line/transport-websocket'
@@ -27,12 +29,18 @@ const formError = $<HTMLParagraphElement>('form-error')
 const operatorPanel = $<HTMLDivElement>('operator')
 const removeList = $<HTMLDivElement>('remove')
 const profiler = createProfiler($<HTMLDivElement>('profiler'), getNetSim)
+const chatPanel = $<HTMLDivElement>('chat')
+const chatLog = $<HTMLOListElement>('chat-log')
+const chatForm = $<HTMLFormElement>('chat-form')
+const chatInput = $<HTMLInputElement>('chat-input')
 
 let client: SuperLineClient<typeof contract, 'user'> | undefined
 let listed = ''
 let mp: MultiplayerClient<typeof arena> | undefined
 let world: World<typeof arena> | undefined
 let sent: Point | undefined
+let chat: ChatClient<typeof contract> | undefined
+let chatChannel: string | undefined
 
 function say(text: string | undefined): void {
   notice.textContent = text ?? ''
@@ -47,15 +55,51 @@ function show(name: string | undefined): void {
 }
 
 function drop(): void {
+  chat?.close()
   mp?.close()
   client?.close()
-  client = mp = world = sent = undefined
+  client = mp = world = sent = chat = chatChannel = undefined
   listed = ''
   removeList.replaceChildren()
+  chatPanel.hidden = true
+  chatLog.replaceChildren()
   profiler.setWorld(undefined)
 }
 
-async function connect(): Promise<void> {
+// The server makes every player a member of the world's one channel before the socket opens.
+function openChat(c: NonNullable<typeof client>, userId: string): void {
+  const ch = (chat = chatClient(c, { userId }))
+  const channels = ch.channels()
+  const bind = (): void => {
+    const id = channels.rows()[0]?.id
+    if (!id || chatChannel || chat !== ch) return
+    chatChannel = id
+    const members = ch.members(id)
+    const messages = ch.messages(id, { limit: 50 })
+    const render = (): void => {
+      const names = new Map(members.rows().map((m) => [m.userId, m.displayName]))
+      const atBottom = chatLog.scrollTop + chatLog.clientHeight >= chatLog.scrollHeight - 4
+      chatLog.replaceChildren(
+        ...messages.rows().map((m) => {
+          const line = document.createElement('li')
+          if (m.authorId === userId) line.className = 'me'
+          const author = document.createElement('b')
+          author.textContent = names.get(m.authorId) ?? 'someone'
+          line.append(author, `: ${m.content ?? ''}`)
+          return line
+        }),
+      )
+      if (atBottom) chatLog.scrollTop = chatLog.scrollHeight
+    }
+    members.subscribe(render)
+    messages.subscribe(render)
+    chatPanel.hidden = false
+    render()
+  }
+  channels.subscribe(bind)
+}
+
+async function connect(userId: string): Promise<void> {
   const c = createSuperLineClient(contract, {
     transport: delayedTransport(webSocketClientTransport({ url }), { setting: getNetSim }),
     role: 'user',
@@ -68,6 +112,7 @@ async function connect(): Promise<void> {
     },
   })
   client = c
+  openChat(c, userId)
   const m = (mp = multiplayerClient(c, arenaContract, { clockEveryMs: 1000 }))
   try {
     const w = await m.join(WORLD)
@@ -94,7 +139,7 @@ async function refresh(): Promise<void> {
   const { data } = await authClient.getSession()
   show(data?.user.name)
   if (!data) drop()
-  else if (!client) await connect()
+  else if (!client) await connect(data.user.id)
 }
 
 authForm.addEventListener('submit', (e) => {
@@ -147,9 +192,27 @@ function listPlayers(w: World<typeof arena>): void {
   )
 }
 
-function frame(input: Point): View | undefined {
+chatForm.addEventListener('submit', (e) => {
+  e.preventDefault()
+  const text = chatInput.value.trim()
+  chatInput.value = ''
+  if (!text) chatInput.blur()
+  else if (chat && chatChannel) chat.send(chatChannel, text).catch((err: Error) => say(`Chat: ${err.message}`))
+})
+chatInput.addEventListener('keydown', (e) => {
+  if (e.key === 'Escape') chatInput.blur()
+})
+window.addEventListener('keydown', (e) => {
+  if (e.key !== 'Enter' || chatPanel.hidden || document.activeElement instanceof HTMLInputElement) return
+  e.preventDefault()
+  chatInput.focus()
+})
+
+function frame(keys: Point): View | undefined {
   const w = world
   if (!w) return undefined
+  // Letters typed into the chat are not movement.
+  const input = document.activeElement === chatInput ? { x: 0, y: 0 } : keys
   if (OPERATOR_KEY) listPlayers(w)
   if (input.x !== sent?.x || input.y !== sent?.y) {
     sent = input

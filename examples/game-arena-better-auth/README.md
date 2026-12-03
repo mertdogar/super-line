@@ -8,6 +8,7 @@ auth library you already use. The game, the netcode, the profiling card and the 
   database, bound to the Worker as `DB`).
 - **Hono** (a small web framework) serves Better Auth's routes and the socket route from one Worker.
 - **`@super-line/plugin-multiplayer`** runs the world, one Durable Object per world, as in the arena.
+- **`@super-line/plugin-chat`** gives each world a chat channel, stored in the same Durable Object.
 - **PlayCanvas** draws it.
 
 ## Run it locally
@@ -32,7 +33,24 @@ prints, sign up, and move with WASD or the arrow keys. `?world=<name>` picks a w
 For a second player, use a private window or another browser. Tabs of one browser share the session cookie, so a
 second tab is the same player and takes the first tab's seat.
 
-## What this shows from plugin-multiplayer 0.2.0
+## In-game chat
+
+Press **Enter** to open the chat box at the bottom left, type, and press **Enter** to send. **Esc** goes back to the
+game; while the box has focus, the movement keys type letters instead of moving you. Everyone in the same world sees
+the same chat, and it is kept with the world, so a reload shows the last 50 messages.
+
+plugin-chat normally sits beside plugin-auth, which provides the `users` and `userPresence` collections it reads.
+This example has no plugin-auth, so:
+
+- **`src/contract.ts`** declares `users` and `userPresence` itself, with the schemas plugin-auth exports, next to
+  `chatContract()`. Messages are 1 to 280 characters.
+- **`src/worker.ts`** writes the player's `users` row (Better Auth's user id and name) when the socket connects, and
+  adds the player to the world's one channel. Chat lets only members read and send, so this happens before the
+  connection opens. The world creates its channel the first time someone connects.
+- The world opens `users` and `userPresence` for reading, so names show in the chat. Nothing writes presence: the
+  game already shows who is in the world.
+
+
 
 - **Patch frames** (`frames: 'patch'`): each frame carries only what changed since the last one. The walls are part
   of the state but never move, so they cost nothing after the join. Compare the profiling card's frame size with
@@ -89,11 +107,12 @@ the super-line client only while a session exists, and drops it on sign-out.
 
 Three files are rewritten. The rest of `src/` is copied as is.
 
-- **`src/contract.ts`** has the game's fragment and the two operator requests only. Without plugin-auth there is no
-  auth fragment and no guest role.
+- **`src/contract.ts`** has the game's fragment, the chat fragment, the two collections chat reads and the two
+  operator requests. Without plugin-auth there is no auth fragment and no guest role.
 - **`src/worker.ts`** gains the Hono app, Better Auth on D1 and the session check on `/ws`. The world loses
-  plugin-auth and its collections: it reads identity from the two headers.
-- **`src/main.ts`** signs in with Better Auth's client instead of plugin-auth's, and connects only after sign-in.
+  plugin-auth and its collections: it reads identity from the two headers. It also mounts plugin-chat.
+- **`src/main.ts`** signs in with Better Auth's client instead of plugin-auth's, connects only after sign-in, and
+  draws the chat box.
 
 New files: `migrations/0001_better_auth.sql` (Better Auth's tables), `.dev.vars.example` and the D1 binding in
 `wrangler.jsonc`.

@@ -12,6 +12,8 @@
     "@super-line/client": "workspace:*",
     "@super-line/collections-cloudflare": "workspace:*",
     "@super-line/core": "workspace:*",
+    "@super-line/plugin-auth": "workspace:*",
+    "@super-line/plugin-chat": "workspace:*",
     "@super-line/plugin-multiplayer": "workspace:*",
     "@super-line/server": "workspace:*",
     "@super-line/transport-cloudflare": "workspace:*",

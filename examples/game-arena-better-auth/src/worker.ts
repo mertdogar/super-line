@@ -1,6 +1,8 @@
 import { cloudflareCollections } from '@super-line/collections-cloudflare'
 import { SuperLineError } from '@super-line/core'
 import { defineWorld } from '@super-line/plugin-multiplayer'
+import type { AuthUser } from '@super-line/plugin-auth'
+import { chat } from '@super-line/plugin-chat/server'
 import { multiplayer } from '@super-line/plugin-multiplayer/server'
 import { createSuperLineServer } from '@super-line/server'
 import { createDurableNode, routeToNode } from '@super-line/transport-cloudflare'
@@ -34,6 +36,11 @@ const authOf = (env: Env, url: string) =>
     emailAndPassword: { enabled: true },
   })
 
+// Two tabs of one player can connect at once; the second write finds the first one's row.
+const unlessConflict = (err: unknown) => {
+  if (!(err instanceof SuperLineError && err.code === 'CONFLICT')) throw err
+}
+
 const header = (value: string | string[] | undefined) => (Array.isArray(value) ? value[0] : value)
 
 // One Durable Object per world, reached by name. It trusts the identity headers the Worker sets; it never sees a cookie.
@@ -48,20 +55,45 @@ export class WorldNode extends createDurableNode((ctx, env: Env, base) => {
     initialState: (world) => ({ ...arena.initialState(), walls: layout(world) }),
     authorize: ({ joiner, ctx }) => (joiner.userId ? { profile: { name: ctx.name.slice(0, 64) } } : false),
   })
+  const chatKit = chat({ contract })
+  // One world, one channel. It lives in this object's storage, as the world's state does.
+  let channel: Promise<string> | undefined
+  const worldChannel = () =>
+    (channel ??= chatKit.channels
+      .find({ limit: 1 })
+      .then(async ([found]) => found?.id ?? (await chatKit.channels.create({ name })).id)
+      .catch((err: unknown) => {
+        channel = undefined
+        throw err
+      }))
+  // Chat shows names from `users` and only lets members send, so a player gets both before the socket opens.
+  const enter = async ({ userId, name: displayName }: Player) => {
+    const users = srv.collection('users')
+    const known = (await users.read(userId)) as AuthUser | undefined
+    if (!known)
+      await users.insert({ id: userId, displayName, roles: ['user'], createdAt: Date.now() }).catch(unlessConflict)
+    else if (known.displayName !== displayName) await users.update({ ...known, displayName })
+    const channelId = await worldChannel()
+    if (!(await chatKit.members.get(channelId, userId)))
+      await chatKit.members.add(channelId, userId).catch(unlessConflict)
+  }
   const operator = (key: string) => {
     if (key !== env.OPERATOR_KEY) throw new SuperLineError('FORBIDDEN', 'Wrong operator key')
   }
   const srv = createSuperLineServer(contract, {
     ...base,
     collections: cloudflareCollections(ctx.storage, contract.collections),
-    authenticate: (handshake) => {
+    authenticate: async (handshake) => {
       const userId = header(handshake.headers[USER_ID])
       if (!userId) throw new SuperLineError('UNAUTHORIZED', 'Sign in first')
       const player: Player = { userId, name: decodeURIComponent(header(handshake.headers[USER_NAME]) ?? '') }
+      await enter(player)
       return { role: 'user' as const, ctx: player }
     },
     identify: (conn) => (conn.ctx as Player).userId,
-    plugins: [mp.plugin],
+    // plugin-chat policies its own collections. The two directory collections are this contract's to open.
+    policies: { users: { read: () => undefined }, userPresence: { read: () => undefined } },
+    plugins: [mp.plugin, chatKit.plugin],
   })
   srv.implement({
     user: {

@@ -8,5 +8,12 @@
     "com.unity.nuget.newtonsoft-json": "3.2.1",
     "com.unity.webrtc": "3.0.0"
   },
-  "license": "MIT"
+  "license": "MIT",
+  "samples": [
+    {
+      "displayName": "Arena",
+      "description": "Plays examples/game-arena-fast: sign-in, a predicted player, interpolated others, the fast path.",
+      "path": "Samples~/Arena"
+    }
+  ]
 }

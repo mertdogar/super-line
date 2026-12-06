@@ -6,7 +6,7 @@
   "scripts": {
     "start": "tsx --env-file-if-exists=.dev.vars src/server.ts",
     "dev": "tsx watch --env-file-if-exists=.dev.vars src/server.ts",
-    "vectors": "tsx scripts/body-vectors.ts",
+    "vectors": "tsx scripts/body-vectors.ts && tsx scripts/handling-vectors.ts && tsx scripts/parity-vectors.ts",
     "bench": "tsx bench/frames.ts",
     "typecheck": "tsc --noEmit -p tsconfig.json"
   },

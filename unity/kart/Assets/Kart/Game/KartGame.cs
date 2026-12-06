@@ -1,5 +1,6 @@
 using System;
 using System.Collections.Generic;
+using System.Diagnostics;
 using SuperLine;
 using SuperLine.Multiplayer;
 using SuperLine.Unity;
@@ -10,7 +11,8 @@ namespace Kart
 {
     /// <summary>
     /// Races in examples/game-kart: signs in (or signs up) with plugin-auth, joins the race on this build's track, drives
-    /// with WASD or the arrow keys (space brakes) and draws every kart and crate from the server's frames.
+    /// with WASD or the arrow keys (space brakes), predicts its own kart with Jolt and draws every other kart and crate
+    /// from the server's frames.
     /// </summary>
     public sealed class KartGame : MonoBehaviour
     {
@@ -33,6 +35,8 @@ namespace Kart
         const float CameraBack = 7;
         const float CameraUp = 3;
         const float CameraFollow = 5;
+        /// <summary>A correction of the drawn own kart fades with this time constant: about 95% gone in 100 ms.</summary>
+        const float BlendSeconds = 0.033f;
 
         /// <summary>When set, driven instead of the keyboard.</summary>
         public Drive Autopilot { get; set; }
@@ -40,8 +44,17 @@ namespace Kart
         public string Status { get; private set; } = "connecting";
         /// <summary>The drawn kart of this player, once it has one.</summary>
         public Transform OwnKart { get; private set; }
+        /// <summary>How far the latest re-run of the prediction moved the own kart, metres; counted by <see cref="Corrections"/>.</summary>
+        public double LastCorrection { get; private set; }
+        public int Corrections { get; private set; }
+        /// <summary>Milliseconds the own kart's drawing took this frame, the prediction's re-stepping included.</summary>
+        public double PredictMs { get; private set; }
 
         AuthClient auth;
+        KartSim sim;
+        KartWorld def;
+        Vector3 blendOffset;
+        Quaternion blendRotation = Quaternion.identity;
         MultiplayerClient<KartState, Drive, Pose> mp;
         int gates;
         Drive sent;
@@ -50,7 +63,8 @@ namespace Kart
         async void Start()
         {
             var bytes = trackFile.bytes;
-            gates = TrackFile.Parse(bytes).Checkpoints.Count;
+            var track = TrackFile.Parse(bytes);
+            gates = track.Checkpoints.Count;
             var worldId = $"{race}@{TrackFile.Sha256(bytes)}";
             auth = new AuthClient(new AuthClientOptions
             {
@@ -80,12 +94,16 @@ namespace Kart
                     }
                 }
                 Status = "joining " + worldId;
-                mp = new MultiplayerClient<KartState, Drive, Pose>(auth.Client, new KartWorld(), new MultiplayerClientOptions
+                sim = new KartSim(track);
+                def = new KartWorld(sim);
+                mp = new MultiplayerClient<KartState, Drive, Pose>(auth.Client, def, new MultiplayerClientOptions
                 {
                     ClockEveryMs = 1000,
                     FastPath = fastPath ? new CloudflareFastPath() : null,
                 });
-                World = await mp.Join(worldId);
+                var world = await mp.Join(worldId);
+                def.Player = world.SeatId;
+                World = world;
                 World.Closed += (reason, detail) => Status = $"left the race: {reason} {detail}";
                 Status = null;
             }
@@ -116,8 +134,12 @@ namespace Kart
             {
                 seen.Add(player);
                 var own = player == w.SeatId;
+                var started = Stopwatch.GetTimestamp();
                 var t = Place(player, KartSize, own ? new Color(1f, 0.55f, 0.1f) : new Color(0.25f, 0.55f, 1f));
-                if (own && t != null) OwnKart = t;
+                if (!own || t == null) continue;
+                PredictMs = (Stopwatch.GetTimestamp() - started) * 1000.0 / Stopwatch.Frequency;
+                OwnKart = t;
+                Blend(t);
             }
             for (var i = 0; i < state.Props.Count; i++)
             {
@@ -142,6 +164,27 @@ namespace Kart
             cam.transform.position = Vector3.Lerp(cam.transform.position, target, 1 - Mathf.Exp(-CameraFollow * Time.deltaTime));
             cam.transform.LookAt(OwnKart.position + Vector3.up);
         }
+
+        /// <summary>The own kart is drawn at its prediction plus an offset that hides each correction and fades out.</summary>
+        void Blend(Transform t)
+        {
+            if (def.TryTakeCorrection(out var before, out var after))
+            {
+                var b = before.Mirrored;
+                var a = after.Mirrored;
+                var moved = new Vector3((float)(b.Position.X - a.Position.X), (float)(b.Position.Y - a.Position.Y), (float)(b.Position.Z - a.Position.Z));
+                LastCorrection = moved.magnitude;
+                Corrections++;
+                blendOffset += moved;
+                blendRotation = Unity(b.Rotation) * Quaternion.Inverse(Unity(a.Rotation)) * blendRotation;
+            }
+            var fade = Mathf.Exp(-Time.deltaTime / BlendSeconds);
+            blendOffset *= fade;
+            blendRotation = Quaternion.Slerp(Quaternion.identity, blendRotation, fade);
+            t.SetPositionAndRotation(t.position + blendOffset, blendRotation * t.rotation);
+        }
+
+        static Quaternion Unity(Quat q) => new Quaternion((float)q.X, (float)q.Y, (float)q.Z, (float)q.W);
 
         Transform Place(string id, Vector3 size, Color color)
         {
@@ -192,6 +235,7 @@ namespace Kart
                 lines.Add($"{w.Id.Substring(0, Math.Min(w.Id.Length, race.Length + 13))}… · {w.State.Seats.Count} karts · {(s.FastPath ? "fast path" : "WebSocket")}");
                 lines.Add($"rtt {(s.RttMs.HasValue ? s.RttMs.Value.ToString("F0") : "?")} ms · {s.FramesPerSecond:F0} frames/s · {s.FrameBytes} B · delay {s.RenderDelayMs:F0} ms");
                 lines.Add($"lost {s.FastFramesLost} · fallbacks {s.FastFallbacks} · commands {s.CommandsSent}");
+                lines.Add($"correction {(s.Correction.HasValue ? s.Correction.Value.ToString("F3") : "?")} m · re-run {LastCorrection:F3} m · predict {PredictMs:F2} ms");
             }
             GUI.Label(new Rect(10, 10, 700, 100), string.Join("\n", lines));
         }
@@ -202,6 +246,7 @@ namespace Kart
         {
             mp?.Close();
             auth?.Client?.Close();
+            sim?.Dispose();
         }
     }
 }

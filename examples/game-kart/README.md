@@ -12,7 +12,7 @@ From the repo root, once: `pnpm install`. Then, from this directory:
 ```bash
 pnpm start          # world server on :8080, WebSocket on /ws, GET /health
 pnpm bench          # frame sizes and tick cost for 8 karts and 8 crates over 20 simulated seconds
-pnpm vectors        # write the body vectors the Unity client's tests decode
+pnpm vectors        # write the vectors the Unity client's tests compare against (bodies, handling, drives)
 ```
 
 For the fast path, copy `.dev.vars.example` to `.dev.vars` and fill in `REALTIME_SFU_APP_ID` and
@@ -37,6 +37,13 @@ or two.
 A kart is one rigid body. `src/kart.ts` casts four rays down from the wheel points and turns the hits into suspension,
 drive, braking, rolling resistance and sideways grip forces; Jolt integrates the body and resolves the collisions. The
 file uses plain numbers and names every tuning constant.
+
+**The handling has a mirror.** The Unity client predicts its own kart with `unity/kart/Assets/Kart/Model/KartHandling.cs`,
+a line-by-line C# copy of `src/kart.ts`, and with a Jolt world built as `src/sim.ts` builds this one. A change to
+`src/kart.ts` (or to a kart's shape, mass, friction, damping or the steps per tick in `src/sim.ts`) must be made there
+too, then `pnpm vectors` run: `scripts/handling-vectors.ts` records `kartForces` against a fake track and
+`scripts/parity-vectors.ts` records five 3-second drives of one kart through this simulation (rest, throttle, steering,
+braking, into a wall; no crates, which the client does not simulate). The client's EditMode tests replay both.
 
 The simulation is freed when the last seat leaves. The first join of a world, or the first join after it was freed,
 loads a Jolt module in `authorize`, so the world's first tick can build the simulation synchronously.

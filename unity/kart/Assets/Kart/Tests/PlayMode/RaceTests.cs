@@ -1,5 +1,7 @@
 using System;
 using System.Collections;
+using System.Collections.Generic;
+using System.Linq;
 using NUnit.Framework;
 using UnityEngine;
 using UnityEngine.TestTools;
@@ -74,6 +76,109 @@ namespace Kart.Tests
             Assert.That(drawn.z - drawnStart.z, Is.GreaterThan(10), "the drawn kart followed");
             Assert.That(Vector3.Distance(drawn, new Vector3((float)end.X, (float)end.Y, (float)end.Z)), Is.LessThan(3), "the drawn kart is near the latest frame");
             Assert.That(stats.FramesPerSecond, Is.GreaterThan(20));
+        }
+
+        [UnityTest]
+        public IEnumerator ThePredictedKartAnswersWithinATickAndItsCorrectionIsMeasured()
+        {
+            Race(Oval(), Environment.GetEnvironmentVariable("KART_FAST_PATH") == "1");
+
+            var until = Time.realtimeSinceStartup + 20;
+            while ((game.World == null || game.OwnKart == null) && Time.realtimeSinceStartup < until) yield return null;
+            Assert.That(game.World, Is.Not.Null, $"never joined: {game.Status}");
+            until = Time.realtimeSinceStartup + (game.fastPath ? 15 : 1);
+            while (Time.realtimeSinceStartup < until && !(game.fastPath && game.World.Stats().FastPath)) yield return null;
+            yield return new WaitForSecondsRealtime(1);
+
+            var w = game.World;
+            Body Predicted() => KartBody.Decode(w.Predicted.KartOf(w.SeatId).Body);
+            var before = Predicted();
+            game.Autopilot = new Drive { Throttle = 1 };
+            // The package sends at most one command per tick, on the tick boundary, so the prediction can answer only then.
+            var pressed = Time.realtimeSinceStartup;
+            var frames = 0;
+            do
+            {
+                yield return null;
+                frames++;
+            } while (Predicted().Linear.Z - before.Linear.Z < 0.1 && Time.realtimeSinceStartup - pressed < 1);
+            var answeredMs = (Time.realtimeSinceStartup - pressed) * 1000;
+            Debug.Log($"[Kart] the predicted kart answered the throttle after {frames} rendered frames, {answeredMs:F1} ms");
+            Assert.That(answeredMs, Is.LessThan(1000 / 30f + 25), "within the tick the command leaves on, plus a rendered frame");
+
+            var package = new List<double>();
+            var reruns = new List<double>();
+            var cost = new List<double>();
+            var rerunCost = new List<double>();
+            var state = w.State;
+            var corrections = game.Corrections;
+            var end = Time.realtimeSinceStartup + 10;
+            while (Time.realtimeSinceStartup < end)
+            {
+                var me = Predicted();
+                game.Autopilot = new Drive { Throttle = 1, Steer = Steer(me) };
+                yield return null;
+                var s = w.Stats();
+                cost.Add(game.PredictMs);
+                if (game.Corrections != corrections) rerunCost.Add(game.PredictMs);
+                if (!ReferenceEquals(w.State, state))
+                {
+                    state = w.State;
+                    if (s.Correction.HasValue) package.Add(s.Correction.Value);
+                    if (game.Corrections != corrections) reruns.Add(game.LastCorrection);
+                }
+                corrections = game.Corrections;
+            }
+            var stats = w.Stats();
+            Debug.Log($"[Kart] 10 s drive, {(stats.FastPath ? "fast path" : "WebSocket")}, rtt {stats.RttMs:F1} ms, lead {stats.PredictionLeadTicks} ticks, {stats.FramesPerSecond:F1} frames/s, {cost.Count} rendered frames\n" +
+                $"Stats().Correction per frame (m): {Summary(package)}\n" +
+                $"re-run correction per frame, same tick (m): {Summary(reruns)}\n" +
+                $"own kart drawing per rendered frame (ms): {Summary(cost)}; frames that re-stepped: {Summary(rerunCost)}");
+            Assert.That(package.Count, Is.GreaterThan(100), "a correction for most frames");
+            Assert.That(Predicted().Position.Z, Is.Not.EqualTo(before.Position.Z), "the kart drove");
+        }
+
+        static string Summary(List<double> xs)
+        {
+            if (xs.Count == 0) return "none";
+            var sorted = xs.OrderBy(x => x).ToList();
+            return $"n {xs.Count}, mean {xs.Average():F4}, p95 {sorted[(int)Math.Floor(0.95 * (sorted.Count - 1))]:F4}, max {sorted[sorted.Count - 1]:F4}";
+        }
+
+        /// <summary>Keyboard-like steering (full left, none or full right) toward the oval's centre line 8 m ahead.</summary>
+        static double Steer(Body me)
+        {
+            const double radius = 25, straight = 60, ahead = 8;
+            var length = 2 * straight + 2 * Math.PI * radius;
+            (double x, double z) At(double u)
+            {
+                var half = straight / 2;
+                var arc = Math.PI * radius;
+                var s = (u % length + length) % length;
+                if (s < straight) return (radius, -half + s);
+                s -= straight;
+                if (s < arc) return (radius * Math.Cos(s / radius), half + radius * Math.Sin(s / radius));
+                s -= arc;
+                if (s < straight) return (-radius, half - s);
+                s -= straight;
+                var t = Math.PI + s / radius;
+                return (radius * Math.Cos(t), -half + radius * Math.Sin(t));
+            }
+            var p = me.Position;
+            var best = 0.0;
+            var bestD = double.MaxValue;
+            for (var u = 0.0; u < length; u += 0.5)
+            {
+                var (x, z) = At(u);
+                var d = (x - p.X) * (x - p.X) + (z - p.Z) * (z - p.Z);
+                if (d < bestD) (bestD, best) = (d, u);
+            }
+            var (tx, tz) = At(best + ahead);
+            var right = KartHandling.Rotate(me.Rotation, new Vec3(-1, 0, 0));
+            var dx = tx - p.X;
+            var dz = tz - p.Z;
+            var side = (right.X * dx + right.Z * dz) / Math.Sqrt(dx * dx + dz * dz);
+            return side > 0.08 ? 1 : side < -0.08 ? -1 : 0;
         }
 
         [UnityTearDown]

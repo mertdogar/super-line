@@ -37,6 +37,21 @@ namespace Kart.Tests
         }
 
         [Test]
+        public void EncodesAsTheServerEncodes()
+        {
+            foreach (var v in Vectors())
+            {
+                var i = v["input"];
+                var q = Numbers(i["rotation"]);
+                var p = Numbers(i["position"]);
+                var l = Numbers(i["linear"]);
+                var a = Numbers(i["angular"]);
+                var body = new Body(new Vec3(p[0], p[1], p[2]), new Quat(q[0], q[1], q[2], q[3]), new Vec3(l[0], l[1], l[2]), new Vec3(a[0], a[1], a[2]));
+                Assert.That(KartBody.Encode(body), Is.EqualTo((string)v["code"]));
+            }
+        }
+
+        [Test]
         public void KeepsTheRangeLimits()
         {
             var b = KartBody.Decode((string)Vectors()[3]["code"]);

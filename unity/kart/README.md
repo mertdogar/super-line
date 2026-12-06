@@ -1,11 +1,11 @@
 # Kart (Unity)
 
-The Unity client of [`examples/game-kart`](../../examples/game-kart): it signs in, joins a race, sends the kart's input
-and draws every kart and crate from the server's frames, interpolated a little in the past. Your own kart is drawn
-from frames too, so it answers the keys about one round trip plus the render delay late; there is no prediction yet.
+The Unity client of [`examples/game-kart`](../../examples/game-kart): it signs in, joins a race, sends the kart's input,
+predicts your own kart with Jolt Physics and draws every other kart and crate from the server's frames, interpolated a
+little in the past.
 
-Unity 6000.6 (the version in `ProjectSettings/ProjectVersion.txt`), macOS. The client package
-`com.superline.client` is installed from `../com.superline.client`.
+Unity 6000.6 (the version in `ProjectSettings/ProjectVersion.txt`), macOS on Apple Silicon (the Jolt library is built
+for arm64 only). The client package `com.superline.client` is installed from `../com.superline.client`.
 
 ## Run against the local server
 
@@ -16,10 +16,35 @@ Unity 6000.6 (the version in `ProjectSettings/ProjectVersion.txt`), macOS. The c
 
 The `Game` object's `KartGame` sets the server URL, the account (it signs up the first time) and whether to use the
 fast path. The top-left readout shows your lap, next checkpoint or finishing place, the round trip, frames per second,
-frame size and whether frames arrive over the fast path.
+frame size, whether frames arrive over the fast path, the corrections of your kart and what drawing it cost.
 
 The client joins the world `oval@<SHA-256 of Assets/Kart/Tracks/oval.json>`. A server without that exact track file
 refuses the join, and the readout shows `TRACK_MISMATCH`.
+
+## Prediction
+
+Your kart runs in a Jolt world of its own on the client: `Assets/Kart/Jolt` binds the few functions of
+[joltc](https://github.com/amerkoleci/joltc) the kart needs, and `Native/` builds the library from the same Jolt
+source as the server's (see `Native/README.md`). `KartSim` builds that world as the server builds its own, in the
+server's right-handed frame: the track mesh, your kart as a dynamic body with the server's shape, mass, friction,
+damping and motion quality, and every other kart as a kinematic body where the latest frame puts it. Crates are not
+simulated, so pushing one is corrected by the server.
+
+`KartWorld` is the prediction rules. From the latest frame, the client re-applies the commands the server has
+not confirmed yet and steps forward to the tick a command sent now would reach; each step is one server tick: the
+handling's forces and two Jolt steps, exactly as the server runs them. A run starts from the frame's body (rounded to
+1 mm); within a run, the next tick keeps Jolt's own body rather than the rounded one written into the state, as the
+server keeps full precision between its ticks. A correction moves the body at once; the drawn kart fades into it
+over about 100 ms.
+
+**The handling is mirrored.** `Assets/Kart/Model/KartHandling.cs` is `examples/game-kart/src/kart.ts` line by line:
+same constants, same order of operations, same math functions. A change to one is a change to the other, followed by
+`pnpm vectors` in `examples/game-kart`, which rewrites the vectors the tests below compare against.
+
+Measured on an Apple M1 Max replaying the server's own drives through this client's Jolt: the kart ends 3 s of
+throttle, braking or rest on exactly the server's millimetres; steering differs by at most 1 mm; against a wall by at
+most 4.2 mm and 1.5 degrees when the run restarts from the server's body every 1, 3 or 6 ticks (9.1 mm and 2.8 degrees
+over 3 s without restarting). One tick costs about 0.02 ms.
 
 ## Edit a track
 
@@ -44,7 +69,11 @@ unity test unity/kart --mode EditMode
 KART_SERVER_URL=ws://localhost:8080/ws unity test unity/kart --mode PlayMode   # with the server running
 ```
 
-EditMode covers the body decoder, against vectors the server's encoder wrote (`pnpm vectors` in
-`examples/game-kart`), and the track export. PlayMode signs up, joins, drives at full throttle for three seconds and
-checks the kart moved up the straight and was drawn there, and that a track the server lacks is refused.
-`KART_FAST_PATH=1` runs the drive over the fast path.
+EditMode covers, against vectors the server wrote (`pnpm vectors` in `examples/game-kart`): the body codec, the
+handling against a fake track, and the prediction against the server's simulation (open loop, and restarted from the
+server's body every 1, 3 and 6 ticks), plus the track export, kinematic karts as obstacles, and creating and freeing
+500 Jolt worlds without the process growing. PlayMode signs up, joins, drives at full throttle for three seconds and
+checks the kart moved up the straight and was drawn there, that a track the server lacks is refused, and that the
+predicted kart answers the throttle within a tick; it then drives round the oval for 10 s and logs the corrections and the cost
+of drawing the own kart. `KART_FAST_PATH=1` runs the drives over the fast path. The client has no simulated network
+delay, so against a local server the prediction runs only a tick or so ahead.

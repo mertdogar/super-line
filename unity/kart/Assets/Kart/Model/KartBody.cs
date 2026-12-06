@@ -1,4 +1,5 @@
 using System;
+using Newtonsoft.Json;
 
 namespace Kart
 {
@@ -7,8 +8,10 @@ namespace Kart
         public readonly double X, Y, Z;
         public Vec3(double x, double y, double z) => (X, Y, Z) = (x, y, z);
         /// <summary>Between the server's right-handed frame and Unity's left-handed one: x flips.</summary>
+        [JsonIgnore]
         public Vec3 Mirrored => new Vec3(-X, Y, Z);
         /// <summary>An axial vector (angular velocity) under the same mirror.</summary>
+        [JsonIgnore]
         public Vec3 MirroredAxial => new Vec3(X, -Y, -Z);
     }
 
@@ -16,6 +19,7 @@ namespace Kart
     {
         public readonly double X, Y, Z, W;
         public Quat(double x, double y, double z, double w) => (X, Y, Z, W) = (x, y, z, w);
+        [JsonIgnore]
         public Quat Mirrored => new Quat(X, -Y, -Z, W);
         public static readonly Quat Identity = new Quat(0, 0, 0, 1);
     }
@@ -32,6 +36,7 @@ namespace Kart
             (Position, Rotation, Linear, Angular) = (position, rotation, linear, angular);
 
         /// <summary>The same body in Unity's frame (or back again: the mirror is its own inverse).</summary>
+        [JsonIgnore]
         public Body Mirrored => new Body(Position.Mirrored, Rotation.Mirrored, Linear.Mirrored, Angular.MirroredAxial);
     }
 
@@ -68,6 +73,43 @@ namespace Kart
 
         /// <summary>A body in Unity's frame: left-handed, +y up, +z forward.</summary>
         public static Body DecodeUnity(string code) => Decode(code).Mirrored;
+
+        /// <summary>A body in the server's frame, encoded as the server's encodeBody does (Math.round: halves round up).</summary>
+        public static string Encode(Body body)
+        {
+            var b = new byte[Bytes];
+            var q = body.Rotation.W < 0 ? new Quat(-body.Rotation.X, -body.Rotation.Y, -body.Rotation.Z, -body.Rotation.W) : body.Rotation;
+            void P(int i, double x)
+            {
+                var v = Fixed(x, PositionScale, Int24Max);
+                Put16(b, i * 3, v >> 8);
+                b[i * 3 + 2] = (byte)(v & 0xff);
+            }
+            P(0, body.Position.X);
+            P(1, body.Position.Y);
+            P(2, body.Position.Z);
+            Put16(b, 9, Fixed(q.X, RotationScale, Int16Max));
+            Put16(b, 11, Fixed(q.Y, RotationScale, Int16Max));
+            Put16(b, 13, Fixed(q.Z, RotationScale, Int16Max));
+            Put16(b, 15, Fixed(body.Linear.X, VelocityScale, Int16Max));
+            Put16(b, 17, Fixed(body.Linear.Y, VelocityScale, Int16Max));
+            Put16(b, 19, Fixed(body.Linear.Z, VelocityScale, Int16Max));
+            Put16(b, 21, Fixed(body.Angular.X, AngularScale, Int16Max));
+            Put16(b, 23, Fixed(body.Angular.Y, AngularScale, Int16Max));
+            Put16(b, 25, Fixed(body.Angular.Z, AngularScale, Int16Max));
+            return Convert.ToBase64String(b);
+        }
+
+        const int Int16Max = 32767;
+        const int Int24Max = 8388607;
+
+        static int Fixed(double x, double scale, int limit) => (int)Math.Max(-limit, Math.Min(limit, Math.Floor(x * scale + 0.5)));
+
+        static void Put16(byte[] b, int at, int v)
+        {
+            b[at] = (byte)(v & 0xff);
+            b[at + 1] = (byte)((v >> 8) & 0xff);
+        }
 
         static int I16(byte[] b, int at) => (short)(b[at] | b[at + 1] << 8);
     }

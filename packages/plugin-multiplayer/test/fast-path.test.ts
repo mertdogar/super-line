@@ -247,6 +247,49 @@ describe('the fast path', () => {
     expect(a.requests).not.toContain('mpCommand')
   })
 
+  it("carries only the receiving seat's ack in a fast frame, every seat's in a connection frame", async () => {
+    const n = node({ frames: 'patch', fallbackMs: 60_000 })
+    Object.assign(n.net.up, { duplicate: 0.5, reorderMs: 40 })
+    n.net.down.drop = 0.3
+    const a = n.connect('ann')
+    const c = n.connect('cat')
+    const b = n.connect('bob', { fast: false })
+    const ann = await a.mp.join('w')
+    const cat = await c.mp.join('w')
+    const bob = await b.mp.join('w')
+    await run(300)
+    const seen: string[][] = []
+    ann.on('frame', (f) => seen.push(Object.keys(f.acks)))
+    for (let i = 1; i <= 30; i++) {
+      void ann.send(move(i))
+      void cat.send(move(i, 2))
+      void bob.send(move(i, 3))
+      await run(50)
+    }
+    Object.assign(n.net.up, { duplicate: 0, reorderMs: 0 })
+    n.net.down.drop = 0
+    await run(1000)
+
+    for (const player of ['ann', 'cat']) {
+      const sent = n.fastFrames(player)
+      expect(sent.length).toBeGreaterThan(20)
+      expect(sent.every((f) => JSON.stringify(Object.keys(f.acks as object)) === JSON.stringify([player]))).toBe(true)
+    }
+    expect(n.fastFrames('ann').at(-1)!.acks).toEqual({ ann: 30 })
+    expect(n.fastFrames('cat').at(-1)!.acks).toEqual({ cat: 30 })
+    expect(b.frames.slice(-5).every((f) => Object.keys(f.acks as object).sort().join() === 'ann,bob,cat')).toBe(true)
+    expect(seen.slice(-5).every((keys) => keys.join() === 'ann')).toBe(true)
+
+    for (const p of ['ann', 'cat', 'bob'])
+      expect(handled.filter((h) => h.startsWith(`${p}:`))).toEqual(Array.from({ length: 30 }, (_, i) => `${p}:${i + 1}`))
+    const server = await n.serverState()
+    expect(server.players).toEqual({ ann: { x: 30 }, cat: { x: 60 }, bob: { x: 90 } })
+    for (const mp of [ann, cat, bob]) {
+      caughtUp(mp, server)
+      expect(mp.stats().pendingCommands).toBe(0)
+    }
+  })
+
   it('runs fast commands in flight ahead of a later command on the connection, once each and in order', async () => {
     const n = node()
     const a = n.connect('ann')

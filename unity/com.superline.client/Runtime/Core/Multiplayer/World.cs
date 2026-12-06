@@ -26,6 +26,10 @@ namespace SuperLine.Multiplayer
     {
         public long Tick { get; internal set; }
         public TState State { get; internal set; }
+        /// <summary>
+        /// The highest command seq the world handled, by seat: every seat's in a frame from the connection, only this
+        /// seat's own in a frame that came over the fast path.
+        /// </summary>
         public IReadOnlyDictionary<string, long> Acks { get; internal set; }
     }
 

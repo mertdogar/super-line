@@ -41,7 +41,10 @@ export interface FastPathClient {
   ): FastPathLink
 }
 
-/** A state frame on the fast path: whole, or a patch against frame `base`, which that seat acknowledged. */
+/**
+ * A state frame on the fast path: whole, or a patch against frame `base`, which that seat acknowledged. Its `acks` holds
+ * only the receiving seat's own entry.
+ */
 export type FastFrame = {
   n: number
   tick: number
@@ -74,6 +77,10 @@ const text = new TextEncoder()
 const bytes = new TextDecoder()
 
 export const encode = (value: FastFrame | FastPacket): Uint8Array => text.encode(JSON.stringify(value))
+
+/** A fast frame for one seat: its own head, then a body encoded once for every seat patched against the same frame. */
+export const encodeFrame = (head: Omit<FastFrame, 'state' | 'base' | 'patch'>, body: string): Uint8Array =>
+  text.encode(`${JSON.stringify(head).slice(0, -1)},${body.slice(1)}`)
 
 const parse = (data: Uint8Array): unknown => {
   try {

@@ -212,7 +212,9 @@ outline, or the spike's requirements:
    that number. A fresh epoch sends a whole frame.
 5. **Per-connection sends.** While any seat is confirmed on the fast path or coming back from it, connection
    frames go to each other seat with `toConn().emit` instead of one room broadcast (the room has no "all
-   except"); the same frame object, encoded per connection.
+   except"); the same frame object, encoded per connection. A fast frame's `acks` hold only the receiving seat's
+   entry (added after the build, to save 45 bytes per other seat in game-kart): its body is encoded once per
+   baseline and each seat's head is written in front of it.
 6. **Fast command results** (decision 8 kept its meaning, the type changed). `CommandResult` is a three-way
    union: `{ applied: true, tick }`, `{ applied: false, code, reason? }`, and `{ handled: true, tick }`, each
    leaving the other key undefined; `CommandAnswer` is the connection-only pair. A fast command a frame acks

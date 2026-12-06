@@ -484,7 +484,7 @@ world.on('closed', ({ reason, detail }) => showNotice(detail ?? reason))
 
 | Event | Payload | When |
 | --- | --- | --- |
-| `frame` | `{ world, tick, acks, state, ms?, epoch?, n? }` | A state frame arrived, or the handle re-joined after a reconnect. `state` is always the whole state, also when the server sends [patch frames](#patch-frames). `n` is the frame counter, present in patch mode or when the server has a fast path. |
+| `frame` | `{ world, tick, acks, state, ms?, epoch?, n? }` | A state frame arrived, or the handle re-joined after a reconnect. `state` is always the whole state, also when the server sends [patch frames](#patch-frames). `n` is the frame counter, present in patch mode or when the server has a fast path. `acks` holds every seat's highest handled command seq, or only this seat's own when the frame came over the [fast path](./multiplayer-fast-path.md). |
 | `seat` | `{ player, change }` | A seat changed: `joined`, `left`, `dropped` or `resumed`. |
 | `message` | the message | Your game called `send` to this player or `broadcast`. Typed from the `message` schema. |
 | `rejected` | `{ seq, code, reason? }` | One of your commands was rejected. |

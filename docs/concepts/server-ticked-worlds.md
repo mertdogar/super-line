@@ -66,7 +66,7 @@ The world is still one state. Patches change only how it travels. Whole frames s
 
 ### A command is confirmed by a frame, not by its response
 
-Each frame also carries `acks`: for every seat, the highest command sequence number the server has handled. That is how a client knows its command has made it into the state it is looking at.
+Each frame also carries `acks`: for every seat, the highest command sequence number the server has handled (a frame that comes over the fast path carries only the receiving seat's own). That is how a client knows its command has made it into the state it is looking at.
 
 `send()` returns a response too, `{ applied: true, tick }` or a rejection, and it would be natural to treat the response as the confirmation. It can't be. The response and the next frame travel separately, and they can arrive in either order. If the client dropped a command from its pending list when the response arrived, but the frame that includes the command was still on its way, the client would briefly predict from a state that has neither the command nor its replay, and your character would snap back and then forward again. So a command leaves the pending list only when a frame's `acks` cover it, or when it is rejected, or when the request fails. The response is for your code to react to; the frame is what keeps prediction honest.
 

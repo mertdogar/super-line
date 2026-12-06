@@ -112,6 +112,10 @@ export interface StateFrame<State> {
   tick: number
   ms?: number
   epoch?: string
+  /**
+   * The highest command seq the world handled, by seat: every seat's in a frame from the connection, only the
+   * receiving seat's own in a frame that came over the fast path.
+   */
   acks: Record<PlayerId, number>
   /** The world's frame counter, present when the server sends patch frames. */
   n?: number

@@ -183,7 +183,9 @@ cloudflareFastPathClient({ rtc: RTCPeerConnection as unknown as typeof globalThi
 
 A command sent over the connection gets an answer: the world applied it or rejected it. A command sent on
 the fast path gets no answer. The client resends it in every packet until a frame's `acks` show the world
-took it, and that frame can't say whether `onCommand` applied it or called `reject()`. So
+took it, and that frame can't say whether `onCommand` applied it or called `reject()`. A frame that
+comes over the fast path carries only your own seat's entry in `acks` (a frame from the connection carries every
+seat's), so a `frame` listener that reads other players' acks sees them only on connection frames. So
 `world.send()` resolves with one of three shapes:
 
 | Result | When |

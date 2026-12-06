@@ -3,7 +3,7 @@ import { SuperLineError, validateSync } from '@super-line/core'
 import type { ConnDescriptor } from '@super-line/core'
 import type { Conn, PluginContext, ServerCollectionHandle, SuperLinePlugin } from '@super-line/server'
 import { encodedBytes } from './bytes.js'
-import { decodePacket, encode } from './fast.js'
+import { decodePacket, encodeFrame } from './fast.js'
 import type { FastPathServer, FastPathServerLink } from './fast.js'
 import { CommandRejected, WORLDS_COLLECTION } from './index.js'
 import { applyPatch, diff } from './patch.js'
@@ -345,11 +345,11 @@ export function multiplayer<W extends AnyWorld, Ctx = unknown>(
   const sendFast = (w: World, whole: boolean): Set<Seat> => {
     const now = Date.now()
     const clock = reading(w)
-    const encoded = new Map<number, { data: Uint8Array; whole: boolean }>()
+    const bodies = new Map<number, { json: string; whole: boolean }>()
     const large = new Set<Seat>()
     let frames = 0
     let bytes = 0
-    for (const seat of w.seats.values()) {
+    for (const [player, seat] of w.seats) {
       const f = seat.fast
       if (!f?.on) continue
       if (now - f.heard > fallbackMs) {
@@ -359,24 +359,25 @@ export function multiplayer<W extends AnyWorld, Ctx = unknown>(
       if (whole) f.ack = undefined
       const base = f.ack === undefined ? undefined : w.history.get(f.ack)
       const key = base === undefined ? -1 : f.ack!
-      let out = encoded.get(key)
+      let out = bodies.get(key)
       if (!out) {
-        const head = { n: w.n, ...clock, acks: { ...w.acks } }
         const patch = base === undefined ? null : diff(base, w.base)
         out =
           patch === null
-            ? { data: encode({ ...head, state: w.base }), whole: true }
-            : { data: encode({ ...head, base: key, patch: patch ?? {} }), whole: false }
-        encoded.set(key, out)
+            ? { json: JSON.stringify({ state: w.base }), whole: true }
+            : { json: JSON.stringify({ base: key, patch: patch ?? {} }), whole: false }
+        bodies.set(key, out)
       }
+      const acked = w.acks[player]
+      const data = encodeFrame({ n: w.n, ...clock, acks: acked === undefined ? {} : { [player]: acked } }, out.json)
       if (out.whole) f.since = whole ? w.n : Math.min(f.since, w.n)
-      if (out.data.byteLength > (f.link?.maxBytes ?? Infinity)) {
+      if (data.byteLength > (f.link?.maxBytes ?? Infinity)) {
         large.add(seat)
         continue
       }
-      f.link?.send(out.data)
+      f.link?.send(data)
       frames++
-      bytes += out.data.byteLength
+      bytes += data.byteLength
     }
     if (w.meter) {
       w.meter.fastFramesTooLarge = (w.meter.fastFramesTooLarge ?? 0) + large.size

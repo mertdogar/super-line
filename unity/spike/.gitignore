@@ -1,0 +1,8 @@
+UnitySpike/Library/
+UnitySpike/Logs/
+UnitySpike/Temp/
+UnitySpike/UserSettings/
+UnitySpike/obj/
+UnitySpike/*.csproj
+UnitySpike/*.slnx
+UnitySpike/.vscode/

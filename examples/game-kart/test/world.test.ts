@@ -5,7 +5,6 @@ import { diff } from '../../../packages/plugin-multiplayer/src/patch.js'
 import { BODY_BYTES, decodeBody, encodeBody } from '../src/body.js'
 import { rotate } from '../src/kart.js'
 import type { Quat, Vec3 } from '../src/kart.js'
-import { ovalTrack } from '../src/oval.js'
 import { releaseSim, simCount } from '../src/sim.js'
 import { crossesGate } from '../src/track.js'
 import { OVAL, admit, kartOf, kartWorld, progress, raceState, worldId } from '../src/world.js'
@@ -48,9 +47,7 @@ const upright = (q: Quat): number => rotate(q, [0, 1, 0])[1]
 const distance = (a: Vec3, b: Vec3): number => Math.hypot(a[0] - b[0], a[1] - b[1], a[2] - b[2])
 
 describe('the track file', () => {
-  it('is the generated oval, and its hash file matches its bytes', () => {
-    const file = new URL('../tracks/oval.json', import.meta.url)
-    expect(JSON.parse(readFileSync(file, 'utf8'))).toEqual(ovalTrack())
+  it('has a hash file that matches its bytes', () => {
     const sum = readFileSync(new URL('../tracks/oval.json.sha256', import.meta.url), 'utf8').split(' ')[0]
     expect(sum).toBe(OVAL.hash)
   })

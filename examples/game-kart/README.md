@@ -2,7 +2,7 @@
 
 A kart race for up to 8 karts and 8 crates, simulated with [Jolt Physics](https://github.com/jrouwe/JoltPhysics.js)
 (`jolt-physics`, WebAssembly, one thread) inside a `@super-line/plugin-multiplayer` world on a Node server. This is
-the server only: there is no browser client. Clients join over WebSocket with a `plugin-auth` account, and use the
+the server; the Unity client is [`unity/kart`](../../unity/kart). Clients join over WebSocket with a `plugin-auth` account, and use the
 multiplayer fast path when the server has Cloudflare Realtime SFU credentials.
 
 ## Run it
@@ -12,7 +12,7 @@ From the repo root, once: `pnpm install`. Then, from this directory:
 ```bash
 pnpm start          # world server on :8080, WebSocket on /ws, GET /health
 pnpm bench          # frame sizes and tick cost for 8 karts and 8 crates over 20 simulated seconds
-pnpm track          # regenerate tracks/oval.json and its hash
+pnpm vectors        # write the body vectors the Unity client's tests decode
 ```
 
 For the fast path, copy `.dev.vars.example` to `.dev.vars` and fill in `REALTIME_SFU_APP_ID` and
@@ -80,8 +80,11 @@ winding is reversed.
 
 ## The track file
 
-`tracks/oval.json` is a generated stadium oval (two 60 m straights, 25 m bends, a 12 m road between 1.2 m walls).
-`tracks/oval.json.sha256` holds the SHA-256 of its bytes. A world id is `<name>@<sha256>`, so every join carries the
+`tracks/oval.json` is a stadium oval (two 60 m straights, 25 m bends, a 12 m road between 1.2 m walls). Tracks are
+authored in Unity: **Kart > Export Track** in [`unity/kart`](../../unity/kart) writes the open scene's track here, with
+`tracks/<name>.json.sha256` holding the SHA-256 of its bytes. The export writes every number to 0.1 mm in a fixed key
+order, so an unchanged scene exports the same bytes and the same hash. `src/oval.ts` only describes the oval's centre
+line, for the bench's drivers. A world id is `<name>@<sha256>`, so every join carries the
 hash of the file the client drives; the server refuses a join to a track it does not have with `TRACK_MISMATCH`. The
 hash is of the exact bytes, so a client must hash the file as shipped, not a re-serialised copy.
 

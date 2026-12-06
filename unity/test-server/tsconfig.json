@@ -1,0 +1,19 @@
+{
+  "extends": "../../tsconfig.json",
+  "compilerOptions": {
+    "baseUrl": ".",
+    "paths": {
+      "@super-line/core": ["../../packages/core/src/index.ts"],
+      "@super-line/client": ["../../packages/client/src/index.ts"],
+      "@super-line/server": ["../../packages/server/src/index.ts"],
+      "@super-line/transport-websocket": ["../../packages/transport-websocket/src/index.ts"],
+      "@super-line/collections-memory": ["../../packages/collections-memory/src/index.ts"],
+      "@super-line/plugin-auth": ["../../packages/plugin-auth/src/index.ts"],
+      "@super-line/plugin-auth/server": ["../../packages/plugin-auth/src/server.ts"],
+      "@super-line/plugin-multiplayer": ["../../packages/plugin-multiplayer/src/index.ts"],
+      "@super-line/plugin-multiplayer/server": ["../../packages/plugin-multiplayer/src/server.ts"],
+      "@super-line/plugin-multiplayer/client": ["../../packages/plugin-multiplayer/src/client.ts"]
+    }
+  },
+  "include": ["*.ts"]
+}

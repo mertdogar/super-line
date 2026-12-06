@@ -8,8 +8,8 @@
 A game built in Unity needs to talk to a super-line server running `plugin-multiplayer`, `plugin-auth` and the
 `multiplayer-cloudflare` fast path. The client halves of those packages are TypeScript, about 3,400 lines, and the
 multiplayer client predicts by running the world's own `onCommand` and `predict ?? onTick` on the client. Unity
-targets desktop and mobile through IL2CPP, where there is no JIT. The wire is JSON frames over the `superline.v1`
-WebSocket subprotocol. The fast path needs WebRTC data channels; Unity's `com.unity.webrtc` 3.0 supports Windows
+targets desktop and mobile through IL2CPP, where there is no JIT. The wire is text JSON frames over a plain WebSocket,
+with the handshake params (`role` among them) in the URL query. The fast path needs WebRTC data channels; Unity's `com.unity.webrtc` 3.0 supports Windows
 x64, macOS Apple Silicon, Linux, iOS and Android ARM64, not WebGL, and lists Unity 6000.3.
 
 ## Decision

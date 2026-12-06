@@ -1,0 +1,21 @@
+{
+  "name": "@super-line/unity-test-server",
+  "private": true,
+  "type": "module",
+  "scripts": {
+    "start": "tsx server.ts"
+  },
+  "dependencies": {
+    "@super-line/client": "workspace:*",
+    "@super-line/collections-memory": "workspace:*",
+    "@super-line/core": "workspace:*",
+    "@super-line/plugin-auth": "workspace:*",
+    "@super-line/plugin-multiplayer": "workspace:*",
+    "@super-line/server": "workspace:*",
+    "@super-line/transport-websocket": "workspace:*",
+    "zod": "^4.2.0"
+  },
+  "devDependencies": {
+    "tsx": "^4.22.4"
+  }
+}

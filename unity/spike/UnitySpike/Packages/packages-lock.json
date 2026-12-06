@@ -1,5 +1,14 @@
 {
   "dependencies": {
+    "com.superline.client": {
+      "version": "file:../../../com.superline.client",
+      "depth": 0,
+      "source": "local",
+      "dependencies": {
+        "com.unity.nuget.newtonsoft-json": "3.2.1",
+        "com.unity.webrtc": "3.0.0"
+      }
+    },
     "com.unity.burst": {
       "version": "2.0.0",
       "depth": 2,

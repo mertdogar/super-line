@@ -2768,6 +2768,37 @@ importers:
         specifier: ^8.5.13
         version: 8.18.1
 
+  unity/test-server:
+    dependencies:
+      '@super-line/client':
+        specifier: workspace:*
+        version: link:../../packages/client
+      '@super-line/collections-memory':
+        specifier: workspace:*
+        version: link:../../packages/collections-memory
+      '@super-line/core':
+        specifier: workspace:*
+        version: link:../../packages/core
+      '@super-line/plugin-auth':
+        specifier: workspace:*
+        version: link:../../packages/plugin-auth
+      '@super-line/plugin-multiplayer':
+        specifier: workspace:*
+        version: link:../../packages/plugin-multiplayer
+      '@super-line/server':
+        specifier: workspace:*
+        version: link:../../packages/server
+      '@super-line/transport-websocket':
+        specifier: workspace:*
+        version: link:../../packages/transport-websocket
+      zod:
+        specifier: ^4.2.0
+        version: 4.6.5
+    devDependencies:
+      tsx:
+        specifier: ^4.22.4
+        version: 4.22.4
+
 packages:
 
   '@a2a-js/sdk@0.3.14':

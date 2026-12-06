@@ -2,6 +2,7 @@ packages:
   - packages/*
   - examples/*
   - docs
+  - unity/test-server
 overrides:
   # collections-chat uses @tanstack/react-db (pins db@0.5.32) alongside the source-aliased
   # @super-line/tanstack-db adapter (resolves db@0.5.33). Pin one db instance so they interop.

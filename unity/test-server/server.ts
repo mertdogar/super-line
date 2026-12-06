@@ -6,6 +6,9 @@ import * as z from 'zod'
 import { SuperLineError, defineContract } from '@super-line/core'
 import { createSuperLineServer } from '@super-line/server'
 import { webSocketServerTransport } from '@super-line/transport-websocket'
+import { memoryCollections } from '@super-line/collections-memory'
+import { authContract } from '@super-line/plugin-auth'
+import { auth } from '@super-line/plugin-auth/server'
 
 const contract = defineContract({
   shared: {
@@ -80,8 +83,38 @@ srv.implement({
   },
 })
 
-await srv.ready
-http.listen(Number(process.env.PORT ?? 0), () => {
-  const address = http.address()
-  console.log(`READY ${typeof address === 'object' && address ? address.port : ''}`)
+// A second server with first-party auth: guest + user, email/password, and `GET /mint?userId=` vending a signed
+// assertion the way a host backend would (the client then connects with `?jwt=`).
+const authApp = defineContract({
+  roles: { user: { clientToServer: { hello: { input: z.null(), output: z.string() } } } },
+  plugins: [authContract()],
 })
+const authBackend = memoryCollections()
+const authKit = auth({ contract: authApp, collections: authBackend, defaultRoles: ['user'], jwt: { secret: 'unity-test-only' } })
+const authHttp = createServer(async (req, res) => {
+  const url = new URL(req.url ?? '/', 'http://localhost')
+  if (url.pathname !== '/mint') return void res.writeHead(404).end()
+  const { token } = await authKit.tokens.mintSigned(url.searchParams.get('userId') ?? '')
+  res.writeHead(200, { 'content-type': 'application/json' }).end(JSON.stringify({ token }))
+})
+const authSrv = createSuperLineServer(authApp, {
+  nodeKey: 'unity-test-auth',
+  transports: [webSocketServerTransport({ server: authHttp })],
+  collections: authBackend,
+  authenticate: authKit.authenticate,
+  identify: authKit.identify,
+  plugins: [authKit.plugin],
+})
+authSrv.implement({ user: { hello: (_input, ctx) => `hello ${(ctx as { userId: string }).userId}` } })
+
+await Promise.all([srv.ready, authSrv.ready])
+const listen = (server: ReturnType<typeof createServer>, port: number): Promise<number> =>
+  new Promise((resolve) =>
+    server.listen(port, () => {
+      const address = server.address()
+      resolve(typeof address === 'object' && address ? address.port : 0)
+    }),
+  )
+const port = await listen(http, Number(process.env.PORT ?? 0))
+const authPort = await listen(authHttp, Number(process.env.AUTH_PORT ?? 0))
+console.log(`READY ${port} ${authPort}`)

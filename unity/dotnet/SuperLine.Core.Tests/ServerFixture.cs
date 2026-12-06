@@ -5,18 +5,21 @@ using System.Threading.Tasks;
 
 namespace SuperLine.Tests;
 
-/// <summary>Starts unity/test-server once for the run, or uses SUPERLINE_TEST_URL when set.</summary>
+/// <summary>Starts unity/test-server once for the run, or uses the ports in SUPERLINE_TEST_PORTS ("port authPort") when set.</summary>
 public sealed class ServerFixture : IAsyncLifetime
 {
     Process process;
     public string Url { get; private set; }
+    /// <summary>The plugin-auth server: WebSocket at <see cref="AuthUrl"/>, `GET /mint?userId=` at <see cref="AuthHttp"/>.</summary>
+    public string AuthUrl { get; private set; }
+    public string AuthHttp { get; private set; }
 
     public async Task InitializeAsync()
     {
-        var given = Environment.GetEnvironmentVariable("SUPERLINE_TEST_URL");
+        var given = Environment.GetEnvironmentVariable("SUPERLINE_TEST_PORTS");
         if (!string.IsNullOrEmpty(given))
         {
-            Url = given;
+            Use(given);
             return;
         }
         var dir = new DirectoryInfo(AppContext.BaseDirectory);
@@ -52,7 +55,15 @@ public sealed class ServerFixture : IAsyncLifetime
         process.BeginErrorReadLine();
         var done = await Task.WhenAny(ready.Task, Task.Delay(60_000));
         if (done != ready.Task) throw new TimeoutException("test server not ready in 60 s:\n" + log);
-        Url = $"ws://127.0.0.1:{await ready.Task}";
+        Use(await ready.Task);
+    }
+
+    void Use(string ports)
+    {
+        var p = ports.Split(' ');
+        Url = $"ws://127.0.0.1:{p[0]}";
+        AuthUrl = $"ws://127.0.0.1:{p[1]}";
+        AuthHttp = $"http://127.0.0.1:{p[1]}";
     }
 
     public Task DisposeAsync()

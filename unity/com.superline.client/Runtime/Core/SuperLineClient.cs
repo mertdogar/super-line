@@ -138,9 +138,14 @@ namespace SuperLine
 
         // ---- requests ----
 
+        /// <summary>
+        /// Call a server request. A C# <c>null</c> input sends no input at all, as a JS client's <c>undefined</c> does, for
+        /// requests whose input is void; pass <c>JValue.CreateNull()</c> to send a JSON <c>null</c>.
+        /// </summary>
         public Task<JToken> Request(string method, object input = null, CallOptions call = null)
         {
-            var frame = new JObject { ["t"] = "req", ["i"] = 0, ["m"] = method, ["d"] = ToToken(input) };
+            var frame = new JObject { ["t"] = "req", ["i"] = 0, ["m"] = method };
+            if (input != null) frame["d"] = ToToken(input);
             return Track(method, frame, call?.TimeoutMs ?? opts.TimeoutMs, call?.Cancellation ?? default);
         }
 

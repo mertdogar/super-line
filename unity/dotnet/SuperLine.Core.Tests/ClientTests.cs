@@ -170,7 +170,7 @@ public sealed class ClientTests : IDisposable
 
         var disconnected = new TaskCompletionSource<bool>();
         c.Disconnected += _ => disconnected.TrySetResult(true);
-        await Within(c.Request("kick", null));
+        await Within(c.Request("kick", JValue.CreateNull()));
         await Within(disconnected.Task);
         var queued = c.Request("echo", "after");
         await Within(reconnected.Task);

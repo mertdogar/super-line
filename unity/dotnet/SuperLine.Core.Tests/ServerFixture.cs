@@ -5,7 +5,7 @@ using System.Threading.Tasks;
 
 namespace SuperLine.Tests;
 
-/// <summary>Starts unity/test-server once for the run, or uses the ports in SUPERLINE_TEST_PORTS ("port authPort") when set.</summary>
+/// <summary>Starts unity/test-server once for the run, or uses the ports in SUPERLINE_TEST_PORTS ("port authPort mpPort") when set.</summary>
 public sealed class ServerFixture : IAsyncLifetime
 {
     Process process;
@@ -13,6 +13,8 @@ public sealed class ServerFixture : IAsyncLifetime
     /// <summary>The plugin-auth server: WebSocket at <see cref="AuthUrl"/>, `GET /mint?userId=` at <see cref="AuthHttp"/>.</summary>
     public string AuthUrl { get; private set; }
     public string AuthHttp { get; private set; }
+    /// <summary>The plugin-multiplayer server: one ticking world in patch frames, plus `kick`.</summary>
+    public string MpUrl { get; private set; }
 
     public async Task InitializeAsync()
     {
@@ -64,6 +66,7 @@ public sealed class ServerFixture : IAsyncLifetime
         Url = $"ws://127.0.0.1:{p[0]}";
         AuthUrl = $"ws://127.0.0.1:{p[1]}";
         AuthHttp = $"http://127.0.0.1:{p[1]}";
+        MpUrl = $"ws://127.0.0.1:{p[2]}";
     }
 
     public Task DisposeAsync()

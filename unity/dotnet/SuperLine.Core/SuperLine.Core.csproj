@@ -9,6 +9,7 @@
   </PropertyGroup>
   <ItemGroup>
     <Compile Include="../../com.superline.client/Runtime/Core/**/*.cs" />
+    <InternalsVisibleTo Include="SuperLine.Core.Tests" />
   </ItemGroup>
   <ItemGroup>
     <PackageReference Include="Newtonsoft.Json" Version="13.0.3" />

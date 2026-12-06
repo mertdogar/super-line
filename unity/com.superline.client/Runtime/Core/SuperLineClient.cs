@@ -541,6 +541,8 @@ namespace SuperLine
             keepaliveTimer = null;
         }
 
+        internal void Post(Action action) => Fire(action, ClientErrorKind.Handler);
+
         void Fire(Action action, ClientErrorKind kind)
         {
             void Safe()

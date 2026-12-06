@@ -230,3 +230,6 @@ Resolved 2026-12-06. A second, lossy way for a [[World (the unit of play)]] and 
 
 ### Acknowledged baseline
 Resolved 2026-12-06. On the [[Fast path]], the newest state a player has confirmed holding. The world describes each next state to that player as a change from it, so a lost state never spoils the ones after it, and players who hold different states each get a change they can apply. Distinct from the one shared baseline a world keeps for the states it sends over the connection, which assumes every player holds the previous one.
+
+### Prediction rules
+Resolved 2026-12-06. A client-side mirror of a [[World (the unit of play)]]'s rules, written for a client that cannot run the world's own code, and used only to guess the state ahead of the server. Never authoritative: the server's world decides, and a prediction that disagrees costs a visible correction, never a wrong state. Optional: a client without them still plays, showing its own player from frames rather than ahead of them.

@@ -91,10 +91,11 @@ function node(opts: Options = allowAll) {
 }
 
 describe('multiplayerContract', () => {
-  it('merges four requests, four events and the mpWorlds collection into the contract', () => {
+  it('merges five requests, four events and the mpWorlds collection into the contract', () => {
     expect(Object.keys(contract.shared?.clientToServer ?? {}).sort()).toEqual([
       'mpClock',
       'mpCommand',
+      'mpFast',
       'mpJoin',
       'mpLeave',
     ])

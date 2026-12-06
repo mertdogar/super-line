@@ -8,7 +8,7 @@ import {
   defineWorld,
   multiplayerContract,
   type ClockReading,
-  type CommandResult,
+  type CommandAnswer,
   type StateFrame,
   type WorldServerStats,
 } from '../src/index.js'
@@ -56,7 +56,7 @@ async function scripted(clockEveryMs?: number, game: typeof field = field) {
   vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout', 'performance'] })
   const loopback = createLoopbackTransport()
   const conns: string[] = []
-  const answers: Array<(r: CommandResult) => void> = []
+  const answers: Array<(r: CommandAnswer) => void> = []
   const clock: { next: ClockReading } = { next: { tick: 0, ms: 0, epoch: 'e1' } }
   const srv = createSuperLineServer(app, {
     transports: [loopback.server],
@@ -72,7 +72,8 @@ async function scripted(clockEveryMs?: number, game: typeof field = field) {
         frame: { world, tick: 0, ms: 0, epoch: 'e1', acks: {}, state: { players: { [conn.id]: { x: 0, y: 0 } } } },
       }),
       mpLeave: () => ({}),
-      mpCommand: () => new Promise<CommandResult>((resolve) => answers.push(resolve)),
+      mpFast: () => ({}),
+      mpCommand: () => new Promise<CommandAnswer>((resolve) => answers.push(resolve)),
       mpClock: () => clock.next,
     },
   })
@@ -100,7 +101,7 @@ async function scripted(clockEveryMs?: number, game: typeof field = field) {
     await vi.advanceTimersByTimeAsync(0)
   }
   const at = (x: number) => ({ players: { [me]: { x, y: 0 } } })
-  const answer = async (r: CommandResult) => {
+  const answer = async (r: CommandAnswer) => {
     answers.shift()!(r)
     await vi.advanceTimersByTimeAsync(0)
   }

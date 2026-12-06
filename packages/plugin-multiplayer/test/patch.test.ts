@@ -265,7 +265,7 @@ function node(o: { tickRate?: number; frames?: 'whole' | 'patch'; stats?: boolea
       transport: loopback.client(),
       role: 'user',
       params: { user },
-      validate: o.stats ? 'off' : 'inbound',
+      validate: 'inbound',
       reconnectBaseMs: 5,
       reconnectMaxMs: 20,
       onValidationError: (e) => {
@@ -291,7 +291,7 @@ function node(o: { tickRate?: number; frames?: 'whole' | 'patch'; stats?: boolea
   const drop = (user: string) => srv.toConn(conns.get(user)!).close()
   const push = (user: string, frame: Record<string, unknown>) =>
     srv.toConn(conns.get(user)!).emit('mp.state', { world: 'w', tick: 0, acks: {}, ...frame } as never)
-  return { kit, srv, connect, serverState, drop, push }
+  return { kit, srv, fragment, connect, serverState, drop, push }
 }
 
 const fake = () => vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout', 'setInterval', 'clearInterval', 'Date'] })
@@ -442,6 +442,24 @@ describe('patch frames over the wire', () => {
     expect(ann.stats().frameBytes).toBe(last.bytes)
     expect((await n.kit.worlds.get('w'))!.stats!.frameBytes).toBe(last.bytes)
   })
+})
+
+describe('server stats', () => {
+  for (const frames of ['whole', 'patch'] as const)
+    it(`ride only in the clock reply, never in a ${frames} frame`, async () => {
+      const n = node({ stats: true, frames, tickRate: 20 })
+      const a = n.connect('ann')
+      const ann = await a.mp.join('w')
+      await ann.send({ type: 'move', dx: 1 })
+      await waitFor(() => a.wire.length >= 3)
+      const schema = n.fragment.fragment.shared.serverToClient['mp.state'].payload['~standard']
+      for (const { d } of a.wire) {
+        expect(d).not.toHaveProperty('stats')
+        expect((await schema.validate(d)).issues).toBeUndefined()
+      }
+      await waitFor(() => ann.stats().server !== undefined)
+      expect(ann.stats().server).toMatchObject({ seated: 1, away: 0 })
+    })
 })
 
 describe('whole frames (the default)', () => {

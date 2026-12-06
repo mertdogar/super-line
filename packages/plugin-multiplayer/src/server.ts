@@ -3,13 +3,16 @@ import { SuperLineError, validateSync } from '@super-line/core'
 import type { ConnDescriptor } from '@super-line/core'
 import type { Conn, PluginContext, ServerCollectionHandle, SuperLinePlugin } from '@super-line/server'
 import { encodedBytes } from './bytes.js'
+import { decodePacket, encode } from './fast.js'
+import type { FastPathServer, FastPathServerLink } from './fast.js'
 import { CommandRejected, WORLDS_COLLECTION } from './index.js'
 import { applyPatch, diff } from './patch.js'
+import type { StatePatch } from './patch.js'
 import { isJson } from './schema.js'
 import type {
   AnyWorld,
   ClockReading,
-  CommandResult,
+  CommandAnswer,
   JoinResult,
   MessageOf,
   MultiplayerSurface,
@@ -23,6 +26,8 @@ import type {
   WorldRow,
   WorldServerStats,
 } from './index.js'
+
+export type { FastPathServer, FastPathServerLink } from './fast.js'
 
 type Awaitable<T> = T | Promise<T>
 
@@ -66,6 +71,16 @@ export interface MultiplayerServerOptions<W extends AnyWorld, Ctx> {
    * the world's own `initialState()`.
    */
   initialState?: (world: string) => Awaitable<StateOf<W>>
+  /**
+   * A second, lossy route to each seat for state frames and fast commands, beside its connection. Used only by a world
+   * with a `tickRate`. Default: none, and nothing changes.
+   */
+  fastPath?: FastPathServer
+  /**
+   * How long a seat on the fast path may go without acknowledging a newer frame before its frames go back to its
+   * connection. Default 1 000.
+   */
+  fastPathFallbackMs?: number
 }
 
 export interface WorldInfo<State> {
@@ -110,6 +125,30 @@ interface Seat {
   profile: unknown
   conn?: Conn
   grace?: ReturnType<typeof setTimeout>
+  fast?: FastSeat
+  /** The next frame to this seat's connection must be whole: it is coming back from the fast path. */
+  whole?: boolean
+}
+
+interface FastSeat {
+  id: number
+  link?: FastPathServerLink
+  opened: number
+  /** Frames go to this seat over the fast path. */
+  on: boolean
+  /** The seat acknowledged a fast frame, so its connection no longer gets frames. */
+  confirmed: boolean
+  /** When a newer frame last arrived at the seat over the fast path, or the fast path was last tried. */
+  heard: number
+  /** The newest frame the seat holds, from either route: what its next fast frame is patched against. */
+  ack?: number
+  /** The newest frame of this run the seat got over the fast path. */
+  seen: number
+  /** The first frame of this run on the fast path: an older ack cannot be trusted as a baseline. */
+  since: number
+  /** Failed tries since the last confirmed run, and when the next may start. */
+  tries: number
+  retryAt: number
 }
 
 interface Clock {
@@ -134,9 +173,10 @@ interface World {
   meter: Meter | undefined
   n: number
   base?: unknown
+  history: Map<number, unknown>
 }
 
-interface Meter extends Omit<WorldServerStats, 'seated' | 'away'> {
+interface Meter extends Omit<WorldServerStats, 'seated' | 'away' | 'fastSeats'> {
   window: { since: number; ticks: number; sum: number; max: number }
 }
 
@@ -145,6 +185,12 @@ type Outbox = Array<{ to: PlayerId | null; message: unknown }>
 const roomOf = (id: string): string => `mp:${id}`
 
 const MAX_CATCH_UP = 5
+
+/** How many recent frames a world keeps to patch a fast seat against. */
+const HISTORY = 64
+
+/** How long a seat's fast path must stand before the seat may replace it with a new one. */
+const MIN_LINK_AGE_MS = 500
 
 const NO_BACKEND =
   'plugin-multiplayer saves each world as a row: pass `collections` to createSuperLineServer, e.g. `memoryCollections()`'
@@ -173,6 +219,9 @@ export function multiplayer<W extends AnyWorld, Ctx = unknown>(
   const sendRate = tickRate ? (game.sendRate ?? Math.min(10, tickRate)) : 0
 
   const period = tickRate ? 1000 / tickRate : 0
+  const fastPath = tickRate ? opts.fastPath : undefined
+  const fallbackMs = opts.fastPathFallbackMs ?? 1_000
+  const tracked = patches || fastPath !== undefined
 
   const context = (): PluginContext => {
     if (!sl) throw new Error('plugin-multiplayer is not mounted on a super-line server')
@@ -190,15 +239,20 @@ export function multiplayer<W extends AnyWorld, Ctx = unknown>(
           frameBytes: 0,
           framesSent: 0,
           saveMs: 0,
+          ...(fastPath ? { fastFallbacks: 0, fastFrameBytes: 0, fastFramesSent: 0, fastFramesTooLarge: 0 } : {}),
           window: { since: Date.now(), ticks: 0, sum: 0, max: 0 },
         }
       : undefined
 
   const statsOf = (w: World, m: Meter): WorldServerStats => {
     let seated = 0
-    for (const seat of w.seats.values()) if (seat.conn) seated++
+    let fastSeats = 0
+    for (const seat of w.seats.values()) {
+      if (seat.conn) seated++
+      if (seat.fast?.confirmed) fastSeats++
+    }
     const { window: _window, ...numbers } = m
-    return { ...numbers, seated, away: w.seats.size - seated }
+    return { ...numbers, seated, away: w.seats.size - seated, ...(fastPath ? { fastSeats } : {}) }
   }
 
   const closeWindow = (m: Meter, now: number): void => {
@@ -216,19 +270,16 @@ export function multiplayer<W extends AnyWorld, Ctx = unknown>(
 
   const dueAt = (c: Clock, n: number): number => c.at + (n - c.tick) * period
 
-  const reading = (w: World): ClockReading => {
-    const r: ClockReading = w.clock
+  const reading = (w: World): ClockReading =>
+    w.clock
       ? { tick: w.tick, ms: Math.round(Date.now() - dueAt(w.clock, w.tick)), epoch: w.clock.epoch }
       : { tick: w.tick }
-    if (w.meter) r.stats = statsOf(w, w.meter)
-    return r
-  }
 
   const frameOf = (w: World, state = w.state): StateFrame<unknown> => ({
     world: w.id,
     ...reading(w),
     acks: { ...w.acks },
-    ...(patches ? { n: w.n } : {}),
+    ...(tracked ? { n: w.n } : {}),
     state,
   })
 
@@ -259,24 +310,111 @@ export function multiplayer<W extends AnyWorld, Ctx = unknown>(
     }
   }
 
+  const advance = (w: World, whole: boolean): StatePatch | null | undefined => {
+    w.n++
+    const patch = whole ? null : diff(w.base, w.state)
+    if (patch === null) w.base = structuredClone(w.state)
+    else if (patch) w.base = applyPatch(w.base, structuredClone(patch))
+    if (fastPath) {
+      w.history.set(w.n, w.base)
+      w.history.delete(w.n - HISTORY)
+    }
+    return patch
+  }
+
+  const fallBack = (w: World, seat: Seat): void => {
+    seat.whole = true
+    if (w.meter) w.meter.fastFallbacks = (w.meter.fastFallbacks ?? 0) + 1
+  }
+
+  /** Frames for the seat leave the fast path: its connection gets them again, whole first if it had stopped. */
+  const stopFast = (w: World, seat: Seat, f: FastSeat, now: number): void => {
+    f.on = false
+    if (f.confirmed) {
+      f.confirmed = false
+      f.tries = 0
+      f.retryAt = 0
+      fallBack(w, seat)
+    } else f.retryAt = now + Math.min(30_000, fallbackMs * 2 ** f.tries++)
+  }
+
+  /**
+   * Send each seat on the fast path this frame, as a patch against the frame it acknowledged or whole. Returns the seats
+   * whose frame is larger than their link carries: their connection gets it whole.
+   */
+  const sendFast = (w: World, whole: boolean): Set<Seat> => {
+    const now = Date.now()
+    const clock = reading(w)
+    const encoded = new Map<number, { data: Uint8Array; whole: boolean }>()
+    const large = new Set<Seat>()
+    let frames = 0
+    let bytes = 0
+    for (const seat of w.seats.values()) {
+      const f = seat.fast
+      if (!f?.on) continue
+      if (now - f.heard > fallbackMs) {
+        stopFast(w, seat, f, now)
+        continue
+      }
+      if (whole) f.ack = undefined
+      const base = f.ack === undefined ? undefined : w.history.get(f.ack)
+      const key = base === undefined ? -1 : f.ack!
+      let out = encoded.get(key)
+      if (!out) {
+        const head = { n: w.n, ...clock, acks: { ...w.acks } }
+        const patch = base === undefined ? null : diff(base, w.base)
+        out =
+          patch === null
+            ? { data: encode({ ...head, state: w.base }), whole: true }
+            : { data: encode({ ...head, base: key, patch: patch ?? {} }), whole: false }
+        encoded.set(key, out)
+      }
+      if (out.whole) f.since = whole ? w.n : Math.min(f.since, w.n)
+      if (out.data.byteLength > (f.link?.maxBytes ?? Infinity)) {
+        large.add(seat)
+        continue
+      }
+      f.link?.send(out.data)
+      frames++
+      bytes += out.data.byteLength
+    }
+    if (w.meter) {
+      w.meter.fastFramesTooLarge = (w.meter.fastFramesTooLarge ?? 0) + large.size
+      w.meter.fastFrameBytes = frames ? bytes / frames : 0
+      w.meter.fastFramesSent = (w.meter.fastFramesSent ?? 0) + frames
+    }
+    return large
+  }
+
   const sendFrame = (w: World, whole = false): void => {
     let frame: StateFrame<unknown> | PatchFrame
-    if (!patches) frame = frameOf(w)
+    if (!tracked) frame = frameOf(w)
     else {
-      w.n++
-      const patch = whole ? null : diff(w.base, w.state)
-      if (patch !== null) {
-        if (patch) w.base = applyPatch(w.base, structuredClone(patch))
-        frame = { world: w.id, ...reading(w), acks: { ...w.acks }, n: w.n, patch: patch ?? {} }
-      } else {
-        w.base = structuredClone(w.state)
-        frame = frameOf(w, w.base)
+      const patch = advance(w, whole)
+      frame =
+        patches && patch !== null
+          ? { world: w.id, ...reading(w), acks: { ...w.acks }, n: w.n, patch: patch ?? {} }
+          : frameOf(w, w.base)
+    }
+    const large = fastPath ? sendFast(w, whole) : undefined
+    const seats = [...w.seats.values()]
+    let sent = true
+    if (!fastPath || !seats.some((seat) => seat.fast?.confirmed || seat.whole))
+      context().room(roomOf(w.id)).broadcast('mp.state', frame)
+    else {
+      sent = false
+      for (const seat of seats) {
+        if (!seat.conn || (seat.fast?.confirmed && !large?.has(seat))) continue
+        context()
+          .toConn(seat.conn.id)
+          .emit('mp.state', seat.whole || large?.has(seat) ? frameOf(w, w.base) : frame)
+        seat.whole = undefined
+        sent = true
       }
     }
-    context().room(roomOf(w.id)).broadcast('mp.state', frame)
     if (!w.meter) return
-    w.meter.frameBytes = encodedBytes(context().serializer.encode({ t: 'evt', e: 'mp.state', d: frame }))
-    w.meter.framesSent++
+    w.meter.frameBytes = sent ? encodedBytes(context().serializer.encode({ t: 'evt', e: 'mp.state', d: frame })) : 0
+    if (sent) w.meter.framesSent++
   }
 
   const write = async (w: World): Promise<void> => {
@@ -350,7 +488,7 @@ export function multiplayer<W extends AnyWorld, Ctx = unknown>(
       if (w.meter) w.meter.ticksDropped += due - MAX_CATCH_UP
     }
     if (w.meter) closeWindow(w.meter, now)
-    if (crossed(before, w.tick, sendRate) || (fresh && patches)) sendFrame(w, fresh)
+    if (crossed(before, w.tick, sendRate) || (fresh && tracked)) sendFrame(w, fresh)
     if (crossed(before, w.tick, 1000 / saveEveryMs)) void save(w)
     arm(w, c)
   }
@@ -370,8 +508,8 @@ export function multiplayer<W extends AnyWorld, Ctx = unknown>(
   }
 
   const joined = (w: World, player: PlayerId): JoinResult<unknown> => {
-    if (patches) sendFrame(w)
-    return { seat: player, tickRate, sendRate, maxPlayers: game.maxPlayers, frame: frameOf(w, patches ? w.base : w.state) }
+    if (tracked) sendFrame(w)
+    return { seat: player, tickRate, sendRate, maxPlayers: game.maxPlayers, frame: frameOf(w, tracked ? w.base : w.state) }
   }
 
   const profileOf = (verdict: true | { profile: unknown }): unknown => {
@@ -385,7 +523,20 @@ export function multiplayer<W extends AnyWorld, Ctx = unknown>(
     }
   }
 
+  const closeFast = (seat: Seat): FastSeat | undefined => {
+    const f = seat.fast
+    seat.fast = undefined
+    f?.link?.close()
+    return f
+  }
+
+  const endFast = (w: World, seat: Seat): void => {
+    if (closeFast(seat)?.confirmed) fallBack(w, seat)
+  }
+
   const away = (w: World, player: PlayerId, seat: Seat): void => {
+    closeFast(seat)
+    seat.whole = undefined
     seat.conn = undefined
     seat.grace = setTimeout(() => vacate(w, player, seat), graceMs)
   }
@@ -408,6 +559,7 @@ export function multiplayer<W extends AnyWorld, Ctx = unknown>(
       updatedAt: row.updatedAt,
       meter: newMeter(),
       n: 0,
+      history: new Map(),
     }
     for (const { player, profile } of row.seats) {
       const seat: Seat = { profile }
@@ -441,6 +593,7 @@ export function multiplayer<W extends AnyWorld, Ctx = unknown>(
   function vacate(w: World, player: PlayerId, seat: Seat): Promise<void> {
     const outbox: Outbox = []
     clearTimeout(seat.grace)
+    closeFast(seat)
     game.onLeave?.(w.state, contextFor(w, outbox, player, seat.profile))
     w.seats.delete(player)
     delete w.acks[player]
@@ -470,6 +623,7 @@ export function multiplayer<W extends AnyWorld, Ctx = unknown>(
     if (seat.conn) {
       context().toConn(seat.conn.id).emit('mp.closed', { world: w.id, reason: 'replaced' })
       room.remove(seat.conn)
+      closeFast(seat)
     }
     clearTimeout(seat.grace)
     seat.grace = undefined
@@ -481,7 +635,7 @@ export function multiplayer<W extends AnyWorld, Ctx = unknown>(
   async function joinAgain(w: World, player: PlayerId, seat: Seat, conn: Conn): Promise<JoinResult<unknown>> {
     if (seat.conn === conn) return joined(w, player)
     await bind(w, player, seat, conn)
-    if (!tickRate && !patches) sendFrame(w)
+    if (!tickRate && !tracked) sendFrame(w)
     return joined(w, player)
   }
 
@@ -516,6 +670,7 @@ export function multiplayer<W extends AnyWorld, Ctx = unknown>(
                 updatedAt: 0,
                 meter: newMeter(),
                 n: 0,
+                history: new Map(),
               }),
             )
           return w
@@ -552,6 +707,101 @@ export function multiplayer<W extends AnyWorld, Ctx = unknown>(
       }
       if (w && bound) sendFrame(w, true)
     }
+  }
+
+  const runCommand = (w: World, player: PlayerId, seat: Seat, seq: number, command: unknown): CommandAnswer => {
+    const outbox: Outbox = []
+    const copy = structuredClone(w.state)
+    let result: CommandAnswer
+    try {
+      game.onCommand(copy, command, contextFor(w, outbox, player, seat.profile))
+      w.state = copy
+      result = { applied: true, tick: w.tick }
+    } catch (error) {
+      if (error instanceof CommandRejected)
+        result = { applied: false, code: error.code, ...(error.reason !== undefined ? { reason: error.reason } : {}) }
+      else {
+        log.error('onCommand threw in world {world}: {error}', { world: w.id, error })
+        result = { applied: false, code: 'INTERNAL' }
+      }
+    }
+    w.acks[player] = Math.max(w.acks[player] ?? 0, seq)
+    if (result.applied) {
+      if (!tickRate) {
+        sendFrame(w)
+        void save(w)
+      }
+      flush(w, outbox)
+    }
+    return result
+  }
+
+  /** A fast command, from a packet or carried ahead of a command on the connection: handled once, in seq order. */
+  const runFast = (w: World, player: PlayerId, seat: Seat, seq: number, command: unknown): void => {
+    if (seq <= (w.acks[player] ?? 0)) return
+    if (game.fast?.(command)) runCommand(w, player, seat, seq, command)
+    else w.acks[player] = seq
+  }
+
+  const onPacket = (w: World, player: PlayerId, seat: Seat, f: FastSeat, data: Uint8Array): void => {
+    const p = decodePacket(data)
+    if (!p || w.deleted || !w.clock || p.epoch !== w.clock.epoch) return
+    const now = Date.now()
+    if (!f.on) {
+      if (now >= f.retryAt)
+        Object.assign(f, { on: true, confirmed: false, ack: undefined, seen: -1, since: Infinity, heard: now })
+    } else {
+      if (p.ack !== undefined && p.ack >= f.since) f.ack = Math.max(f.ack ?? 0, p.ack)
+      if (p.fast !== undefined && p.fast >= f.since && p.fast > f.seen) {
+        f.seen = p.fast
+        f.heard = now
+        if (!f.confirmed) {
+          f.confirmed = true
+          f.tries = 0
+          seat.whole = undefined
+        }
+      }
+    }
+    for (const [seq, raw] of p.commands.sort((a, b) => a[0] - b[0])) {
+      if (seq <= (w.acks[player] ?? 0)) continue
+      let command: unknown
+      try {
+        command = validateSync(game.command, raw)
+      } catch {
+        w.acks[player] = seq
+        continue
+      }
+      runFast(w, player, seat, seq, command)
+    }
+  }
+
+  const openFast = (w: World, player: PlayerId, seat: Seat, conn: Conn, id: number): FastSeat => {
+    const f: FastSeat = {
+      id,
+      opened: Date.now(),
+      on: false,
+      confirmed: false,
+      heard: 0,
+      seen: -1,
+      since: Infinity,
+      tries: 0,
+      retryAt: 0,
+    }
+    seat.fast = f
+    const link = fastPath!.accept(
+      { world: w.id, player, connId: conn.id },
+      {
+        message: (data) => {
+          if (seat.fast === f) onPacket(w, player, seat, f, data)
+        },
+        down: () => {
+          if (seat.fast === f) endFast(w, seat)
+        },
+      },
+    )
+    f.link = link
+    if (seat.fast !== f) link.close()
+    return f
   }
 
   const dropConn = (conn: Conn): void => {
@@ -613,40 +863,44 @@ export function multiplayer<W extends AnyWorld, Ctx = unknown>(
       return {}
     },
     mpCommand: async (
-      { world: id, seq, command }: { world: string; seq: number; command: unknown },
+      {
+        world: id,
+        seq,
+        command,
+        before,
+      }: { world: string; seq: number; command: unknown; before?: [number, unknown][] },
       _ctx: unknown,
       conn: Conn,
-    ): Promise<CommandResult> => {
+    ): Promise<CommandAnswer> => {
       await rebuilt
       const { w, player, seat } = seatedOrThrow(id, conn)
-      const outbox: Outbox = []
-      const copy = structuredClone(w.state)
-      let result: CommandResult
-      try {
-        game.onCommand(copy, command, contextFor(w, outbox, player, seat.profile))
-        w.state = copy
-        result = { applied: true, tick: w.tick }
-      } catch (error) {
-        if (error instanceof CommandRejected)
-          result = { applied: false, code: error.code, ...(error.reason !== undefined ? { reason: error.reason } : {}) }
-        else {
-          log.error('onCommand threw in world {world}: {error}', { world: id, error })
-          result = { applied: false, code: 'INTERNAL' }
-        }
-      }
-      w.acks[player] = Math.max(w.acks[player] ?? 0, seq)
-      if (result.applied) {
-        if (!tickRate) {
-          sendFrame(w)
-          void save(w)
-        }
-        flush(w, outbox)
-      }
-      return result
+      if (fastPath && before)
+        for (const [s, c] of [...before].sort((a, b) => a[0] - b[0])) if (s < seq) runFast(w, player, seat, s, c)
+      return runCommand(w, player, seat, seq, command)
     },
     mpClock: async ({ world: id }: { world: string }, _ctx: unknown, conn: Conn) => {
       await rebuilt
-      return reading(seatedOrThrow(id, conn).w)
+      const { w } = seatedOrThrow(id, conn)
+      return w.meter ? { ...reading(w), stats: statsOf(w, w.meter) } : reading(w)
+    },
+    mpFast: async (
+      { world: id, link, signal }: { world: string; link: number; signal: unknown },
+      _ctx: unknown,
+      conn: Conn,
+    ) => {
+      await rebuilt
+      if (!fastPath) throw new SuperLineError('NO_FAST_PATH', 'This world has no fast path')
+      const { w, player, seat } = seatedOrThrow(id, conn)
+      let f = seat.fast
+      if (f && link < f.id) throw new SuperLineError('CONFLICT', 'A newer fast path is open')
+      if (f?.id !== link) {
+        if (f && Date.now() - f.opened < MIN_LINK_AGE_MS)
+          throw new SuperLineError('CONFLICT', 'The fast path was replaced too recently')
+        endFast(w, seat)
+        f = openFast(w, player, seat, conn, link)
+        if (seat.fast !== f) throw new SuperLineError('UNAVAILABLE', 'The fast path went down while it was opening')
+      }
+      return await f.link!.signal(signal)
     },
   }
 
@@ -678,7 +932,10 @@ export function multiplayer<W extends AnyWorld, Ctx = unknown>(
           disposed = true
           for (const w of worlds.values()) {
             clearTimeout(w.clock?.timer)
-            for (const seat of w.seats.values()) clearTimeout(seat.grace)
+            for (const seat of w.seats.values()) {
+              clearTimeout(seat.grace)
+              closeFast(seat)
+            }
           }
         }
       },
@@ -711,6 +968,7 @@ export function multiplayer<W extends AnyWorld, Ctx = unknown>(
           const room = context().room(roomOf(id))
           for (const seat of w.seats.values()) {
             clearTimeout(seat.grace)
+            closeFast(seat)
             if (!seat.conn) continue
             context().toConn(seat.conn.id).emit('mp.closed', { world: id, reason: 'deleted' })
             room.remove(seat.conn)

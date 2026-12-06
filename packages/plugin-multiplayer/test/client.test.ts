@@ -116,6 +116,7 @@ function scripted(tickRate = 30) {
         }
       },
       mpLeave: () => ({}),
+      mpFast: () => ({}),
       mpCommand: ({ command }) => {
         seen.commands.push(command.dx)
         return { applied: true as const, tick: 0 }
@@ -136,7 +137,7 @@ function scripted(tickRate = 30) {
   cleanups.push(() => client.close())
   const mp = multiplayerClient(client, arenaContract)
   cleanups.push(() => mp.close())
-  const out = { srv, mp, clocks, seen, conns, refuseJoins: false, joinDelayMs: 0 }
+  const out = { srv, client, mp, clocks, seen, conns, refuseJoins: false, joinDelayMs: 0 }
   return out
 }
 
@@ -234,6 +235,35 @@ describe('multiplayerClient — a ticking world', () => {
     await w.leave()
     await vi.advanceTimersByTimeAsync(20_000)
     expect(s.seen.clocks).toHaveLength(4)
+  })
+
+  it('leaves no timer running once the underlying client closes, though the wrapper stays open', async () => {
+    vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout'] })
+    const s = scripted()
+    await s.mp.join('w')
+    await s.client.close()
+    await vi.advanceTimersByTimeAsync(6_000)
+    await vi.runOnlyPendingTimersAsync()
+    const open = vi.getTimerCount()
+    s.mp.close()
+    await vi.runOnlyPendingTimersAsync()
+    expect(open).toBe(vi.getTimerCount())
+    expect(s.seen.clocks).toEqual(['w'])
+  })
+
+  it('resumes the clock pings after a reconnect that outlasted one', async () => {
+    vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout'] })
+    const s = scripted()
+    const w = await s.mp.join('w')
+    await vi.advanceTimersByTimeAsync(4_998)
+    s.srv.toConn(s.conns[0]!).close()
+    await vi.advanceTimersByTimeAsync(100)
+    expect(s.conns).toHaveLength(2)
+    expect(s.seen.joins).toBe(2)
+    expect(s.seen.clocks).toEqual(['w', 'w'])
+    await vi.advanceTimersByTimeAsync(10_000)
+    expect(s.seen.clocks).toHaveLength(4)
+    expect(w.serverTick()).toBeDefined()
   })
 
   it('measures the round trip from clock pings, not from a join that took long on the server', async () => {

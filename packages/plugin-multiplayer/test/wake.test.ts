@@ -7,7 +7,8 @@ import { memoryCollections } from '@super-line/collections-memory'
 import { hibernatingLoopback } from '../../server/test/hibernating-loopback.js'
 import { defineWorld, multiplayerContract, type StateFrame, type WorldRow } from '../src/index.js'
 import { multiplayer } from '../src/server.js'
-import { multiplayerClient } from '../src/client.js'
+import { multiplayerClient, type MultiplayerClientOptions } from '../src/client.js'
+import { lossyFastPath } from './lossy-fast-path.js'
 
 const cleanups: Array<() => unknown> = []
 beforeEach(() => {
@@ -88,7 +89,10 @@ function setup(tickRate?: number, frames?: 'patch') {
     client.on('mp.state', (f) => got.frames.push(f as (typeof got.frames)[number]))
     client.on('mp.closed', (e) => got.closed.push(e.reason))
     client.on('mp.seat', (e) => got.seats.push(`${e.player} ${e.change}`))
-    return Object.assign(client, { got, mp: () => multiplayerClient(client, fragment) })
+    return Object.assign(client, {
+      got,
+      mp: (o?: MultiplayerClientOptions) => multiplayerClient(client, fragment, o),
+    })
   }
 
   const row = () => current.srv.collection('mpWorlds').read('w') as Promise<WorldRow | undefined>
@@ -183,5 +187,17 @@ describe('wake rebuild', () => {
     expect(ann.state).toEqual(saved)
     expect(bob.state).toEqual(saved)
     expect(wire.ann).toEqual(wire.ann.map((_, i) => i + 1))
+  })
+
+  it('in patch mode keeps a client with a fast path in step though frame numbers restart', async () => {
+    const { connect, hibernate, row } = setup(30, 'patch')
+    const ann = await connect('ann').mp({ fastPath: lossyFastPath(3).client() }).join('w')
+    void ann.send({ add: 2 })
+    await vi.advanceTimersByTimeAsync(5_100)
+    await hibernate()
+    void ann.send({ add: 3 })
+    await vi.advanceTimersByTimeAsync(30_000)
+    expect(ann.state).toEqual((await row())!.state)
+    expect(ann.state.n).toBe(5)
   })
 })

@@ -5,7 +5,7 @@ import { createSuperLineServer } from '@super-line/server'
 import { createSuperLineClient } from '@super-line/client'
 import { createLoopbackTransport } from '@super-line/transport-loopback'
 import { defineWorld, multiplayerContract, reject } from '../src/index.js'
-import type { CommandResult, StateFrame } from '../src/index.js'
+import type { CommandAnswer, StateFrame } from '../src/index.js'
 import { Predictor } from '../src/client/predict.js'
 import { multiplayerClient } from '../src/client.js'
 
@@ -236,7 +236,7 @@ async function scriptedField(ackedBefore = 0) {
   vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout', 'performance'] })
   const loopback = createLoopbackTransport()
   const conns: string[] = []
-  const answers: Array<(r: CommandResult) => void> = []
+  const answers: Array<(r: CommandAnswer) => void> = []
   const srv = createSuperLineServer(fieldApp, {
     transports: [loopback.server],
     authenticate: () => ({ role: 'user' as const, ctx: {} }),
@@ -258,7 +258,8 @@ async function scriptedField(ackedBefore = 0) {
         },
       }),
       mpLeave: () => ({}),
-      mpCommand: () => new Promise<CommandResult>((resolve) => answers.push(resolve)),
+      mpFast: () => ({}),
+      mpCommand: () => new Promise<CommandAnswer>((resolve) => answers.push(resolve)),
       mpClock: () => ({ tick: 0, ms: 0, epoch: 'e1' }),
     },
   })
@@ -272,7 +273,7 @@ async function scriptedField(ackedBefore = 0) {
     srv.toConn(conns[0]!).emit('mp.state', { world: 'w', ...f })
     await vi.advanceTimersByTimeAsync(0)
   }
-  const answer = async (r: CommandResult) => {
+  const answer = async (r: CommandAnswer) => {
     answers.shift()!(r)
     await vi.advanceTimersByTimeAsync(0)
   }
@@ -297,7 +298,7 @@ describe('world.predicted and world.at — the handle', () => {
   it('numbers commands on from what the seat had acked, so a frame cannot ack a new client\'s command early', async () => {
     const { world, frame } = await scriptedField(37)
     const me = world.seat
-    void world.send({ v: 2 })
+    world.send({ v: 2 }).catch(() => {})
     await vi.advanceTimersByTimeAsync(40)
     await frame({ tick: 3, ms: 0, epoch: 'e1', acks: { [me]: 37 }, state: { players: { [me]: { x: 0, v: 0 }, bot: { x: 0, v: 0 } } } })
     expect(world.predicted.players[me]?.v).toBe(2)

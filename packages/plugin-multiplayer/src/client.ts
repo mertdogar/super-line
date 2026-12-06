@@ -6,11 +6,15 @@ import type { SuperLineClient } from '@super-line/client'
 import { BufferedInterpolator, Glide } from './client/buffered.js'
 import { localNow, ServerClock } from './client/clock.js'
 import { Predictor } from './client/predict.js'
+import { decodeFrame, encode, encodePacket } from './fast.js'
+import type { FastPathClient, FastPathLink } from './fast.js'
 import { applyPatch } from './patch.js'
+import type { StatePatch } from './patch.js'
 import type {
   AnyWorld,
   ClockReading,
   CommandOf,
+  CommandAnswer,
   CommandResult,
   EntityId,
   EntityOf,
@@ -26,10 +30,20 @@ import type {
 } from './index.js'
 
 export type { WorldServerStats } from './index.js'
+export type { FastPathClient, FastPathLink } from './fast.js'
 
 const log = getLogger(['super-line', 'plugin-multiplayer', 'client'])
 
 type Timer = ReturnType<typeof setTimeout>
+
+/** How many recent states a handle keeps for the server to patch against. */
+const HELD = 64
+/** The most unconfirmed fast commands one packet carries. */
+const PACKET_COMMANDS = 32
+/** The most unconfirmed fast commands a command on the connection carries ahead of itself. */
+const MAX_BEFORE = 64
+/** How long a fast path may take to come up before it is given up. */
+const OPEN_TIMEOUT_MS = 10_000
 
 /** Why a world handle closed: the server's reason, `left` after `leave()`, `disconnected` when a re-join failed. */
 export type WorldCloseReason = WorldClosedReason | 'left' | 'disconnected'
@@ -61,7 +75,10 @@ export interface WorldStats {
   predictionLeadTicks: number
   /** State frames received per second, over about the last second. */
   framesPerSecond: number
-  /** Size of the latest state frame on the wire with the default JSON serializer, bytes. */
+  /**
+   * Size of the latest state frame on the wire, bytes: as the default JSON serializer sends it over the connection, or
+   * as it came on the fast path.
+   */
   frameBytes: number
   /** Time since the latest state frame arrived, ms. */
   msSinceFrame: number
@@ -69,6 +86,8 @@ export interface WorldStats {
   pendingCommands: number
   commandsSent: number
   commandsApplied: number
+  /** Fast commands a frame acknowledged, applied or rejected: the fast path does not say which. */
+  commandsHandled: number
   commandsRejected: number
   /** Commands replaced by a newer `send` before they left. */
   commandsSuperseded: number
@@ -81,6 +100,16 @@ export interface WorldStats {
   correction: number | undefined
   /** The server's numbers from the latest clock reply, when the server runs with `stats: true`. */
   server: WorldServerStats | undefined
+  /** Whether state frames are arriving over the fast path. */
+  fastPath: boolean
+  /** Fast-path frames that never arrived, counted from gaps in the frame numbers. */
+  fastFramesLost: number
+  /** Times the frames went back from the fast path to the connection. */
+  fastFallbacks: number
+  /** Packets that left unconfirmed fast commands for later ones to fit the link's `maxBytes`. */
+  fastPacketsTrimmed: number
+  /** Fast commands sent over the connection because a packet with only them would not fit the link's `maxBytes`. */
+  fastCommandsTooLarge: number
 }
 
 export interface World<W extends AnyWorld> {
@@ -134,13 +163,19 @@ export interface MultiplayerClientOptions {
    * 1000 to refresh the server's numbers in `stats()` about once a second.
    */
   clockEveryMs?: number
+  /**
+   * A second, lossy route to the world for state frames and fast commands, used in a world that ticks when the server
+   * has one too. If it fails the world keeps playing over the connection and it is opened again later.
+   */
+  fastPath?: FastPathClient
 }
 
 interface Dyn {
   mpJoin(i: { world: string }): Promise<JoinResult<unknown>>
   mpLeave(i: { world: string }): Promise<unknown>
-  mpCommand(i: { world: string; seq: number; command: unknown }): Promise<CommandResult>
+  mpCommand(i: { world: string; seq: number; command: unknown; before?: [number, unknown][] }): Promise<CommandAnswer>
   mpClock(i: { world: string }): Promise<ClockReading>
+  mpFast(i: { world: string; link: number; signal: unknown }): Promise<unknown>
   on(event: string, handler: (data: never) => void): () => void
   onReconnect(cb: () => void): () => void
   readonly connected: boolean
@@ -150,6 +185,18 @@ interface Queued {
   command: unknown
   resolve(result: CommandResult): void
   reject(error: unknown): void
+}
+
+interface Link {
+  id: number
+  path?: FastPathLink
+  up: boolean
+}
+
+interface FastCommand {
+  seq: number
+  command: unknown
+  resolve(result: CommandResult): void
 }
 
 interface Handle {
@@ -189,7 +236,9 @@ export function multiplayerClient<C extends Contract, R extends RoleOf<C>, W ext
   const clockEveryMs = opts.clockEveryMs ?? 5_000
   const handles = new Map<string, Handle>()
   const joining = new Map<string, Promise<World<W>>>()
+  const fastPath = opts.fastPath
   let nextSeq = 0
+  let nextLink = 0
   let detached = false
 
   const open = (id: string, first: JoinResult<unknown>): Handle => {
@@ -202,7 +251,7 @@ export function multiplayerClient<C extends Contract, R extends RoleOf<C>, W ext
     let flushTimer: Timer | undefined
     let pingTimer: Timer | undefined
     let pinging = false
-    const count = { sent: 0, applied: 0, rejected: 0, superseded: 0 }
+    const count = { sent: 0, applied: 0, handled: 0, rejected: 0, superseded: 0 }
     let server: WorldServerStats | undefined
     let correction: number | undefined
     let correctFrom: unknown
@@ -212,6 +261,24 @@ export function multiplayerClient<C extends Contract, R extends RoleOf<C>, W ext
     let syncing = 0
     let frameBytes = 0
     const rate = { since: frameAt, frames: 0, perSecond: 0 }
+    let link: Link | undefined
+    let linkTimer: Timer | undefined
+    let retryTimer: Timer | undefined
+    let retries = 0
+    let unsupported = false
+    let fastMode = false
+    let fastAt = 0
+    let fastSeen: number | undefined
+    const fastSent: FastCommand[] = []
+    const viaConn = new Set<number>()
+    const held = new Map<number, unknown>()
+    const fast = { lost: 0, fallbacks: 0, trimmed: 0, tooLarge: 0 }
+
+    const hold = (f: StateFrame<unknown>): void => {
+      if (!fastPath || f.n === undefined) return
+      held.set(f.n, f.state)
+      if (held.size > HELD) held.delete(held.keys().next().value!)
+    }
 
     const emit = (type: string, event: unknown): void => {
       for (const fn of listeners.get(type) ?? []) {
@@ -230,6 +297,7 @@ export function multiplayerClient<C extends Contract, R extends RoleOf<C>, W ext
       nextSeq = Math.max(nextSeq, j.frame.acks[j.seat] ?? 0)
       clock.reading(j.frame.tick, j.tickRate, j.frame.ms, j.frame.epoch, now)
       buffer.update(j.frame.state, j.frame.tick, now)
+      hold(j.frame)
     }
 
     const dispatch = (command: unknown): Promise<CommandResult> => {
@@ -238,8 +306,19 @@ export function multiplayerClient<C extends Contract, R extends RoleOf<C>, W ext
       const seq = ++nextSeq
       predictor.sent(seq, command)
       count.sent++
-      return dyn.mpCommand({ world: id, seq, command }).then(
+      if (fastMode && link?.up && fastSent.length < MAX_BEFORE && game.fast?.(command)) {
+        if (fits(seq, command))
+          return new Promise<CommandResult>((resolve) => {
+            fastSent.push({ seq, command, resolve })
+            sendPacket()
+          })
+        fast.tooLarge++
+      }
+      viaConn.add(seq)
+      const before = fastSent.slice(0, MAX_BEFORE).map((c): [number, unknown] => [c.seq, c.command])
+      return dyn.mpCommand({ world: id, seq, command, ...(before.length ? { before } : {}) }).then(
         (result) => {
+          viaConn.delete(seq)
           if (result.applied) {
             count.applied++
             predictor.applied(seq, result.tick)
@@ -251,10 +330,158 @@ export function multiplayerClient<C extends Contract, R extends RoleOf<C>, W ext
           return result
         },
         (error: unknown) => {
+          viaConn.delete(seq)
           predictor.settle(seq)
           throw error
         },
       )
+    }
+
+    /** Whether a packet carrying only this command fits the link, whatever frame numbers it carries. */
+    const fits = (seq: number, command: unknown): boolean => {
+      const max = link?.path?.maxBytes
+      if (max === undefined) return true
+      const most = Number.MAX_SAFE_INTEGER
+      return encode({ epoch: latest.epoch!, ack: most, fast: most, commands: [[seq, command]] }).byteLength <= max
+    }
+
+    /** The epoch, the newest frame held, and the unconfirmed fast commands up to a command still on the connection. */
+    const sendPacket = (): void => {
+      const path = link?.path
+      if (!link?.up || !path || latest.epoch === undefined) return
+      let limit = Number.POSITIVE_INFINITY
+      for (const seq of viaConn) limit = Math.min(limit, seq)
+      const commands: [number, unknown][] = []
+      for (const c of fastSent) {
+        if (c.seq > limit || commands.length === PACKET_COMMANDS) break
+        commands.push([c.seq, c.command])
+      }
+      const ack = latest.n !== undefined && held.has(latest.n) ? { ack: latest.n } : {}
+      const seen = fastSeen !== undefined ? { fast: fastSeen } : {}
+      const packet = encodePacket({ epoch: latest.epoch, ...ack, ...seen, commands }, path.maxBytes)
+      if (!packet) return
+      if (packet.commands < commands.length) fast.trimmed++
+      path.send(packet.data)
+    }
+
+    const pulse = (): void => {
+      linkTimer = setTimeout(pulse, 1000 / joined.sendRate)
+      if (localNow() - frameAt > Math.max(2_000, 3_000 / joined.sendRate)) return dropLink(true)
+      sendPacket()
+    }
+
+    const giveUp = (): void => {
+      for (const c of fastSent.splice(0)) {
+        predictor.settle(c.seq)
+        c.resolve({ applied: false, code: 'UNCONFIRMED' })
+      }
+    }
+
+    const leaveFast = (): void => {
+      if (!fastMode) return
+      fastMode = false
+      fast.fallbacks++
+      giveUp()
+    }
+
+    const dropLink = (retry: boolean): void => {
+      const l = link
+      if (!l) return
+      link = undefined
+      fastSeen = undefined
+      clearTimeout(linkTimer)
+      linkTimer = undefined
+      l.path?.close()
+      leaveFast()
+      if (retry && !closed && !unsupported) retryTimer = setTimeout(openFast, Math.min(30_000, 1_000 * 2 ** retries++))
+    }
+
+    const openFast = (): void => {
+      retryTimer = undefined
+      if (!fastPath || closed || unsupported || link || !(joined.tickRate > 0) || !dyn.connected) return
+      const l: Link = { id: ++nextLink, up: false }
+      link = l
+      linkTimer = setTimeout(() => dropLink(true), OPEN_TIMEOUT_MS)
+      const signal = (payload: unknown): Promise<unknown> =>
+        dyn.mpFast({ world: id, link: l.id, signal: payload }).catch((error: unknown) => {
+          if (failedWith(error, 'NO_FAST_PATH')) unsupported = true
+          throw error
+        })
+      let path: FastPathLink
+      try {
+        path = fastPath.open(signal, {
+          up: () => {
+            if (link !== l || l.up) return
+            l.up = true
+            clearTimeout(linkTimer)
+            pulse()
+          },
+          message: (data) => {
+            if (link === l) fastFrame(data)
+          },
+          down: () => {
+            if (link === l) dropLink(true)
+          },
+        })
+      } catch (error) {
+        log.warn('opening the fast path of world {world} failed: {error}', { world: id, error })
+        return dropLink(true)
+      }
+      if (link === l) l.path = path
+      else path.close()
+    }
+
+    const fastFrame = (data: Uint8Array): void => {
+      if (closed || syncing) return
+      const r = decodeFrame(data)
+      if (!r) return
+      fastSeen = Math.max(fastSeen ?? 0, r.n)
+      if (latest.n !== undefined && r.n <= latest.n) return
+      const { base, patch, state, ...head } = r as typeof r & { base?: number; patch?: StatePatch; state?: unknown }
+      let next = state
+      if (patch) {
+        const from = held.get(base!)
+        if (from === undefined) return
+        next = applyPatch(from, patch)
+      }
+      if (fastMode && latest.n !== undefined) fast.lost += r.n - latest.n - 1
+      fastMode = true
+      fastAt = localNow()
+      retries = 0
+      const f: StateFrame<unknown> = { world: id, ...head, state: next }
+      wire = sized = f
+      frameBytes = data.byteLength
+      accept(f)
+    }
+
+    const accept = (f: StateFrame<unknown>): void => {
+      const now = localNow()
+      const made = predictor.made
+      correctFrom = game.entity && joined.tickRate > 0 && made && made.base === latest.state ? made.state : undefined
+      if (f.epoch !== latest.epoch) held.clear()
+      latest = f
+      hold(f)
+      if (f.epoch !== clock.epoch) clock.reading(f.tick, joined.tickRate, f.ms, f.epoch, now)
+      const acked = f.acks[joined.seat]
+      if (acked !== undefined && fastSent.length) {
+        const tick = f.tick - Math.max(1, Math.round((joined.tickRate / joined.sendRate + 1) / 2))
+        while (fastSent.length && fastSent[0]!.seq <= acked) {
+          const c = fastSent.shift()!
+          predictor.applied(c.seq, tick)
+          count.handled++
+          c.resolve({ handled: true, tick })
+        }
+      }
+      predictor.shown(acked)
+      buffer.update(f.state, f.tick, now)
+      frameAt = now
+      rate.frames++
+      if (now - rate.since >= 1000) {
+        rate.perSecond = (rate.frames * 1000) / (now - rate.since)
+        rate.since = now
+        rate.frames = 0
+      }
+      emit('frame', f)
     }
 
     /**
@@ -280,7 +507,7 @@ export function multiplayerClient<C extends Contract, R extends RoleOf<C>, W ext
     }
 
     const ping = (): void => {
-      pingTimer = setTimeout(ping, clockEveryMs)
+      pingTimer = dyn.connected ? setTimeout(ping, clockEveryMs) : undefined
       if (pinging || !dyn.connected) return
       pinging = true
       const sent = localNow()
@@ -370,10 +597,16 @@ export function multiplayerClient<C extends Contract, R extends RoleOf<C>, W ext
           pendingCommands: predictor.pendingCount,
           commandsSent: count.sent,
           commandsApplied: count.applied,
+          commandsHandled: count.handled,
           commandsRejected: count.rejected,
           commandsSuperseded: count.superseded,
           correction,
           server,
+          fastPath: fastMode,
+          fastFramesLost: fast.lost,
+          fastFallbacks: fast.fallbacks,
+          fastPacketsTrimmed: fast.trimmed,
+          fastCommandsTooLarge: fast.tooLarge,
         }
       },
       send(command) {
@@ -411,6 +644,7 @@ export function multiplayerClient<C extends Contract, R extends RoleOf<C>, W ext
           if (closed) return
           adopt(j)
           emit('frame', latest)
+          openFast()
         },
         (error: unknown) => {
           syncing--
@@ -432,28 +666,27 @@ export function multiplayerClient<C extends Contract, R extends RoleOf<C>, W ext
           if (received.n !== latest.n! + 1) return sync()
           const { patch, ...rest } = received
           f = { ...rest, state: applyPatch(latest.state, patch) }
-        } else f = received
+        } else if (
+          fastPath &&
+          received.n !== undefined &&
+          received.epoch === latest.epoch &&
+          received.n <= (latest.n ?? -1)
+        )
+          return
+        else f = received
         wire = received
-        const now = localNow()
-        const made = predictor.made
-        correctFrom = game.entity && joined.tickRate > 0 && made && made.base === latest.state ? made.state : undefined
-        latest = f
-        if (f.epoch !== clock.epoch) clock.reading(f.tick, joined.tickRate, f.ms, f.epoch, now)
-        predictor.shown(f.acks[joined.seat])
-        buffer.update(f.state, f.tick, now)
-        frameAt = now
-        rate.frames++
-        if (now - rate.since >= 1000) {
-          rate.perSecond = (rate.frames * 1000) / (now - rate.since)
-          rate.since = now
-          rate.frames = 0
-        }
-        emit('frame', f)
+        accept(f)
+        if (localNow() - fastAt > 3_000 / joined.sendRate) leaveFast()
       },
       rejoin() {
         if (closed) return
         clock.reset()
+        if (pingTimer === undefined && joined.tickRate > 0) ping()
         predictor.reconnected()
+        dropLink(false)
+        clearTimeout(retryTimer)
+        retries = 0
+        held.clear()
         sync()
       },
       close(reason, detail) {
@@ -463,6 +696,8 @@ export function multiplayerClient<C extends Contract, R extends RoleOf<C>, W ext
         clearTimeout(flushTimer)
         clearTimeout(pingTimer)
         flushTimer = pingTimer = undefined
+        dropLink(false)
+        clearTimeout(retryTimer)
         const q = queued
         queued = undefined
         q?.reject(new SuperLineError('NOT_SEATED', `Not seated in world '${id}'`))
@@ -480,6 +715,7 @@ export function multiplayerClient<C extends Contract, R extends RoleOf<C>, W ext
 
     adopt(first)
     if (first.tickRate > 0) ping()
+    openFast()
     return handle
   }
 

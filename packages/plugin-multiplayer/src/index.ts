@@ -5,6 +5,7 @@ import type { StatePatch } from './patch.js'
 import { hostSchema, isJson } from './schema.js'
 
 export type { ArrayPatch, StatePatch } from './patch.js'
+export type { FastPathClient, FastPathLink, FastPathServer, FastPathServerLink } from './fast.js'
 
 export type PlayerId = string
 export type EntityId = string
@@ -54,6 +55,11 @@ export interface WorldDefinition<S extends Schema, C extends Schema, M extends S
   onLeave?(state: InferOut<S>, ctx: PlayerContext<InferOut<M>, InferOut<P>>): void
   onCommand(state: InferOut<S>, command: InferOut<C>, ctx: PlayerContext<InferOut<M>, InferOut<P>>): void
   onTick?(state: InferOut<S>, ctx: TickContext<InferOut<M>>): void
+  /**
+   * Whether a command may travel on the fast path, when both halves have one. A fast command is resent until a frame
+   * acknowledges it, handled once, and never answered: a rejection is not reported. Default: no command is fast.
+   */
+  fast?(command: InferOut<C>): boolean
   predict?(state: InferOut<S>, ctx: TickContext<InferOut<M>>): void
   entity?(state: InferOut<S>, id: EntityId): E | undefined
   lerp?(from: E, to: E, alpha: number): E
@@ -88,7 +94,18 @@ export function defineWorld<
   return world
 }
 
-export type CommandResult = { applied: true; tick: number } | { applied: false; code: string; reason?: string }
+/**
+ * What became of a command. `applied: true` and `applied: false` are the world's answer, sent back over the connection.
+ * `handled: true` settles a fast command: a frame showed the world consumed it, but not whether it applied or rejected
+ * it. Narrow on `applied` or `handled`; each variant leaves the other key undefined.
+ */
+export type CommandResult =
+  | { applied: true; tick: number; handled?: undefined }
+  | { applied: false; code: string; reason?: string; handled?: undefined }
+  | { handled: true; tick: number; applied?: undefined }
+
+/** The world's answer to a command sent over the connection. */
+export type CommandAnswer = Exclude<CommandResult, { handled: true }>
 
 export interface StateFrame<State> {
   world: string
@@ -116,9 +133,9 @@ export interface WorldServerStats {
   ticksPerSecond: number
   /** Catch-up ticks skipped since the world loaded, because the loop fell more than 5 ticks behind. */
   ticksDropped: number
-  /** Encoded size of the latest state frame, bytes. */
+  /** Encoded size of the state frame the latest send put on connections, bytes (0 if it put none there). */
   frameBytes: number
-  /** State frames sent since the world loaded. */
+  /** State frames sent over connections since the world loaded: one per send, however many connections got it. */
   framesSent: number
   /** Seats held by a connection. */
   seated: number
@@ -126,6 +143,19 @@ export interface WorldServerStats {
   away: number
   /** Duration of the latest save, ms. */
   saveMs: number
+  /** Seats whose frames go over the fast path, when the kit has one. */
+  fastSeats?: number
+  /** Times a seat's frames went back from the fast path to its connection, when the kit has one. */
+  fastFallbacks?: number
+  /** Mean size of the fast-path frames of the latest send, bytes (0 if it sent none), when the kit has a fast path. */
+  fastFrameBytes?: number
+  /** Fast-path frames sent since the world loaded, one per seat per send, when the kit has a fast path. */
+  fastFramesSent?: number
+  /**
+   * Fast-path frames larger than the seat's link carries, since the world loaded, when the kit has a fast path. Each
+   * went to that seat's connection whole instead.
+   */
+  fastFramesTooLarge?: number
 }
 
 export interface ClockReading {
@@ -161,12 +191,13 @@ export interface MultiplayerSurface<W extends AnyWorld> {
     mpLeave: { input: Schema<{ world: string }>; output: Schema<Record<string, never>> }
     mpCommand: {
       input: Schema<
-        { world: string; seq: number; command: InferIn<W['command']> },
-        { world: string; seq: number; command: InferOut<W['command']> }
+        { world: string; seq: number; command: InferIn<W['command']>; before?: [number, InferIn<W['command']>][] },
+        { world: string; seq: number; command: InferOut<W['command']>; before?: [number, InferOut<W['command']>][] }
       >
-      output: Schema<CommandResult>
+      output: Schema<CommandAnswer>
     }
     mpClock: { input: Schema<{ world: string }>; output: Schema<ClockReading> }
+    mpFast: { input: Schema<{ world: string; link: number; signal: unknown }>; output: Schema<unknown> }
   }
   serverToClient: {
     'mp.state': { payload: Schema<StateFrame<StateOf<W>> | PatchFrame> }
@@ -211,6 +242,7 @@ const surfaceOf = (world: AnyWorld) => {
     acks: z.record(player, z.number().int().min(0)),
   }
   const count = z.number().int().min(0)
+  const seq = z.number().int().positive().max(Number.MAX_SAFE_INTEGER)
   const frame = z.strictObject({ ...head, n: count.optional(), state: hostSchema(world.state) })
   const rate = z.number().min(0)
   const n = z.number().min(0)
@@ -225,6 +257,11 @@ const surfaceOf = (world: AnyWorld) => {
     seated: n,
     away: n,
     saveMs: n,
+    fastSeats: n.optional(),
+    fastFallbacks: n.optional(),
+    fastFrameBytes: n.optional(),
+    fastFramesSent: n.optional(),
+    fastFramesTooLarge: n.optional(),
   })
   return {
     clientToServer: {
@@ -236,8 +273,9 @@ const surfaceOf = (world: AnyWorld) => {
       mpCommand: {
         input: z.strictObject({
           world: worldId,
-          seq: z.number().int().positive().max(Number.MAX_SAFE_INTEGER),
+          seq,
           command: hostSchema(world.command),
+          before: z.array(z.tuple([seq, hostSchema(world.command)])).max(64).optional(),
         }),
         output: z.union([
           z.strictObject({ applied: z.literal(true), tick }),
@@ -247,6 +285,14 @@ const surfaceOf = (world: AnyWorld) => {
       mpClock: {
         input: z.strictObject({ world: worldId }),
         output: z.strictObject({ tick, ms: z.number().optional(), epoch: z.string().optional(), stats: stats.optional() }),
+      },
+      mpFast: {
+        input: z.strictObject({
+          world: worldId,
+          link: z.number().int().positive().max(Number.MAX_SAFE_INTEGER),
+          signal: z.unknown(),
+        }),
+        output: z.unknown(),
       },
     },
     serverToClient: {

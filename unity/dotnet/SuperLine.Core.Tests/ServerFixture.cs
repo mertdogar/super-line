@@ -5,7 +5,7 @@ using System.Threading.Tasks;
 
 namespace SuperLine.Tests;
 
-/// <summary>Starts unity/test-server once for the run, or uses the ports in SUPERLINE_TEST_PORTS ("port authPort mpPort") when set.</summary>
+/// <summary>Starts unity/test-server once for the run, or uses the ports in SUPERLINE_TEST_PORTS ("port authPort mpPort fastPort relayPort") when set.</summary>
 public sealed class ServerFixture : IAsyncLifetime
 {
     Process process;
@@ -15,6 +15,9 @@ public sealed class ServerFixture : IAsyncLifetime
     public string AuthHttp { get; private set; }
     /// <summary>The plugin-multiplayer server: one ticking world in patch frames, plus `kick`.</summary>
     public string MpUrl { get; private set; }
+    /// <summary>A world with a fast path whose links are binary WebSockets at <see cref="RelayUrl"/>.</summary>
+    public string FastUrl { get; private set; }
+    public string RelayUrl { get; private set; }
 
     public async Task InitializeAsync()
     {
@@ -67,6 +70,8 @@ public sealed class ServerFixture : IAsyncLifetime
         AuthUrl = $"ws://127.0.0.1:{p[1]}";
         AuthHttp = $"http://127.0.0.1:{p[1]}";
         MpUrl = $"ws://127.0.0.1:{p[2]}";
+        FastUrl = $"ws://127.0.0.1:{p[3]}";
+        RelayUrl = $"ws://127.0.0.1:{p[4]}";
     }
 
     public Task DisposeAsync()

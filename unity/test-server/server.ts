@@ -1,7 +1,8 @@
-// The real TS server the C# client is tested against (`pnpm test:unity`). Prints `READY <port> <authPort> <mpPort>` once listening.
+// The real TS server the C# client is tested against (`pnpm test:unity`). Prints `READY <port> <authPort> <mpPort> <fastPort> <relayPort>` once listening.
 // Each test connects with its own `user` param, so tests never share server-side state.
 
 import { createServer } from 'node:http'
+import { WebSocketServer, type WebSocket } from 'ws'
 import * as z from 'zod'
 import { SuperLineError, defineContract } from '@super-line/core'
 import { createSuperLineServer } from '@super-line/server'
@@ -11,6 +12,7 @@ import { authContract } from '@super-line/plugin-auth'
 import { auth } from '@super-line/plugin-auth/server'
 import { defineWorld, multiplayerContract, reject } from '@super-line/plugin-multiplayer'
 import { multiplayer } from '@super-line/plugin-multiplayer/server'
+import type { FastPathServer } from '@super-line/plugin-multiplayer'
 
 const contract = defineContract({
   shared: {
@@ -177,7 +179,123 @@ mpSrv.implement({
   },
 })
 
-await Promise.all([srv.ready, authSrv.ready, mpSrv.ready])
+// A fourth server: a world with a fast path. The path is a binary WebSocket per link on its own port (`/?token=`), a
+// stand-in for a datagram channel; the C# provider makes it lossy. Signaling: `{ step: 'offer', token }` binds the
+// socket that connected with that token, `{ step: 'done' }` confirms. `cut` closes a player's live path, `handled`
+// lists the command ids the world ran for real, `downMaxBytes` caps what the server may send on a path.
+const fastArena = defineWorld({
+  state: z.object({ players: z.record(z.string(), z.object({ x: z.number() })), shots: z.number() }),
+  command: z.discriminatedUnion('type', [
+    z.object({ type: z.literal('move'), dx: z.number(), id: z.number() }),
+    z.object({ type: z.literal('fire') }),
+  ]),
+  tickRate: 20,
+  sendRate: 20,
+  maxPlayers: 8,
+  initialState: () => ({ players: {}, shots: 0 }),
+  fast: (command) => command.type !== 'fire',
+  onJoin(state, { player }) {
+    state.players[player] = { x: 0 }
+  },
+  onLeave(state, { player }) {
+    delete state.players[player]
+  },
+  onCommand(state, command, { player, predicting }) {
+    if (command.type === 'fire') {
+      state.shots++
+      return
+    }
+    if (!predicting) (handled[player] ??= []).push(command.id)
+    state.players[player]!.x += command.dx
+  },
+})
+const handled: Record<string, number[]> = {}
+const sockets = new Map<string, WebSocket>()
+const live = new Map<string, { close(): void }>()
+let downMaxBytes: number | undefined
+const relayHttp = createServer()
+new WebSocketServer({ server: relayHttp }).on('connection', (socket, req) => {
+  const token = new URL(req.url ?? '/', 'http://localhost').searchParams.get('token') ?? ''
+  sockets.set(token, socket)
+  socket.on('close', () => sockets.delete(token))
+})
+const relay: FastPathServer = {
+  accept(seat, on) {
+    let socket: WebSocket | undefined
+    let down = false
+    const fail = () => {
+      if (down) return
+      down = true
+      on.down()
+    }
+    const link = {
+      async signal(payload: unknown) {
+        const { step, token } = payload as { step: string; token: string }
+        if (step === 'offer') {
+          socket = sockets.get(token)
+          if (!socket) throw new Error('unknown token')
+          socket.on('message', (data: Buffer) => on.message(new Uint8Array(data)))
+          socket.on('close', fail)
+          live.set(seat.player, link)
+          return { step: 'answer' }
+        }
+        if (step === 'done' && socket) return { step: 'ready' }
+        throw new Error(`unexpected signal ${step}`)
+      },
+      get maxBytes() {
+        return downMaxBytes
+      },
+      send(data: Uint8Array) {
+        if (socket?.readyState === socket?.OPEN) socket?.send(data, { binary: true })
+      },
+      close() {
+        down = true
+        if (live.get(seat.player) === link) live.delete(seat.player)
+        socket?.close()
+      },
+    }
+    return link
+  },
+}
+const fastFragment = multiplayerContract(fastArena)
+const fastApp = defineContract({
+  roles: {
+    user: {
+      clientToServer: {
+        cut: { input: z.null(), output: z.boolean() },
+        handled: { input: z.null(), output: z.array(z.number()) },
+        downMaxBytes: { input: z.object({ bytes: z.number().nullable() }), output: z.null() },
+      },
+    },
+  },
+  plugins: [fastFragment],
+})
+const fastKit = multiplayer({ world: fastArena, onlyWorld: null, authorize: () => true, stats: true, fastPath: relay })
+const fastHttp = createServer()
+const fastSrv = createSuperLineServer(fastApp, {
+  transports: [webSocketServerTransport({ server: fastHttp })],
+  collections: memoryCollections(),
+  authenticate: (h) => ({ role: 'user' as const, ctx: { user: h.query.user ?? 'anon' } }),
+  identify: (conn) => (conn.ctx as { user: string }).user,
+  plugins: [fastKit.plugin],
+})
+const userOf = (ctx: unknown) => (ctx as { user: string }).user
+fastSrv.implement({
+  user: {
+    cut: (_input, ctx) => {
+      const link = live.get(userOf(ctx))
+      link?.close()
+      return link !== undefined
+    },
+    handled: (_input, ctx) => handled[userOf(ctx)] ?? [],
+    downMaxBytes: ({ bytes }) => {
+      downMaxBytes = bytes ?? undefined
+      return null
+    },
+  },
+})
+
+await Promise.all([srv.ready, authSrv.ready, mpSrv.ready, fastSrv.ready])
 const listen = (server: ReturnType<typeof createServer>, port: number): Promise<number> =>
   new Promise((resolve) =>
     server.listen(port, () => {
@@ -188,4 +306,6 @@ const listen = (server: ReturnType<typeof createServer>, port: number): Promise<
 const port = await listen(http, Number(process.env.PORT ?? 0))
 const authPort = await listen(authHttp, Number(process.env.AUTH_PORT ?? 0))
 const mpPort = await listen(mpHttp, Number(process.env.MP_PORT ?? 0))
-console.log(`READY ${port} ${authPort} ${mpPort}`)
+const fastPort = await listen(fastHttp, 0)
+const relayPort = await listen(relayHttp, 0)
+console.log(`READY ${port} ${authPort} ${mpPort} ${fastPort} ${relayPort}`)

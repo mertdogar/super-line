@@ -13,9 +13,11 @@
     "@super-line/plugin-multiplayer": "workspace:*",
     "@super-line/server": "workspace:*",
     "@super-line/transport-websocket": "workspace:*",
-    "zod": "^4.2.0"
+    "zod": "^4.2.0",
+    "ws": "^8.18.0"
   },
   "devDependencies": {
-    "tsx": "^4.22.4"
+    "tsx": "^4.22.4",
+    "@types/ws": "^8.5.13"
   }
 }

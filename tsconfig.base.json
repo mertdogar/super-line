@@ -38,6 +38,8 @@
       "@super-line/plugin-multiplayer": ["./packages/plugin-multiplayer/src/index.ts"],
       "@super-line/plugin-multiplayer/server": ["./packages/plugin-multiplayer/src/server.ts"],
       "@super-line/plugin-multiplayer/client": ["./packages/plugin-multiplayer/src/client.ts"],
+      "@super-line/multiplayer-cloudflare": ["./packages/multiplayer-cloudflare/src/index.ts"],
+      "@super-line/multiplayer-cloudflare/client": ["./packages/multiplayer-cloudflare/src/client.ts"],
       "@super-line/plugin-queue": ["./packages/plugin-queue/src/index.ts"],
       "@super-line/plugin-devtools": ["./packages/plugin-devtools/src/index.ts"],
       "@super-line/collections-memory": ["./packages/collections-memory/src/index.ts"],

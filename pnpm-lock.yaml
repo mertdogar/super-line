@@ -756,6 +756,61 @@ importers:
         specifier: ^4.151.0
         version: 4.151.0(@cloudflare/workers-types@5.20261013.1)(@types/node@22.19.21)
 
+  examples/game-arena-fast:
+    dependencies:
+      '@super-line/client':
+        specifier: workspace:*
+        version: link:../../packages/client
+      '@super-line/collections-memory':
+        specifier: workspace:*
+        version: link:../../packages/collections-memory
+      '@super-line/core':
+        specifier: workspace:*
+        version: link:../../packages/core
+      '@super-line/multiplayer-cloudflare':
+        specifier: workspace:*
+        version: link:../../packages/multiplayer-cloudflare
+      '@super-line/plugin-auth':
+        specifier: workspace:*
+        version: link:../../packages/plugin-auth
+      '@super-line/plugin-multiplayer':
+        specifier: workspace:*
+        version: link:../../packages/plugin-multiplayer
+      '@super-line/server':
+        specifier: workspace:*
+        version: link:../../packages/server
+      '@super-line/transport-websocket':
+        specifier: workspace:*
+        version: link:../../packages/transport-websocket
+      node-datachannel:
+        specifier: 0.32.3
+        version: 0.32.3
+      playcanvas:
+        specifier: 2.24.3
+        version: 2.24.3
+      zod:
+        specifier: ^4.2.0
+        version: 4.6.5
+    devDependencies:
+      '@cloudflare/workers-types':
+        specifier: ^5.20261013.1
+        version: 5.20261013.1
+      esbuild:
+        specifier: ^0.25.12
+        version: 0.25.12
+      tsx:
+        specifier: ^4.22.4
+        version: 4.22.4
+      typescript:
+        specifier: ^5.7.2
+        version: 5.9.3
+      vite:
+        specifier: ^6.0.7
+        version: 6.4.3(@types/node@22.19.21)(jiti@2.7.0)(lightningcss@1.32.0)(terser@5.48.0)(tsx@4.22.4)(yaml@2.9.0)
+      wrangler:
+        specifier: ^4.151.0
+        version: 4.151.0(@cloudflare/workers-types@5.20261013.1)(@types/node@22.19.21)
+
   examples/hono:
     dependencies:
       '@hono/node-server':
@@ -2165,6 +2220,37 @@ importers:
         specifier: ^6.0.7
         version: 6.4.3(@types/node@22.19.21)(jiti@2.7.0)(lightningcss@1.32.0)(terser@5.48.0)(tsx@4.22.4)(yaml@2.9.0)
 
+  packages/multiplayer-cloudflare:
+    dependencies:
+      '@logtape/logtape':
+        specifier: ^2.2.4
+        version: 2.2.4
+    devDependencies:
+      '@super-line/client':
+        specifier: workspace:^
+        version: link:../client
+      '@super-line/collections-memory':
+        specifier: workspace:*
+        version: link:../collections-memory
+      '@super-line/core':
+        specifier: workspace:^
+        version: link:../core
+      '@super-line/plugin-multiplayer':
+        specifier: workspace:^
+        version: link:../plugin-multiplayer
+      '@super-line/server':
+        specifier: workspace:^
+        version: link:../server
+      '@super-line/transport-loopback':
+        specifier: workspace:*
+        version: link:../transport-loopback
+      node-datachannel:
+        specifier: 0.32.3
+        version: 0.32.3
+      zod:
+        specifier: ^4.2.0
+        version: 4.6.5
+
   packages/plugin-auth:
     dependencies:
       '@logtape/logtape':
@@ -3038,9 +3124,11 @@ packages:
 
   '@chainsafe/libp2p-noise@17.0.0':
     resolution: {integrity: sha512-vwrmY2Y+L1xYhIDiEpl61KHxwrLCZoXzTpwhyk34u+3+6zCAZPL3GxH3i2cs+u5IYNoyLptORdH17RKFXy7upA==}
+    deprecated: Replaced by @libp2p/noise
 
   '@chainsafe/libp2p-yamux@8.0.1':
     resolution: {integrity: sha512-pJsqmUg1cZRJZn/luAtQaq0uLcVfExo51Rg7iRtAEceNYtsKUi/exfegnvTBzTnF1CGmTzVEV3MCLsRhqiNyoA==}
+    deprecated: Replaced by @libp2p/yamux
 
   '@chainsafe/netmask@2.0.0':
     resolution: {integrity: sha512-I3Z+6SWUoaljh3TBzCnCxjlUyN8tA+NAk5L6m9IxvCf1BENQTePzPMis97CoN/iMW1St3WN+AWCCRp+TTBRiDg==}

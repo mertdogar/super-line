@@ -1,0 +1,14 @@
+{
+  "name": "SuperLine.Unity",
+  "rootNamespace": "SuperLine.Unity",
+  "references": ["SuperLine.Core", "Unity.WebRTC"],
+  "includePlatforms": [],
+  "excludePlatforms": [],
+  "allowUnsafeCode": false,
+  "overrideReferences": true,
+  "precompiledReferences": ["Newtonsoft.Json.dll"],
+  "autoReferenced": true,
+  "defineConstraints": [],
+  "versionDefines": [],
+  "noEngineReferences": false
+}

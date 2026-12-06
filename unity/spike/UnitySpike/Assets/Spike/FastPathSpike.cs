@@ -15,7 +15,12 @@ public class FastPathSpike : MonoBehaviour
     [Serializable] class Reply { public string t; public string sdp; public int frame = -1; public int input = -1; public int maxBytes; }
 
     [RuntimeInitializeOnLoadMethod(RuntimeInitializeLoadType.AfterSceneLoad)]
-    static void Boot() => new GameObject("FastPathSpike").AddComponent<FastPathSpike>();
+    static void Boot()
+    {
+#if UNITY_EDITOR
+        if (UnityEditor.SessionState.GetString("superline.e2e", "") == "spike") new GameObject("FastPathSpike").AddComponent<FastPathSpike>();
+#endif
+    }
 
     RTCPeerConnection pc;
     RTCDataChannel frame, input;

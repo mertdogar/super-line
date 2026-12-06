@@ -1113,6 +1113,68 @@ world.stats().fastPath // true once frames arrive over it (about a second after 
   The plugin falls back to the connection on its own (whole frame first) and retries with backoff; the game never notices beyond `stats().fastFallbacks`. Keep fast frames near one packet (~1,100 bytes; `stats().server.fastFrameBytes`); at most ~500 fast seats per server process; SFU egress is billed by Cloudflare. It is not faster on a clean network, and its gain under real loss has not been measured. Bots: join them two at a time (one public IP connects one or two WebRTC sessions at once), passing `cloudflareFastPathClient({ rtc: RTCPeerConnection as unknown as typeof globalThis.RTCPeerConnection })` with `RTCPeerConnection` from `node-datachannel/polyfill`.
 - Runnable: `examples/game-arena` (PlayCanvas arena on a Durable Object per world, with plugin-auth, a profiling card, simulated delay and a bot runner) · `examples/game-arena-fast` (the same arena on a Node server with the fast path on, a WebSocket-only switch, a fast-path bot runner and Container packaging).
 
+## A Unity game client (`com.superline.client`)
+
+The server from the game-world recipe above, unchanged; the client is Unity C#. Install by git URL `https://github.com/mertdogar/super-line.git?path=unity/com.superline.client#unity-v0.1.0` (Package Manager → Install package from git URL).
+
+```csharp
+using SuperLine;
+using SuperLine.Multiplayer;
+using SuperLine.Unity;
+
+public sealed class ArenaWorld : WorldDefinition<ArenaState, Walk, Point>
+{
+    public override bool IsFast(Walk c) => true;                        // = the world's fast
+    public override void OnCommand(ArenaState s, Walk c, PlayerContext ctx)
+    {
+        if (s.Players.TryGetValue(ctx.Player, out var me)) { me.Ix = c.X; me.Iy = c.Y; }
+    }
+    public override void Step(ArenaState s, TickContext ctx) { /* the world's onTick, same math */ }
+    public override bool TryEntity(ArenaState s, string id, out Point p) { /* the world's entity */ p = default; return false; }
+    public override Point Lerp(Point a, Point b, float t) => new Point { X = a.X + (b.X - a.X) * t, Y = a.Y + (b.Y - a.Y) * t };
+}
+
+public sealed class Game : MonoBehaviour
+{
+    World<ArenaState, Walk, Point> world;
+    (float x, float y) sent;
+
+    async void Start()   // main thread: callbacks come back here
+    {
+        var auth = new AuthClient(new AuthClientOptions
+        {
+            AuthedRole = "user",
+            Storage = new PlayerPrefsTokenStorage(),
+            Connect = (role, ps) => new SuperLineClient(new SuperLineClientOptions
+            {
+                Transport = new WebSocketTransport("ws://localhost:8080/ws"), Role = role, Params = ps,
+            }),
+        });
+        await auth.Ready;
+        if (auth.State.Status != AuthStatus.Authed) await auth.SignIn(email, password);
+
+        var mp = new MultiplayerClient<ArenaState, Walk, Point>(auth.Client, new ArenaWorld(),
+            new MultiplayerClientOptions { FastPath = new CloudflareFastPath() });   // omit without a server fastPath
+        world = await mp.Join("lobby");
+        world.Closed += (reason, detail) => Debug.Log($"left: {reason}");   // don't re-join on replaced/removed
+    }
+
+    void Update()
+    {
+        if (world == null || world.ClosedReason != null) return;
+        var input = ReadInput();
+        if (input != sent) { sent = input; _ = world.Send(new Walk { X = input.x, Y = input.y }); }   // one command per change
+        foreach (var id in world.State.Players.Keys)
+            if (world.TryAt(id, out var p)) Draw(id, p);   // own seat predicted, others interpolated
+    }
+}
+```
+
+- C# property names map to camel case on the wire (`Ix` ↔ `ix`); state classes mirror the world's state schema.
+- After a sign-in or sign-out, `auth.Client` is a new client: build a new `MultiplayerClient` on it.
+- Not WebGL. Not collections, CRDT docs, chat or peer — call your own requests for those.
+- Runnable: the package's **Arena** sample plays `examples/game-arena-fast` (`pnpm start` there, then add `ArenaGame` to an empty scene).
+
 ## Author a plugin · compose a library
 
 Two ways to ship reusable super-line surface: a **contract plugin** (merged into a host's contract, like auth) or a **composed surface** (spliced into one role). Both keep types end-to-end.

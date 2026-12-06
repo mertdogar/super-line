@@ -1040,7 +1040,7 @@ type PeerCloseReason = 'left' | 'closed' | 'kicked' | 'ended' | 'refused' | 'los
 
 ## @super-line/plugin-multiplayer
 
-**Server-ticked game worlds.** A world is one JSON state that only the game's own functions change. The server runs them, ticks the world on a fixed clock and sends the state to every seated player (whole by default, or patches of what changed with `frames: 'patch'`); the client predicts its own player and draws everyone else a moment behind. Subpaths: `.` (contract + `defineWorld`) · `/server` · `/client`. No React half (use the vanilla client from components). TypeScript clients only — there is no written wire protocol. Reach for it when the server must referee a shared simulation; latency-critical data that needs no referee belongs on `@super-line/plugin-peer`, and turn-based or low-rate state on requests + collections/topics.
+**Server-ticked game worlds.** A world is one JSON state that only the game's own functions change. The server runs them, ticks the world on a fixed clock and sends the state to every seated player (whole by default, or patches of what changed with `frames: 'patch'`); the client predicts its own player and draws everyone else a moment behind. Subpaths: `.` (contract + `defineWorld`) · `/server` · `/client`. No React half (use the vanilla client from components). Clients: TypeScript (`/client`) and Unity C# (`com.superline.client`, see its section below). Reach for it when the server must referee a shared simulation; latency-critical data that needs no referee belongs on `@super-line/plugin-peer`, and turn-based or low-rate state on requests + collections/topics.
 
 ```ts
 // . (contract half)
@@ -1237,6 +1237,63 @@ cloudflareFastPathClient(opts?: { rtc?: typeof RTCPeerConnection; iceServers?: R
 - **Pacing/backpressure:** a burst of more than 20 frames goes out in up to five slices ≤ 10 ms apart; a seat whose channel still holds more unsent data than the new frame's size skips it (`framesDropped`).
 - **One public IP connects one or two WebRTC sessions at a time** reliably; bot runners join two at a time.
 - **Cost:** SFU egress (Cloudflare → clients) is $0.05/GB after 1,000 GB free per month shared with TURN (Cloudflare's Realtime pricing page); a Container's own egress is billed separately.
+
+## com.superline.client (Unity, C#)
+
+**A Unity client for the same TypeScript server** — no server change. UPM git URL `https://github.com/mertdogar/super-line.git?path=unity/com.superline.client#unity-v0.1.0`; Unity 6000.3+; desktop and mobile players, **not WebGL** (`System.Net.WebSockets` + `com.unity.webrtc`). Assemblies: `SuperLine.Core` (no `UnityEngine`, netstandard2.1: client, auth, multiplayer) · `SuperLine.Unity` (`PlayerPrefsTokenStorage`, `CloudflareFastPath`, `MainThread`). Scope: requests/events/topics, plugin-auth, plugin-multiplayer, the Cloudflare fast path. Not: collections, CRDT docs, chat, peer.
+
+```csharp
+// namespace SuperLine
+new SuperLineClient(new SuperLineClientOptions {
+  Transport = new WebSocketTransport("ws://host/ws"), Role = "user", Params = dict,   // handshake params (e.g. token)
+  TimeoutMs = 30_000, Reconnect = true, ReconnectBaseMs = 500, ReconnectMaxMs = 30_000, KeepaliveMs = 0,
+  Json = null,      // default: Newtonsoft, camel-case names, nulls omitted
+  Context = null,   // default: SynchronizationContext.Current at construction — callbacks run there
+})
+  .Request(method, input?, call?) → Task<JToken> · .Request<TOut>(method, input?, call?)   // CallOptions { TimeoutMs, Cancellation }
+  .On(evt, Action<JToken>) / .On<T>(evt, Action<T>) → IDisposable
+  .Subscribe(topic, Action<JToken>) → Subscription { Task Ready; Unsubscribe() }
+  .Implement(name, Func<JToken, Task<object>>)   // answer a server→client request
+  .IsConnected · .Env · .EnvReady · events Connected / Reconnected / Disconnected(code) / Error(ex, ClientErrorKind) / EnvChanged
+  .Close() / Dispose()
+SuperLineError { Code, Detail }   // ErrorCodes.Unauthorized, Forbidden, NotFound, Timeout, Validation, Disconnected, Internal, Conflict, BadRequest
+
+new AuthClient(new AuthClientOptions {
+  AuthedRole = "user",
+  Connect = (role, ps) => new SuperLineClient(...),   // the app owns transport + URL
+  Storage = new PlayerPrefsTokenStorage(key = "superline.token"),   // default MemoryTokenStorage
+  TokenParam = "token",                // "jwt" for server-minted assertions
+  ResolveToken = null,                 // Func<Task<string>>: replaces the storage restore, consulted on boot + Reauthenticate
+})
+  .Ready · .Client (changes on every identity change) · .State { Status: Guest|Authed, Pending, Error, UserId, DisplayName, Roles }
+  .SignUp(email, password, displayName) · .SignIn(email, password) · .SignOut() · .Reauthenticate() · event Changed(AuthState)
+
+// namespace SuperLine.Multiplayer
+abstract class WorldDefinition<TState, TCommand, TEntity> {   // also <TState, TCommand>, and JsonWorld (raw JToken, no rules)
+  virtual void OnCommand(TState s, TCommand c, PlayerContext ctx)  // = onCommand   (omit → no prediction)
+  virtual void Step(TState s, TickContext ctx)                     // = predict ?? onTick   (ctx.Tick, ctx.Dt)
+  virtual bool IsFast(TCommand c)                                  // = fast
+  virtual bool TryEntity(TState s, string id, out TEntity e)       // = entity
+  virtual TEntity Lerp(TEntity a, TEntity b, float t)              // = lerp
+  virtual TState Clone(TState s, JsonSerializer json)              // default JSON round trip
+}
+new MultiplayerClient<TState, TCommand, TEntity>(client, def, new MultiplayerClientOptions { ClockEveryMs = 5000, FastPath = null })
+  .Join(worldId) → Task<World<…>> · .Close()/Dispose()   // stops following; seats are NOT left (server grace)
+World<…>: Id · SeatId · TickRate · SendRate · MaxPlayers · Tick · State · Predicted · ClosedReason · ServerTick(now) · ServerTickNow
+  .Send(cmd) → Task<CommandResult { Applied, Handled, Tick, Code, Reason }>
+  .TryAt(id, out entity)   // own seat predicted, others interpolated — call per render frame
+  .Stats() → WorldStats    // cheap; RttMs, Correction, FastPath, FastFallbacks, …, Server (mpClock reply)
+  .Leave()
+  events Frame(WorldFrame<TState>) · Message(JToken) · Seat(player, change) · Rejected(seq, code, reason) · Closed(reason, detail)
+
+// namespace SuperLine.Unity
+new CloudflareFastPath(RTCIceServer[] iceServers = null)   // IFastPathClient; no SFU credentials
+```
+
+- **Threads:** construct on the Unity main thread so every event and world callback runs there; WebRTC calls are marshalled to the main thread by `MainThread`.
+- **Prediction rules:** `OnCommand`/`Step` must match the server world's logic or show as corrections; they run on copies and must not keep references to the state.
+- **Results:** as in TypeScript — `Handled` = a fast command a frame confirmed (applied or rejected unknown), `SUPERSEDED` = a newer `Send` in the same tick, `UNCONFIRMED` = given up when the client left the fast path. Don't re-join from `Closed` on `replaced`/`removed`.
+- Unity 6000.6 lists `com.unity.webrtc` as deprecated in the Package Manager; it still builds and runs.
 
 ## Contract plugins (compile-time contract merge)
 

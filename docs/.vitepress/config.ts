@@ -86,6 +86,7 @@ const howToSidebar = [
           { text: 'Run them on Cloudflare', link: '/how-to/multiplayer-on-cloudflare' },
           { text: 'Add a lossy fast path', link: '/how-to/multiplayer-fast-path' },
           { text: 'Measure and tune', link: '/how-to/multiplayer-measure-and-tune' },
+          { text: 'Connect a Unity game', link: '/how-to/unity-client' },
         ],
       },
       { text: 'Super Harness', link: '/plugins/super-harness' },

@@ -1,0 +1,206 @@
+# Connect a Unity game
+
+`com.superline.client` is a C# client for Unity. It speaks the same wire as the TypeScript client, so a
+Unity game joins the same server as your browser players: your server stays TypeScript and doesn't change.
+
+It covers what a game needs:
+
+- requests, events and topics on a plain `SuperLineClient`
+- sign-in with [`@super-line/plugin-auth`](/how-to/plugin-auth)
+- [`@super-line/plugin-multiplayer`](/how-to/plugin-multiplayer) worlds, with prediction and interpolation
+- the [lossy fast path](/how-to/multiplayer-fast-path) over the Cloudflare Realtime SFU
+
+It does not cover collections, CRDT documents, chat or peer rooms. Call your own requests for those.
+
+::: warning Platforms
+The client uses `System.Net.WebSockets` and `com.unity.webrtc`, so it runs on desktop and mobile players.
+WebGL is not supported. Unity 6000.3 or newer.
+:::
+
+## Install
+
+In **Window → Package Manager → + → Install package from git URL**, add:
+
+```
+https://github.com/mertdogar/super-line.git?path=unity/com.superline.client#unity-v0.1.0
+```
+
+Unity installs its two dependencies, `com.unity.nuget.newtonsoft-json` and `com.unity.webrtc`, with it.
+
+The package has two assemblies:
+
+| Assembly | What it holds |
+| --- | --- |
+| `SuperLine.Core` | The client, auth and multiplayer. No `UnityEngine`; it builds for `netstandard2.1`. |
+| `SuperLine.Unity` | `PlayerPrefsTokenStorage`, the `CloudflareFastPath` provider and the `MainThread` helper. |
+
+## Connect
+
+```csharp
+using SuperLine;
+
+var client = new SuperLineClient(new SuperLineClientOptions
+{
+    Transport = new WebSocketTransport("ws://localhost:8080/ws"),
+    Role = "user",
+    Params = new Dictionary<string, string> { ["token"] = token },
+    KeepaliveMs = 30_000,
+});
+
+var profile = await client.Request<Profile>("getProfile", new { id = "u1" });
+using var off = client.On<Chat>("chat", msg => Debug.Log(msg.Text));
+var sub = client.Subscribe("scores", data => Debug.Log(data));
+await sub.Ready;
+```
+
+- Requests and events are named by string, as in your contract. There are no generated types: write C# classes
+  for the shapes you use.
+- JSON goes through Newtonsoft with camel-case property names, so `Text` in C# is `text` on the wire. Pass your
+  own `Json` serializer in the options to change that.
+- A failed request throws `SuperLineError`. Its `Code` is the server's code (`ErrorCodes.Forbidden`, …).
+- The client reconnects by itself (`Reconnect`, `ReconnectBaseMs`, `ReconnectMaxMs`) and resubscribes its topics.
+- `client.Implement(name, handler)` answers a server→client request.
+
+### Threads
+
+The client captures `SynchronizationContext.Current` when you construct it. Construct it on the main thread (in
+`Start`, say) and every event, handler and world callback runs on the main thread, where you can touch
+GameObjects. A client built on a worker thread calls back on the thread pool.
+
+## Sign in
+
+`AuthClient` mirrors the TypeScript `authClient()`: every change of identity opens a new connection, and the old
+one closes only once the new one is confirmed.
+
+```csharp
+using SuperLine.Unity;
+
+var auth = new AuthClient(new AuthClientOptions
+{
+    AuthedRole = "user",
+    Storage = new PlayerPrefsTokenStorage(),
+    Connect = (role, ps) => new SuperLineClient(new SuperLineClientOptions
+    {
+        Transport = new WebSocketTransport(serverUrl),
+        Role = role,
+        Params = ps,
+    }),
+});
+
+await auth.Ready;
+if (auth.State.Status != AuthStatus.Authed)
+    await auth.SignIn(email, password);
+
+var client = auth.Client;
+auth.Changed += state => Debug.Log($"{state.Status} {state.UserId}");
+```
+
+- `auth.Client` changes on every sign-in and sign-out. Read it again after one, and build anything that holds
+  a client (a `MultiplayerClient`) again on the new one.
+- `PlayerPrefsTokenStorage` keeps the access token between launches. Without `Storage` it lives in memory only.
+- `SignUp(email, password, displayName)`, `SignOut()` and `Reauthenticate()` work as in the TypeScript client.
+- When your backend vends tokens (after a platform login, say), set `ResolveToken` instead of `Storage`, and
+  `TokenParam = "jwt"` for server-minted assertions.
+
+## Join a world
+
+A world's state and commands are your own C# classes. Subclass `WorldDefinition` to tell the client how to
+predict and draw:
+
+```csharp
+using SuperLine.Multiplayer;
+
+public sealed class ArenaWorld : WorldDefinition<ArenaState, Walk, Point>
+{
+    public override bool IsFast(Walk command) => true;
+
+    public override void OnCommand(ArenaState state, Walk command, PlayerContext ctx)
+    {
+        if (!state.Players.TryGetValue(ctx.Player, out var me)) return;
+        me.Ix = command.X;
+        me.Iy = command.Y;
+    }
+
+    public override void Step(ArenaState state, TickContext ctx) { /* the world's onTick, in C# */ }
+
+    public override bool TryEntity(ArenaState state, string id, out Point p) { /* the world's entity */ }
+
+    public override Point Lerp(Point a, Point b, float t) =>
+        new Point { X = a.X + (b.X - a.X) * t, Y = a.Y + (b.Y - a.Y) * t };
+}
+```
+
+Each override mirrors a function of the server's `defineWorld`:
+
+| C# | Server world |
+| --- | --- |
+| `OnCommand` | `onCommand` |
+| `Step` | `predict ?? onTick` |
+| `IsFast` | `fast` |
+| `TryEntity` | `entity` |
+| `Lerp` | `lerp` |
+
+`OnCommand` and `Step` are **prediction rules**: a copy of the server's logic that lets your own player move
+before the server confirms it. The server stays authoritative, so a rule that disagrees costs only a visible
+correction. Leave `OnCommand` out and the client draws your player from frames, without prediction. Use
+`JsonWorld` to read a world as raw JSON with no rules at all.
+
+Then join and play:
+
+```csharp
+var mp = new MultiplayerClient<ArenaState, Walk, Point>(auth.Client, new ArenaWorld());
+var world = await mp.Join("lobby");
+world.Closed += (reason, detail) => Debug.Log($"left: {reason} {detail}");
+
+void Update()
+{
+    var input = ReadInput();
+    if (input != sent)
+    {
+        sent = input;
+        _ = world.Send(new Walk { X = input.x, Y = input.y });
+    }
+    foreach (var id in world.State.Players.Keys)
+        if (world.TryAt(id, out var p)) Place(id, p);
+}
+```
+
+- `TryAt(id, out entity)` is what you draw each frame: your own seat predicted, everyone else interpolated.
+- `State` is the newest confirmed state, `Predicted` the state with your pending commands run ahead.
+- `Send` returns a `CommandResult`: `Applied` with its `Tick`, `Handled` for a fast command a frame confirmed,
+  or `Code`/`Reason` when it was refused. In a ticking world one command goes out per tick; a newer `Send`
+  supersedes the queued one with `SUPERSEDED`.
+- The events are `Frame`, `Message`, `Seat`, `Rejected` and `Closed`. Don't join again from `Closed` when the
+  reason is `replaced` or `removed`.
+- `Stats()` is cheap enough to read every frame, for a debug overlay.
+- `Leave()` gives the seat up. `mp.Dispose()` stops following every world but leaves the seats, which the
+  server holds for its grace period.
+
+## Add the fast path
+
+When the server runs a [fast path](/how-to/multiplayer-fast-path), give the client the Cloudflare provider:
+
+```csharp
+var mp = new MultiplayerClient<ArenaState, Walk, Point>(auth.Client, new ArenaWorld(), new MultiplayerClientOptions
+{
+    FastPath = new CloudflareFastPath(),
+});
+```
+
+- `CloudflareFastPath` takes no SFU credentials: the server creates every session, as with the browser client.
+- Pass `RTCIceServer[]` to its constructor to use your own STUN or TURN servers.
+- Frames and the commands `IsFast` marks travel on lossy WebRTC data channels. Everything else stays on the
+  connection, and the world falls back to the connection by itself when the path fails.
+- `Stats().FastPath` says whether the path is up right now.
+
+Unity 6000.6 marks `com.unity.webrtc` as deprecated in the Package Manager. It still builds and runs there.
+
+## Try the sample
+
+The package ships an **Arena** sample that plays [`examples/game-arena-fast`](https://github.com/mertdogar/super-line/tree/main/examples/game-arena-fast):
+
+1. Start the server: `pnpm start` in `examples/game-arena-fast`.
+2. Import **Arena** from the package's **Samples** tab in the Package Manager.
+3. Add `ArenaGame` to an empty GameObject in an empty scene, and press Play.
+
+Walk with WASD or the arrow keys. Open the browser client (`pnpm dev` there) to play against yourself.

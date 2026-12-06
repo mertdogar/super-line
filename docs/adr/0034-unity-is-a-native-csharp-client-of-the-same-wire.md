@@ -56,4 +56,13 @@ TypeScript, unchanged. A world's rules exist in C# only as optional [prediction 
 - **Typed state patched by reflection.** Faster, but fragile against patch shapes that replace whole arrays and
   delete keys.
 
+## Amendment, 2026-12-06: Unity Web becomes a target
+
+Decided for the kart example (`docs/plans/PLAN-game-kart.md`), not yet built. The game ships on macOS and in the
+browser from one Unity project, so `SuperLine.Unity` gains two Web-only implementations behind the existing seams:
+a WebSocket transport and a fast-path provider, both over a `.jslib` bridge to the browser's own `WebSocket` and
+`RTCPeerConnection`. `SuperLine.Core` does not change. This replaces the consequence "WebGL builds have no fast
+path and are not a target of this package"; the rejected "WebGL-only bridge" stays rejected, because the bridge
+carries bytes for the C# client and does not run the TypeScript client.
+
 [prediction rules]: ../../CONTEXT.md

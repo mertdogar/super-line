@@ -15,6 +15,7 @@
     "examples/peer-controller/src/worker.ts",
     "examples/game-arena/src/worker.ts",
     "examples/game-arena-better-auth/src/worker.ts",
+    "examples/game-arena-fast/src/worker.ts",
     "examples/collections-chat",
     "examples/chat-supervisor",
     "examples/react-chat-transports",

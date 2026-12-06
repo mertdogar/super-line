@@ -1,0 +1,25 @@
+// A Worker serves the page from ./dist and forwards the WebSocket on /ws to one Container, which runs the Node world
+// server (src/server.ts, bundled by `pnpm build`) for every world. Never deployed from this repo: see the README.
+{
+  "$schema": "node_modules/wrangler/config-schema.json",
+  "name": "super-line-game-arena-fast",
+  "main": "./src/worker.ts",
+  "compatibility_date": "2026-10-01",
+  "assets": { "directory": "./dist" },
+  "containers": [
+    {
+      "class_name": "ArenaContainer",
+      "scheduling_policy": "durable_object",
+      "images": { "base": { "dockerfile": "./Dockerfile" } }
+    }
+  ],
+  "durable_objects": {
+    "bindings": [{ "name": "ARENA", "class_name": "ArenaContainer" }]
+  },
+  "exports": {
+    "ArenaContainer": { "type": "durable-object", "storage": "sqlite" }
+  },
+  // `wrangler secret put` each one before deploying; locally they come from .dev.vars.
+  "secrets": { "required": ["REALTIME_SFU_APP_ID", "REALTIME_SFU_BEARER_TOKEN"] },
+  "observability": { "enabled": true }
+}

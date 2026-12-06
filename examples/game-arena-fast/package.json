@@ -1,0 +1,37 @@
+{
+  "name": "@super-line/example-game-arena-fast",
+  "version": "0.0.0",
+  "private": true,
+  "type": "module",
+  "scripts": {
+    "dev": "pnpm run \"/^dev:/\"",
+    "dev:server": "tsx watch --env-file-if-exists=.dev.vars src/server.ts",
+    "dev:client": "vite",
+    "start": "tsx --env-file-if-exists=.dev.vars src/server.ts",
+    "build": "vite build && node scripts/build-server.mjs",
+    "bench": "tsx bench/run.ts",
+    "container:dev": "pnpm build && wrangler dev",
+    "typecheck": "tsc --noEmit -p tsconfig.json && tsc --noEmit -p tsconfig.worker.json"
+  },
+  "dependencies": {
+    "@super-line/client": "workspace:*",
+    "@super-line/collections-memory": "workspace:*",
+    "@super-line/core": "workspace:*",
+    "@super-line/multiplayer-cloudflare": "workspace:*",
+    "@super-line/plugin-auth": "workspace:*",
+    "@super-line/plugin-multiplayer": "workspace:*",
+    "@super-line/server": "workspace:*",
+    "@super-line/transport-websocket": "workspace:*",
+    "node-datachannel": "0.32.3",
+    "playcanvas": "2.24.3",
+    "zod": "^4.2.0"
+  },
+  "devDependencies": {
+    "@cloudflare/workers-types": "^5.20261013.1",
+    "esbuild": "^0.25.12",
+    "tsx": "^4.22.4",
+    "typescript": "^5.7.2",
+    "vite": "^6.0.7",
+    "wrangler": "^4.151.0"
+  }
+}

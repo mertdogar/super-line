@@ -84,6 +84,7 @@ here. An asynchronous validator fails at runtime.
 | `onLeave(state, ctx)` | no | A player left, or its seat's grace period ran out. |
 | `onCommand(state, command, ctx)` | yes | A player's command. Runs on the server, and on that player's client to predict. |
 | `onTick(state, ctx)` | no | One tick of the clock. Runs on the server, and on the client to predict. |
+| `fast(command)` | no | Whether a command may travel on the [fast path](/how-to/multiplayer-fast-path), when both halves have one. Default: no command is fast. |
 | `predict(state, ctx)` | no | Used on the client instead of `onTick` when the tick does work the client can't repeat. |
 | `entity(state, id)` | no | What to draw for an id: a player or another entity such as a ball. |
 | `lerp(from, to, alpha)` | no | How to blend two entities. With `entity`, it drives `world.at(id)`. |
@@ -159,7 +160,7 @@ A world with no clock can hibernate on Cloudflare between commands; see
 
 `multiplayerContract(world)` builds the contract fragment for one game. Put it in
 `defineContract({ plugins })`. It adds the plugin's requests (`mpJoin`, `mpLeave`, `mpCommand`,
-`mpClock`) and events (`mp.state`, `mp.message`, `mp.seat`, `mp.closed`) to the `shared` surface of
+`mpClock`, and `mpFast`, which sets up the fast path) and events (`mp.state`, `mp.message`, `mp.seat`, `mp.closed`) to the `shared` surface of
 every role, and declares the server-only collection `mpWorlds`, where worlds are saved.
 
 ```ts [contract.ts]
@@ -214,6 +215,8 @@ server.listen(8080)
 | `stats` | `false` | Measure each world's ticks, frames and saves. See [Measure and tune](/how-to/multiplayer-measure-and-tune). |
 | `frames` | `'whole'` | `'whole'` sends the whole state in every frame. `'patch'` sends only what changed since the previous frame. See [Patch frames](#patch-frames). |
 | `initialState(world)` | none | Builds the state of a new world from outside the game, for example from a database. Used instead of `defineWorld`'s `initialState()`. See [Seed a new world](#seed-a-new-world). |
+| `fastPath` | none | A second, lossy route to each seat for frames and fast commands. Ticking worlds only; not in a Durable Object. See [Send frames over a lossy fast path](/how-to/multiplayer-fast-path). |
+| `fastPathFallbackMs` | `1000` | How long a seat on the fast path may go without acknowledging a newer frame over it before its frames go back to its connection. |
 
 One kit serves one game: mount one `multiplayer(...)` plugin per server.
 
@@ -245,6 +248,7 @@ connection until the connection drops (then the grace period runs) or another co
 | Option | Default | Meaning |
 | --- | --- | --- |
 | `clockEveryMs` | `5000` | How often a handle in a ticking world asks the server for a clock reading. The readings keep `serverTick()` accurate; on Cloudflare each one is also a message that keeps the world's object awake. Set `1000` to refresh `world.stats().server` about once a second. |
+| `fastPath` | none | The client half of a fast-path provider. Used in a ticking world when the server has one too. See [Send frames over a lossy fast path](/how-to/multiplayer-fast-path). |
 
 ## Authorize seats
 
@@ -411,6 +415,11 @@ if (!result.applied) console.warn(result.code, result.reason)
 | `{ applied: false, code, reason? }` | `onCommand` called `reject(code, reason?)`. |
 | `{ applied: false, code: 'INTERNAL' }` | `onCommand` threw anything else. The error is logged on the server. |
 | `{ applied: false, code: 'SUPERSEDED' }` | Ticking worlds only: a newer `send` replaced this one before it left. |
+| `{ handled: true, tick }` | With a [fast path](/how-to/multiplayer-fast-path#handle-command-results) only: a fast command that a frame confirmed. Whether it was applied or rejected is not reported. |
+| `{ applied: false, code: 'UNCONFIRMED' }` | With a fast path only: the client left the fast path before a frame confirmed the command. |
+
+Each result leaves the other key `undefined`, so narrow with `if (result.handled)` or `if (result.applied)`.
+Without a fast path, `handled` never appears.
 
 `onCommand` runs on a copy of the state. When it calls `reject`, or throws, the state stays as it was
 before the command, and the messages it queued are dropped. Import `reject` from
@@ -475,7 +484,7 @@ world.on('closed', ({ reason, detail }) => showNotice(detail ?? reason))
 
 | Event | Payload | When |
 | --- | --- | --- |
-| `frame` | `{ world, tick, acks, state, ms?, epoch?, n? }` | A state frame arrived, or the handle re-joined after a reconnect. `state` is always the whole state, also when the server sends [patch frames](#patch-frames); then `n` is the frame counter. |
+| `frame` | `{ world, tick, acks, state, ms?, epoch?, n? }` | A state frame arrived, or the handle re-joined after a reconnect. `state` is always the whole state, also when the server sends [patch frames](#patch-frames). `n` is the frame counter, present in patch mode or when the server has a fast path. |
 | `seat` | `{ player, change }` | A seat changed: `joined`, `left`, `dropped` or `resumed`. |
 | `message` | the message | Your game called `send` to this player or `broadcast`. Typed from the `message` schema. |
 | `rejected` | `{ seq, code, reason? }` | One of your commands was rejected. |
@@ -760,8 +769,8 @@ Know these before you design around the plugin.
   world must reach the same process; on Cloudflare, the world's Durable Object is that node.
 - **One game per server.** A kit takes one world definition, and a server mounts one kit. Different
   games need different servers, or different Durable Object classes.
-- **One view for everyone.** Every frame, whole or a [patch](#patch-frames), is the same for every
-  player. There are no per-player views, so don't put anything in the state that a player must not see.
+- **One view for everyone.** Every frame, whole or a [patch](#patch-frames), carries the same state for
+  every player. There are no per-player views, so don't put anything in the state that a player must not see.
   In the example arena, each player adds roughly 190 bytes to every whole frame. That suits tens of
   players per world, not hundreds.
 - **Commands aren't carried across a reconnect.** A command sent while disconnected fails with
@@ -778,6 +787,8 @@ Know these before you design around the plugin.
 - Read [Server-ticked worlds](/concepts/server-ticked-worlds) for why the server ticks, how prediction
   and the render delay work, and what the model gives up.
 - Deploy one Durable Object per world with [Multiplayer on Cloudflare](/how-to/multiplayer-on-cloudflare).
+- Send frames and movement over a lossy WebRTC route for fast games with
+  [Send frames over a lossy fast path](/how-to/multiplayer-fast-path).
 - Read the client and server numbers, simulate delay and run bots with
   [Measure and tune](/how-to/multiplayer-measure-and-tune).
 - Run the [`game-arena`](https://github.com/mertdogar/super-line/tree/main/examples/game-arena) example:

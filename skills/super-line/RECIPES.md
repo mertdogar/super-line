@@ -1078,7 +1078,40 @@ await mp.worlds.removeSeat('lobby', playerId, { reason: 'Kicked' }) // onLeave r
 ```
 
 - **Profiling.** `multiplayer({ ..., stats: true })` + `multiplayerClient(client, arenaContract, { clockEveryMs: 1000 })` → `world.stats()` (network, prediction, command counters, `server` tick/frame numbers) cheap enough to render every frame. On deployed Workers tick/save durations read `0`; measure them under `wrangler dev`.
-- Runnable: `examples/game-arena` (PlayCanvas arena on a Durable Object per world, with plugin-auth, a profiling card, simulated delay and a bot runner).
+- **A fast game on lossy networks → the fast path.** `@super-line/multiplayer-cloudflare` adds a second, lossy route beside each player's connection: frames, and the commands `fast(cmd)` marks, ride unordered, never-retransmitted WebRTC data channels through the Cloudflare Realtime SFU, so one lost packet doesn't stall the frames behind it. The world must run in a Node server (with `node-datachannel`) or a Cloudflare Container — **never in a Durable Object** (only a WebRTC peer can use an SFU data channel). The SFU credentials stay on the server:
+
+```ts
+// world.ts — mark only replaceable input fast: a fast command is never answered
+export const arena = defineWorld({
+  // ...state, tickRate (required for the fast path), etc. as above, with command a union of move | fire
+  fast: (command) => command.type === 'move',
+})
+
+// server.ts (Node or a Container) — pnpm add @super-line/multiplayer-cloudflare node-datachannel
+import { cloudflareFastPath } from '@super-line/multiplayer-cloudflare'
+
+const fastPath = cloudflareFastPath({ appId: process.env.REALTIME_SFU_APP_ID!, token: process.env.REALTIME_SFU_BEARER_TOKEN! })
+const mp = multiplayer({ world: arena, onlyWorld: null, authorize, fastPath }) // fastPathFallbackMs? default 1000
+// shutdown: await server.close(); await fastPath.close()
+
+// main.ts (browser) — no credentials here
+import { cloudflareFastPathClient } from '@super-line/multiplayer-cloudflare/client'
+
+const mp = multiplayerClient(client, arenaContract, { fastPath: cloudflareFastPathClient() })
+const world = await mp.join('arena-1')
+const result = await world.send({ type: 'move', x: 1, y: 0 })
+if (result.handled) {
+  // fast path: a frame shows the world consumed it — applied OR rejected, never said which
+} else if (result.applied) {
+  // went over the connection (path down, 64 unconfirmed, or too large): ordinary answer
+} else if (result.code === 'UNCONFIRMED') {
+  // the client left the fast path before a frame confirmed it; the next absolute input covers it
+}
+world.stats().fastPath // true once frames arrive over it (about a second after joining)
+```
+
+  The plugin falls back to the connection on its own (whole frame first) and retries with backoff; the game never notices beyond `stats().fastFallbacks`. Keep fast frames near one packet (~1,100 bytes; `stats().server.fastFrameBytes`); at most ~500 fast seats per server process; SFU egress is billed by Cloudflare. It is not faster on a clean network, and its gain under real loss has not been measured. Bots: join them two at a time (one public IP connects one or two WebRTC sessions at once), passing `cloudflareFastPathClient({ rtc: RTCPeerConnection as unknown as typeof globalThis.RTCPeerConnection })` with `RTCPeerConnection` from `node-datachannel/polyfill`.
+- Runnable: `examples/game-arena` (PlayCanvas arena on a Durable Object per world, with plugin-auth, a profiling card, simulated delay and a bot runner) · `examples/game-arena-fast` (the same arena on a Node server with the fast path on, a WebSocket-only switch, a fast-path bot runner and Container packaging).
 
 ## Author a plugin · compose a library
 

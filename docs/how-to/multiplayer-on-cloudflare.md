@@ -1,5 +1,7 @@
 # Run game worlds on Cloudflare Durable Objects
 
+This page covers worlds that run **inside a Durable Object**, one object per world, with every player on a WebSocket. Such a world can't use the [fast path](/how-to/multiplayer-fast-path): only a WebRTC peer can publish or subscribe a Realtime SFU data channel, and a Durable Object can't be one. To run a world with the fast path on Cloudflare, run the Node world server in a Cloudflare Container instead; see [Run it in a Cloudflare Container](/how-to/multiplayer-fast-path#run-it-in-a-cloudflare-container).
+
 Host each [`@super-line/plugin-multiplayer`](/how-to/plugin-multiplayer) world in its own Cloudflare Durable Object. The object is the node: it holds the sockets of everyone in that world, runs the tick, and saves the world as a row in its own SQLite. Clients connect with the ordinary WebSocket client, so nothing on the client side is specific to Cloudflare.
 
 This page assumes you have a working game (`defineWorld`, `multiplayerContract`, `multiplayerClient`) and know how [a super-line node runs in a Durable Object](/how-to/cloudflare-durable-objects). It covers what changes when the node is a world.
@@ -270,6 +272,7 @@ To simulate a slower network than localhost, see [Simulate delay and jitter](/ho
 
 - [Multiplayer game worlds](/how-to/plugin-multiplayer): the main guide to `defineWorld`, seats, commands and the client.
 - [Measure and tune a game world](/how-to/multiplayer-measure-and-tune): stats, rates, and load runs with bots.
+- [Send frames over a lossy fast path](/how-to/multiplayer-fast-path): WebRTC frames for fast games, in a Node server or a Container, not a Durable Object.
 - [Server-ticked worlds](/concepts/server-ticked-worlds): why a world is owned by one node and how frames are sent.
 - [Build a multiplayer game](/tutorials/build-a-multiplayer-game): the tutorial.
 - [Host a node on Cloudflare Durable Objects](/how-to/cloudflare-durable-objects) and [Hibernation & resumption](/concepts/hibernation): the node underneath.

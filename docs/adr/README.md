@@ -1,8 +1,8 @@
 # ADR snapshot — the consolidated position
 
-Where the ADRs *net out*. The ledger lists all 32 as of **2026-11-30**; the standing
+Where the ADRs *net out*. The ledger lists all 33 as of **2026-12-06**; the standing
 position in §2–§4 was compiled on **2026-07-28** and has since gained only the ADR-0030
-and ADR-0031 paragraphs (the latter amended for ADR-0032). The individual files are the reasoning and the rejected alternatives; this is the
+and ADR-0031 paragraphs (the latter amended for ADR-0032 and ADR-0033). The individual files are the reasoning and the rejected alternatives; this is the
 standing answer plus the supersession graph, so nobody re-derives a path that was already
 walked and closed.
 
@@ -44,7 +44,8 @@ Repo-internal: `docs/.vitepress/config.ts` excludes `adr/**` from the docs site,
 | 0029 | A foreign Durable Object's SQLite is a read-only live collection | Accepted 2026-10-21 (remote-rows effort); `syncedSql` trigger capture + `remoteRows` `self` backend + `composeCollections` (a mixed composite is `relay`, its `self` collections read-only) |
 | 0030 | Clients may exchange data directly; the server brokers admission and signaling and stays out of the data path | Accepted 2026-11-25 (plugin-peer effort); authority from the room secret, receiver-side validation, full mesh, no relay. **Qualifies** the server-authoritative tenets for peer-channel payloads only |
 | 0031 | Games run as server-ticked worlds, each owned by one node, sent whole and kept awake by their players | Accepted 2026-11-29 (multiplayer-plugin effort); server runs the game, whole state to everyone, seats held by identity, one Durable Object per world pinned by `onlyWorld`, client ping instead of alarms. **Amended by 0032** (opt-in patch frames) |
-| 0032 | A world may send patches against its previous broadcast, and still holds one state | Accepted 2026-11-30 (plugin-multiplayer 0.2.0); `frames: 'patch'` diffs against one per-world baseline with a frame counter `n` and resync, not per-client acked baselines; rejects proxy write tracking (for now), binary encoding, and a CRDT doc beside the world. Also: seed hook, `worlds.run`, `worlds.removeSeat`; row migration deferred |
+| 0032 | A world may send patches against its previous broadcast, and still holds one state | Accepted 2026-11-30 (plugin-multiplayer 0.2.0); `frames: 'patch'` diffs against one per-world baseline with a frame counter `n` and resync, not per-client acked baselines; rejects proxy write tracking (for now), binary encoding, and a CRDT doc beside the world. Also: seed hook, `worlds.run`, `worlds.removeSeat`; row migration deferred. **Amended by 0033** for fast-path seats |
+| 0033 | A world may reach its seats over a lossy fast path, patched per seat, beside the connection | Accepted 2026-12-06 (fast-path effort + `multiplayer-cloudflare`); frames as patches against each seat's acked frame, fast commands give up their answer (`handled`), one route per seat with make-before-break fallback, a provider seam; the world must run where WebRTC exists, so **not in a Durable Object**. Rejects client-published state, shared keyframes on one channel, the SFU inside the plugin. Unmeasured: real loss, gain over WebSocket, a deployed Container |
 
 ## 2. The standing position, by subsystem
 
@@ -172,7 +173,10 @@ a resync on a gap). Trusted server code may seed a new world, change a world thr
 with a command's guarantees, and remove a seat. Seats belong to the principal and survive a
 drop for a grace period; a wake rebuilds them from the saved row plus world-room membership. A
 ticking world needs no alarms: its clients' clock ping arrives every few seconds (whether that ping or the tick's own timer is what prevents eviction is unsettled — see the ADR's amendment). Clients predict
-their own player and interpolate the rest. `0031 → 0032`
+their own player and interpolate the rest. A world running where WebRTC exists (Node or a
+Container, never a Durable Object) may add a lossy fast path per seat for frames and commands it
+marks fast: frames there are patched against what that seat acknowledged, and a fast command is
+confirmed only by a frame's acks, never answered. `0031 → 0032 → 0033`
 
 ## 3. Reversals — closed paths, do not re-walk
 
@@ -215,6 +219,9 @@ auto-seeding `env` from claims (0015) · a reverse plugin index in core (0016) �
 - **plugin-peer: a relay fallback, a star topology, a React half, and a `peer` client-tap kind** —
   each additive; revive the relay only if smart-TV runtimes come into scope, the star when a
   room outgrows the full mesh, the tap kind with a core change to the client tap. `0030`
+- **plugin-multiplayer fast path: a binary encoding, per-player filtering, a packet budget, lag
+  compensation, physics, a direct-WebRTC provider without the SFU** — the JSON encoder is internal and
+  per-seat channels leave room for filtering; each is additive. `0033`
 - **A server-triggered resubscribe hook** for the RLS staleness caveat (principal-side state
   captured at subscribe time goes stale; row-side predicates re-evaluate naturally). `0006`
 

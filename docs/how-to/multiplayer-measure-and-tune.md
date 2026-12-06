@@ -18,7 +18,7 @@ function onRenderFrame() {
 }
 ```
 
-Reading it is cheap. Counters and rolling values are kept where frames, commands and clock replies already arrive, and a frame arriving computes nothing for stats. Two numbers are worked out on the first `stats()` read after a frame, and only then: `frameBytes`, which re-encodes the latest frame as it arrived as JSON, and `correction`, which needs the first prediction made from the new frame. That prediction is the one your next render reads anyway through `world.at(world.seat)` or `world.predicted`, so a page that draws its own player pays nothing extra. A client that never predicts, such as a headless bot, never pays for it.
+Reading it is cheap. Counters and rolling values are kept where frames, commands and clock replies already arrive, and a frame arriving computes nothing for stats. Two numbers are worked out on the first `stats()` read after a frame, and only then: `frameBytes`, which re-encodes the latest frame as it arrived as JSON (a frame from the [fast path](/how-to/multiplayer-fast-path) is sized when it arrives, from its byte length), and `correction`, which needs the first prediction made from the new frame. That prediction is the one your next render reads anyway through `world.at(world.seat)` or `world.predicted`, so a page that draws its own player pays nothing extra. A client that never predicts, such as a headless bot, never pays for it.
 
 `WorldStats` and `WorldServerStats` are both exported from `@super-line/plugin-multiplayer/client`.
 
@@ -32,15 +32,21 @@ Reading it is cheap. Counters and rolling values are kept where frames, commands
 | `jitterMs` | ms | How much that lateness varies, smoothed. | Large against a tick: the render delay widens to cover it (it adds twice the jitter). |
 | `predictionLeadTicks` | ticks | How many ticks after it is sent a command first shows, which is how far ahead of the server's clock the prediction runs. Near `0` on a short link, and `0` in a world with no tick. | Many ticks: your own moves are predicted far ahead, so corrections get larger. It is capped at two seconds of ticks. |
 | `framesPerSecond` | per second | State frames received over about the last second. | Below the world's `sendRate`: frames are being lost, delayed, or the server is not sending them on time. |
-| `frameBytes` | bytes | The latest frame's size as it arrived, with the default JSON serializer. With [patch frames](#patch-frames) that is the patch, not the whole state. | Growing with players until the send rate multiplied by it saturates the connection. See [Frame size](#frame-size-grows-with-players). |
+| `frameBytes` | bytes | The latest frame's size as it arrived, with the default JSON serializer, on whichever route it came. With [patch frames](#patch-frames) that is the patch, not the whole state; a fast-path frame is always a patch against the frame this seat acknowledged, or whole. | Growing with players until the send rate multiplied by it saturates the connection. See [Frame size](#frame-size-grows-with-players). |
 | `msSinceFrame` | ms | Time since the latest frame arrived. | Well above `1000 / sendRate`: frames have stalled. Seconds means the world stopped sending or the socket is dead. |
 | `pendingCommands` | count | Commands sent and not yet shown in a frame, rejected or failed. | Growing: the server is not acknowledging commands, so the prediction replays more and more of them. |
 | `commandsSent` | count | Commands sent since the handle opened. | |
-| `commandsApplied` | count | Commands the server applied. | |
+| `commandsApplied` | count | Commands the server applied, as answered over the connection. | |
+| `commandsHandled` | count | Fast commands a frame confirmed. The fast path doesn't say whether each was applied or rejected. `0` without a fast path. | |
 | `commandsRejected` | count | Commands the server refused, including `onCommand` throws (`INTERNAL`). | Any steady rise: the client sends what the game refuses, or `onCommand` throws. Listen to the `rejected` event for the codes. |
 | `commandsSuperseded` | count | Commands replaced by a newer `send` before they left. At most one command goes out per tick. | High is normal if you call `send` every render frame; it means only the newest input per tick is sent. |
 | `correction` | state units | How far the latest frame moved your predicted entity: the straight-line distance over the numeric fields your `entity` returns, between the last prediction from the previous frame and the first from the new one. Keeps its last value when nothing predicted between two frames; `undefined` without `entity` or before a comparison. | Regularly large: the client's prediction disagrees with the server. Usually `onCommand` or `predict ?? onTick` reads something the client does not have. |
 | `server` | | The server's numbers from the latest clock reply, or `undefined` when the server runs without `stats`. | |
+| `fastPath` | boolean | Whether frames are arriving over the [fast path](/how-to/multiplayer-fast-path) now. Always `false` without one. | `false` for long while the client and server both have one: the path doesn't come up, or keeps falling back. |
+| `fastFramesLost` | count | Fast-path frames that never arrived, counted from gaps in the frame numbers. | Rising steadily: real loss on the player's network, which the fast path is there to absorb. Compare with `framesPerSecond`. |
+| `fastFallbacks` | count | Times the frames went back from the fast path to the connection. | Any steady rise: the path keeps failing; each fallback gives up the unconfirmed fast commands (`UNCONFIRMED`). |
+| `fastPacketsTrimmed` | count | Packets that left unconfirmed fast commands for later packets to fit the link's size limit. | Rising: fast commands are large, or many are unconfirmed at once. |
+| `fastCommandsTooLarge` | count | Fast commands sent over the connection because a packet with only them would not fit the link. | Anything above `0`: make that command smaller or don't mark it fast. |
 
 ## Server stats
 
@@ -65,11 +71,21 @@ With `stats` off (the default) nothing is measured and the clock reply carries o
 | `tickMsMax` | ms | Longest tick in that window. | Above the budget: that tick made the loop late. |
 | `ticksPerSecond` | per second | Ticks run in that window. | Below `tickRate`: the loop is not keeping up. |
 | `ticksDropped` | ticks | Catch-up ticks skipped since the world loaded. The loop runs at most five late ticks at once; beyond that it skips the rest and starts a new clock epoch. | Anything above `0`: the world stalled long enough that clients saw it jump. |
-| `frameBytes` | bytes | The latest state frame, encoded with the server's serializer as it goes on the wire: the patch, with [patch frames](#patch-frames). | Growing with players (see below). |
-| `framesSent` | count | State frames sent since the world loaded. | Rising slower than `sendRate` per second. |
+| `frameBytes` | bytes | The latest state frame sent over connections, encoded with the server's serializer as it goes on the wire: the patch, with [patch frames](#patch-frames). `0` when the latest send reached no connection, because every seat was on the fast path. | Growing with players (see below). |
+| `framesSent` | count | State frames sent over connections since the world loaded: one per send, however many connections got it. With a fast path, a send that reached no connection, because every seat was on the fast path, doesn't count. | Rising slower than `sendRate` per second, while seats are on the connection. |
 | `seated` | count | Seats held by a connection. | |
 | `away` | count | Seats held for a dropped player. They count toward `maxPlayers` and keep the world ticking. | Many away seats for long: players drop and do not come back within `seatGraceMs`. |
 | `saveMs` | ms | Duration of the latest save. | Long against `saveEveryMs`, or growing with the state's size. |
+
+A kit with a [fast path](/how-to/multiplayer-fast-path) adds five fields. They are absent without one.
+
+| Field | Unit | Meaning | A bad value |
+| --- | --- | --- | --- |
+| `fastSeats` | count | Seats whose frames go over the fast path. | Well below `seated` while clients have a fast path: their paths don't come up, or keep falling back. |
+| `fastFallbacks` | count | Times a seat's frames went back from the fast path to its connection since the world loaded. | A steady rise. |
+| `fastFrameBytes` | bytes | Mean size of the fast-path frames of the latest send. `0` when that send carried none. | Above about 1,100 bytes: a frame that no longer fits one network packet is lost if any of its packets is. |
+| `fastFramesSent` | count | Fast-path frames sent since the world loaded, one per seat per send. | |
+| `fastFramesTooLarge` | count | Fast-path frames larger than the seat's link carries, since the world loaded. Each went to that seat's connection whole. | Rising with every send: the state outgrew the link. |
 
 Durations use `performance.now()`. On deployed Cloudflare Workers that clock advances only after I/O, so tick durations, and often save durations, read `0` there. `wrangler dev` measures normally. See [Durations read 0 on deployed Workers](/how-to/multiplayer-on-cloudflare#durations-read-0-on-deployed-workers).
 
@@ -85,6 +101,7 @@ A world's rates are set in two places: the game's `defineWorld` and the server a
 | `seatGraceMs` | `multiplayer` options | 30 000 | How long a dropped player's seat is held. Longer survives slower reconnects; an away seat still counts toward `maxPlayers` and keeps a ticking world running. `0` leaves at once. |
 | `saveEveryMs` | `multiplayer` options | 5 000 | How often a ticking world writes its row. Lower loses less play to a restart or eviction, and writes more often. |
 | `frames` | `multiplayer` options | `'whole'` | `'patch'` sends only what changed since the previous frame. Fewer bytes when most of the state stands still, and one diff of the state per frame on the server. See [Patch frames](#patch-frames). |
+| `fastPathFallbackMs` | `multiplayer` options | 1 000 | With a [fast path](/how-to/multiplayer-fast-path): how long a seat may go without acknowledging a newer frame over it before its frames return to the connection. Shorter recovers sooner from a dead path; too short falls back on a brief burst of loss. |
 
 How the rates combine on the client:
 
@@ -98,6 +115,8 @@ There are no per-player views: every frame is encoded once per world and sent to
 
 - **Per client**, inbound bytes a second are `frameBytes × sendRate`, and `frameBytes` grows with the number of players.
 - **Per world**, outbound bytes a second are that times the number of seats, so they grow with the square of the player count.
+
+A seat on the [fast path](/how-to/multiplayer-fast-path) is the exception to "encoded once": its frames are patches against the frame that seat acknowledged, so the server diffs and encodes per group of seats that acknowledged the same frame. Watch `fastFrameBytes` for those seats.
 
 Watch `frameBytes` (client or server) as players join. To keep it down, keep in the state only what clients draw or predict, prefer short keys and flat records, and lower `sendRate` before you raise `tickRate`. This design suits tens of players in a world, not hundreds.
 
@@ -183,6 +202,8 @@ Per bot it reports the command round trip (from `send` until the command is appl
 
 A run exits non-zero and names the reasons on any join failure (with its code, such as `WORLD_FULL`), a world that closed, fewer than 90% of the expected ticks or frames, any dropped ticks, or a runner that is itself saturated. At the end every bot leaves its seat and the script exits at once instead of waiting for its sockets to close, which under Node against `wrangler dev` takes about 40 seconds.
 
+[`examples/game-arena-fast`](https://github.com/mertdogar/super-line/tree/main/examples/game-arena-fast) has a bot runner of its own for the [fast path](/how-to/multiplayer-fast-path), against its Node server: `pnpm bench --players 10 --duration 25`, and the same game over the WebSocket alone with `--no-fast`. It reports frames and commands per route, and fails a fast-path run on any fallback or any frame that arrives over the WebSocket while it measures. Its bots join two at a time, because WebRTC sessions from one public address connect reliably only one or two at once.
+
 Bots draw nothing and never read the prediction, so the client runs none for them. A browser player, which predicts its own character every frame, costs more on the client than a bot does.
 
 ::: warning A local run measures your machine, not Cloudflare
@@ -193,6 +214,7 @@ Under `wrangler dev` the Durable Object, the Worker in front of it and every bot
 
 - [Multiplayer game worlds](/how-to/plugin-multiplayer): the main guide.
 - [Run game worlds on Cloudflare](/how-to/multiplayer-on-cloudflare): one Durable Object per world, wakes and saves.
+- [Send frames over a lossy fast path](/how-to/multiplayer-fast-path): frames and movement over WebRTC, and what it costs.
 - [Server-ticked worlds](/concepts/server-ticked-worlds): why the server ticks and how frames are sent.
 - [Build a multiplayer game](/tutorials/build-a-multiplayer-game): the tutorial.
 - [`examples/game-arena`](https://github.com/mertdogar/super-line/tree/main/examples/game-arena): the profiling card (`src/profiler.ts`), the delay wrapper (`src/netsim.ts`) and the bot runner (`bench/run.ts`).

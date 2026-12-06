@@ -70,6 +70,19 @@ Each frame also carries `acks`: for every seat, the highest command sequence num
 
 `send()` returns a response too, `{ applied: true, tick }` or a rejection, and it would be natural to treat the response as the confirmation. It can't be. The response and the next frame travel separately, and they can arrive in either order. If the client dropped a command from its pending list when the response arrived, but the frame that includes the command was still on its way, the client would briefly predict from a state that has neither the command nor its replay, and your character would snap back and then forward again. So a command leaves the pending list only when a frame's `acks` cover it, or when it is rejected, or when the request fails. The response is for your code to react to; the frame is what keeps prediction honest.
 
+## The fast path
+
+Every route above runs over the player's connection, and a WebSocket is TCP: one lost packet holds up everything behind it until it is resent. For most of what a world sends, that is right. For a fast game it is not, because some of what a world sends is worthless once late. A frame that arrives after a newer one has nothing to say, and neither does a stick position after the player has moved the stick again.
+
+The [fast path](/how-to/multiplayer-fast-path) is a second, lossy route between the world and each seated player, beside the connection, for exactly that data: state frames and the commands the game marks as fast. It never resends. A lost frame is answered by the next frame, and a fast command rides along in every packet until a frame confirms it. Everything that must arrive stays on the connection: joining, seats, messages, the clock, resyncs. A player whose fast path fails keeps playing over the connection, so the fast path is an addition, never a requirement.
+
+Two things change on that route:
+
+- **A frame is patched against what each seat acknowledged.** The one-baseline-per-world design above rests on the connection delivering every frame in order. A lossy route breaks that assumption on purpose, so on the fast path the world does what games over UDP do: each seat reports the newest frame it holds, and its next frame is a patch against that one. A patch can never depend on a frame the seat doesn't have, however many were lost. The cost is one diff and one encoding per group of seats that acknowledged the same frame, instead of one per world, so "one encoding per room" holds only for frames that go over connections.
+- **A fast command gives up its answer.** On the connection, a command is answered applied or rejected. On the fast path, the only news is the next frame's acks, which show that the world consumed the command, not what it decided. The world is still the only authority, and every fast command is validated and run by the same `onCommand`; the player just never hears of a rejection.
+
+The fast path is WebRTC, through the Cloudflare Realtime SFU in the first provider, and only a WebRTC peer can send on it. So the world must run where WebRTC exists: a Node server or a Cloudflare Container. A Durable Object can't be a WebRTC peer, so a world in one stays on its WebSocket. The alternative that would have kept Durable Objects, clients publishing their own state through the SFU, was rejected because the server could no longer referee it.
+
 ## How the client hides latency
 
 The client side has three pieces, and together they make a server-run game feel local.
@@ -124,5 +137,6 @@ It also has no physics engine, matchmaking, lockstep, spectators, or lag compens
 - [Multiplayer worlds](/how-to/plugin-multiplayer): define a world, wire the server and client, and draw it.
 - [Run a world on Cloudflare](/how-to/multiplayer-on-cloudflare): one Durable Object per world.
 - [Measure and tune a world](/how-to/multiplayer-measure-and-tune): client and server stats, frame sizes, and send rates.
+- [Send frames over a lossy fast path](/how-to/multiplayer-fast-path): wire the fast path, and what it costs.
 - [Build a multiplayer game](/tutorials/build-a-multiplayer-game): a tutorial from an empty project to a playable arena.
 - [Hibernation and resumption](/concepts/hibernation): how a node in a Durable Object sleeps and wakes.

@@ -84,6 +84,7 @@ const howToSidebar = [
         items: [
           { text: 'Add game worlds', link: '/how-to/plugin-multiplayer' },
           { text: 'Run them on Cloudflare', link: '/how-to/multiplayer-on-cloudflare' },
+          { text: 'Add a lossy fast path', link: '/how-to/multiplayer-fast-path' },
           { text: 'Measure and tune', link: '/how-to/multiplayer-measure-and-tune' },
         ],
       },

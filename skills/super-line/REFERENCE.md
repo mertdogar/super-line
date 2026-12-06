@@ -1057,6 +1057,8 @@ defineWorld<S, C, M = never, P = undefined, E = never>(world: {
   onLeave?(state, ctx: PlayerContext): void   // on mpLeave, or when a dropped seat's grace runs out
   onCommand(state, command, ctx: PlayerContext): void
   onTick?(state, ctx: TickContext): void
+  fast?(command): boolean     // may this command travel on the fast path (when both halves have one)? default: none is fast.
+                              //   A fast command is resent until a frame acks it, run once in seq order, and NEVER answered
   predict?(state, ctx: TickContext): void     // client-side stand-in for onTick when the tick does work the client can't repeat
   entity?(state, id: EntityId): E | undefined // what the client draws for an id (player ids and e.g. 'ball' share one space)
   lerp?(from: E, to: E, alpha: number): E     // how to blend two entities
@@ -1071,10 +1073,12 @@ reject(code: string, reason?: string): never  // inside onCommand: state is rest
 
 multiplayerContract<W>(world: W): ContractPlugin & { world: W }
 // put the fragment in defineContract({ plugins: [fragment] }) AND pass the same object to multiplayerClient
-// adds to `shared` of every role: requests mpJoin/mpLeave/mpCommand/mpClock, events mp.state/mp.message/mp.seat/mp.closed
+// adds to `shared` of every role: requests mpJoin/mpLeave/mpCommand/mpClock/mpFast (fast-path signaling), events mp.state/mp.message/mp.seat/mp.closed
 //   — internal; use the client wrapper. Plus the server-only collection `mpWorlds` (deny-all to clients → FORBIDDEN)
 // world ids are 1..128 chars; player ids (principals) 1..256
 // also exports: CommandRejected, WORLDS_COLLECTION, types StateOf/CommandOf/MessageOf/ProfileOf/EntityOf<W>, CommandResult,
+//   CommandAnswer (CommandResult without `handled`: what a command over the connection gets), the fast-path provider
+//   interfaces FastPathServer/FastPathServerLink/FastPathClient/FastPathLink,
 //   StateFrame (has n?: number), PatchFrame, StatePatch, ArrayPatch, WorldServerStats, ClockReading, SeatChange, WorldClosedReason, WorldRow, JoinResult, PlayerId, EntityId
 // StatePatch mirrors the state's shape, holding only changed keys, each one of:
 //   a nested patch object (go into the key) · [value] (set the key) · 0 (delete the key)
@@ -1105,6 +1109,12 @@ multiplayer<W, Ctx = unknown>(opts: {
                             //   a throw reaches the joiner (SuperLineError keeps its code, else INTERNAL). No world/row is
                             //   created either way, and the next join retries. Re-runs after delete(id).
                             //   Without it, defineWorld's initialState() is used (which stays required)
+  fastPath?: FastPathServer // a second, lossy route to each seat for frames + fast commands, beside its connection. Ticking
+                            //   worlds only (ignored without tickRate). The world must run where WebRTC exists (Node, a
+                            //   Cloudflare Container) — NOT a Durable Object. Provider: cloudflareFastPath() below. With it,
+                            //   frames carry `n` in whole mode too
+  fastPathFallbackMs?: number // a seat that acks no newer frame that came over the fast path for this long goes back to
+                            //   its connection, whole frame first; default 1000
 }): {
   plugin: SuperLinePlugin   // createSuperLineServer({ collections, plugins: [mp.plugin] }) — no `collections` → throws at startup
   worlds: {
@@ -1127,8 +1137,11 @@ multiplayer<W, Ctx = unknown>(opts: {
 // WorldInfo = { id, tick, state, seats: { player, profile }[], live: boolean, updatedAt, stats?: WorldServerStats }
 
 // /client
-multiplayerClient<C, R, W>(client: SuperLineClient<C, R>, fragment: { world: W }, opts?: { clockEveryMs?: number }): MultiplayerClient<W>
+multiplayerClient<C, R, W>(client: SuperLineClient<C, R>, fragment: { world: W },
+  opts?: { clockEveryMs?: number; fastPath?: FastPathClient }): MultiplayerClient<W>
 // clockEveryMs: a ticking world is pinged for a clock reading this often (default 5000) — it also keeps a Durable Object awake
+// fastPath: the client half of a provider (cloudflareFastPathClient()). Opened after each join, reopened after a failure
+//   (backoff 1 s doubling to 30 s; 10 s to come up) or a reconnect; a server without one → the handle stops asking
 interface MultiplayerClient<W> {
   join(world: string): Promise<World<W>>  // same id again → same handle. Rejects FORBIDDEN · WORLD_FULL · WRONG_WORLD · STATE_INVALID
   close(): void                           // closes every handle 'disconnected'; does NOT close the SuperLineClient
@@ -1145,7 +1158,8 @@ interface World<W> {
   readonly closed: WorldCloseReason | undefined
   serverTick(now?: number): number | undefined // estimated fractional server tick; undefined until a clock reading
   stats(): WorldStats                     // plain numbers, cheap enough every render frame
-  send(command): Promise<CommandResult>   // { applied: true, tick } | { applied: false, code, reason? }
+  send(command): Promise<CommandResult>   // { applied: true, tick } | { applied: false, code, reason? } | { handled: true, tick }
+                                          //   each shape leaves the other key undefined: narrow on result.handled / result.applied
   on(type: 'frame' | 'message' | 'seat' | 'rejected' | 'closed', listener): () => void
   leave(): Promise<void>                  // closes 'left' and vacates the seat (game hears onLeave)
 }
@@ -1177,9 +1191,9 @@ type WorldCloseReason = 'deleted' | 'replaced' | 'lost' | 'removed' | 'left' | '
 | `STATE_INVALID` (seed) | the kit's `initialState` hook returned a state that isn't plain JSON or fails the state schema; no world is created |
 | thrown code / `INTERNAL` | the kit's `initialState` hook threw: a `SuperLineError` keeps its code, anything else is `INTERNAL`; no world is created |
 
-`CommandResult` codes (not thrown): your `reject(code)` codes · `INTERNAL` (onCommand threw something else) · `SUPERSEDED` (client-side, replaced before it left).
+`CommandResult` codes (not thrown): your `reject(code)` codes · `INTERNAL` (onCommand threw something else) · `SUPERSEDED` (client-side, replaced before it left) · `UNCONFIRMED` (fast path only: the client left the fast path, or the handle closed, before a frame confirmed the command; it may or may not have run, and is not resent over the connection).
 
-**Stats.** `world.stats(): WorldStats` = `{ rttMs, clockErrorMs, renderDelayTicks, renderDelayMs, latenessMs, jitterMs, predictionLeadTicks, framesPerSecond, frameBytes, msSinceFrame, pendingCommands, commandsSent, commandsApplied, commandsRejected, commandsSuperseded, correction, server }` (`rttMs`/`clockErrorMs`/`latenessMs`/`correction` may be `undefined`; `frameBytes` on client and server is the frame as sent on the wire, so the patch under `frames: 'patch'`; `correction` = how far the latest frame moved your predicted entity, over the numeric fields `entity` returns). `server` is `WorldServerStats | undefined` from the latest clock reply, present only when the server runs `stats: true`: `{ tickMsLast, tickMsMean, tickMsMax, ticksPerSecond, ticksDropped, frameBytes, framesSent, seated, away, saveMs }` (mean/max/rate over the last completed one-second window; `ticksDropped` = catch-up ticks skipped after the loop fell more than 5 behind). The kit returns the same as `stats` from `worlds.get`/`worlds.list`. Pass `clockEveryMs: 1000` to refresh `server` about once a second. On deployed Cloudflare Workers `performance.now()` advances only on I/O, so tick (and save) durations read `0`; `wrangler dev` measures them.
+**Stats.** `world.stats(): WorldStats` = `{ rttMs, clockErrorMs, renderDelayTicks, renderDelayMs, latenessMs, jitterMs, predictionLeadTicks, framesPerSecond, frameBytes, msSinceFrame, pendingCommands, commandsSent, commandsApplied, commandsHandled, commandsRejected, commandsSuperseded, correction, server, fastPath, fastFramesLost, fastFallbacks, fastPacketsTrimmed, fastCommandsTooLarge }` (`rttMs`/`clockErrorMs`/`latenessMs`/`correction` may be `undefined`; `frameBytes` on client and server is the frame as sent on the wire, so the patch under `frames: 'patch'`; `correction` = how far the latest frame moved your predicted entity, over the numeric fields `entity` returns). `server` is `WorldServerStats | undefined` from the latest clock reply, present only when the server runs `stats: true`: `{ tickMsLast, tickMsMean, tickMsMax, ticksPerSecond, ticksDropped, frameBytes, framesSent, seated, away, saveMs, fastSeats?, fastFallbacks?, fastFrameBytes?, fastFramesSent?, fastFramesTooLarge? }` (the `fast*` fields only when the kit has a fast path; `frameBytes`/`framesSent` then count connection frames only; `frameBytes`/`fastFrameBytes` read 0 when the latest send carried no frame on that route; server stats ride only in the `mpClock` reply, never in a frame) (mean/max/rate over the last completed one-second window; `ticksDropped` = catch-up ticks skipped after the loop fell more than 5 behind). The kit returns the same as `stats` from `worlds.get`/`worlds.list`. Pass `clockEveryMs: 1000` to refresh `server` about once a second. On deployed Cloudflare Workers `performance.now()` advances only on I/O, so tick (and save) durations read `0`; `wrangler dev` measures them.
 
 **Saving.** A new world's state comes from the kit's `initialState(worldId)` hook when given, else `defineWorld`'s `initialState()`. Each world is one row in `mpWorlds` (state, tick, seats with profiles), written on join, leave/grace expiry, every `saveEveryMs` while ticking, and after every applied command in a world with no tick. A crash can lose up to one save interval of a ticking world. On the first join after a restart the world loads from its row with every seat away. A row is capped at 2 MB on Durable Object SQLite; a failed save is logged and the world keeps running from memory.
 
@@ -1188,6 +1202,41 @@ type WorldCloseReason = 'deleted' | 'replaced' | 'lost' | 'removed' | 'left' | '
 **Patch frames.** `frames: 'patch'` cuts bytes when most of the state does not change between frames (a big layout beside moving players). When nearly everything moves every frame it gains little and costs a diff per frame, so whole is the default. An array is patched per element only while its elements keep their places (an insert or removal before the end sends it whole): keep things that come and go in records keyed by id, and keep still parts apart from moving ones (`{ layout, players }`).
 
 **Limits.** Every player gets the same frames at the send rate, whole or patched. No per-player views, so tens of players rather than hundreds with whole frames, and no per-player secrets in the state (player ids are visible to all; send private data as a `message` to one player). A world lives on one node (no cluster routing; one kit — one world definition — per server). No physics engine, matchmaking, lockstep, spectators or lag compensation. The client imports no rendering engine.
+
+**Fast path.** An optional second, lossy route between a ticking world and each seated player, beside the connection, carrying only state frames and commands `fast(cmd)` marks. Joining, seats, messages, the clock and resyncs stay on the connection; a player whose fast path fails keeps playing over it. One route at a time per seat: frames keep coming over the connection until frames are seen arriving on the fast path, then stop; with no newer fast frame acked for `fastPathFallbackMs` they return to the connection, whole frame first (`fastFallbacks`). Fast frames are patches against the frame THAT seat acknowledged (whole when it holds none of the server's last 64), whatever `frames` says. Fast commands: resent in every packet until a frame's acks cover them, deduped by seq, validated against `command` and `fast` on the server, run once in order (also when a later command goes over the connection meanwhile); the result is `{ handled: true, tick }` (estimated tick), never applied-vs-rejected, no `rejected` event. A command marked fast goes over the connection, with an ordinary answer, while the path is down, when 64 are unconfirmed, or when a packet with only it would not fit the link. Size: the plugin never hands a provider a message above the link's `maxBytes`; a frame too large goes to that seat's connection whole for that one frame (`fastFramesTooLarge`), a packet too large drops its newest commands for later packets (`fastPacketsTrimmed`). The fast path belongs to one connection: a drop closes it, the reconnect rejoins from a whole frame and opens a new one. Not measured: behaviour under real loss, any gain over WebSocket, a deployed Container.
+
+## @super-line/multiplayer-cloudflare
+
+**The fast-path provider over the Cloudflare Realtime SFU.** Subpaths: `.` (server half, runs with the world; needs the optional peer `node-datachannel`) · `/client` (browser half, the browser's `RTCPeerConnection`). Frames and input ride unordered, never-retransmitted WebRTC data channels (`ordered: false, maxRetransmits: 0`) relayed by the SFU. **A world in a Durable Object can't use it** (only a WebRTC peer can use an SFU data channel): run the world in a Node server or a Cloudflare Container.
+
+```ts
+// .  (server)
+cloudflareFastPath(opts: {
+  appId: string            // Realtime SFU app id
+  token: string            // its API token — stays in this process; the browser half never sees it
+  timeoutMs?: number       // each SFU API call fails after this long, default 10000
+  fetch?: typeof fetch     // default globalThis.fetch
+  rtc?: typeof RTCPeerConnection // default node-datachannel's polyfill
+  iceServers?: RTCIceServer[]    // default Cloudflare's STUN server
+}): FastPathServer & {
+  readonly seats: number          // seats holding a fast path now, set up or setting up
+  readonly framesDropped: number  // frames skipped because the seat's channel still held more unsent data than the new frame's size
+  close(): Promise<void>          // ends every link, then the server's own peer; call on shutdown
+}
+// also exports: MAX_SEATS (500), SfuError, types ClientSignal/ServerSignal, CloudflareFastPathOptions, CloudflareFastPath
+
+// /client  (browser)
+cloudflareFastPathClient(opts?: { rtc?: typeof RTCPeerConnection; iceServers?: RTCIceServer[] }): FastPathClient
+// in Node (bots, tests): rtc: RTCPeerConnection from 'node-datachannel/polyfill' (cast to typeof globalThis.RTCPeerConnection)
+```
+
+- **Wiring:** `multiplayer({ ..., fastPath: cloudflareFastPath({ appId, token }) })` + `multiplayerClient(client, fragment, { fastPath: cloudflareFastPathClient() })`. Retry and fallback are the plugin's job, not the provider's.
+- **Credentials:** the server creates each player's SFU session on the player's behalf; client signaling carries no session id, channel name or seat, so a client reaches only its own session.
+- **Capacity:** one live SFU session and one peer connection at a time per server process (retired and replaced, the old one draining, when its channel-id budget could be spent — calls with an unknown outcome count against it — or the peer refuses an id as too high); one seat = one channel id each way, ~511 ids fit a peer connection, so at most 500 fast seats per process (`MAX_SEATS`; the next open fails, that player stays on the connection).
+- **Size:** each link's `maxBytes` = the smallest maximum either end advertised, ≤ 256 KiB. About 1,100 bytes fit one network packet; a larger frame is lost if any of its packets is.
+- **Pacing/backpressure:** a burst of more than 20 frames goes out in up to five slices ≤ 10 ms apart; a seat whose channel still holds more unsent data than the new frame's size skips it (`framesDropped`).
+- **One public IP connects one or two WebRTC sessions at a time** reliably; bot runners join two at a time.
+- **Cost:** SFU egress (Cloudflare → clients) is $0.05/GB after 1,000 GB free per month shared with TURN (Cloudflare's Realtime pricing page); a Container's own egress is billed separately.
 
 ## Contract plugins (compile-time contract merge)
 

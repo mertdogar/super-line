@@ -7,6 +7,16 @@ run `pnpm changelog` rather than editing by hand.
 
 ### Bug Fixes
 
+- **unity:** Keep SuperLine.Unity through code stripping in com.superline.client 0.3.2 ([0942b04])
+
+### Documentation
+
+- **changelog:** Root aggregate for unity 0.3.1 ([85fdce7])
+
+## 2026-12-07
+
+### Bug Fixes
+
 - **unity:** A string that looks like a date stays a string in com.superline.client 0.3.1 ([da0e807])
 
 ### Documentation

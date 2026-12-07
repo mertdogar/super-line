@@ -7,6 +7,16 @@ run `pnpm changelog` rather than editing by hand.
 
 ### Features
 
+- **unity:** Row collections, a chat client, the close reason and request headers in com.superline.client 0.3.0 ([f4ab99c])
+
+### Documentation
+
+- **changelog:** Root aggregate for the 2026-12-07 release ([410292b])
+
+## 2026-12-07
+
+### Features
+
 - **unity:** Kart lobby asking for the player's name, server address from the page ([e1cff9d])
 - **examples:** Game-kart in a Cloudflare Container, serving the Unity Web build ([aad84fe])
 - **unity:** The kart game end to end in a Web player ([10f4ba9])

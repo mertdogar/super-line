@@ -58,8 +58,46 @@ The Web Player settings the Jolt archive is built for: **Target WebAssembly 2023
 Unity -batchmode -nographics -projectPath unity/kart -buildTarget WebGL -executeMethod Kart.Editor.WebBuild.Build
 ```
 
-It builds the scenes in the build settings into `Build/Web` (or the folder in `KART_WEB_OUT`). The build is
-Brotli-compressed, so serve it with `Content-Encoding: br` on the `.br` files.
+It builds the scenes in the build settings into `Build/Web` (or the folder in `KART_WEB_OUT`). Unity rewrites a few
+URP settings files during a Web build (`Assets/Settings/*.asset`, `ProjectSettings/GraphicsSettings.asset`); restore
+them with `git checkout` unless you meant to change them.
+
+### Run the Web player locally
+
+1. Start the server: `pnpm start` in `examples/game-kart` (its `.dev.vars` turns the fast path on).
+2. Serve `Build/Web` from `localhost` (browsers allow WebRTC, and so the fast path, only on `localhost` or HTTPS). The
+   build is Brotli-compressed: the server must send `Content-Encoding: br` with each `.br` file.
+3. Open `http://localhost:<port>/index.html`. The page's query sets what the Inspector sets in the Editor:
+
+| Parameter | Effect |
+| --- | --- |
+| `server=ws://localhost:8080/ws` | the server |
+| `player=alice` | signs in (or up) as `kart-alice@example.com`; give each tab its own name to race yourself |
+| `fast=0` | WebSocket only |
+| `stats=1` | logs one `[KartStats]` JSON line a second to the browser console: fast path, RTT, frames per second and bytes, lost frames, fallbacks, the per-frame corrections and the own kart's drawing cost |
+
+The karts and crates are drawn with URP's `Lit` material, the same one as the track, set on `KartGame`'s
+**Material**. The Editor gives `CreatePrimitive` that material by default; a player build has no default material for
+URP, so without it they draw magenta.
+
+### What has been run on the Web
+
+In headless Chrome 158 on an Apple M1 Max with SwiftShader (software WebGL), from `localhost`, against a local
+`examples/game-kart` with the Cloudflare SFU fast path:
+
+- sign-up, join, and a 20 s drive with throttle and steering, over the fast path and over the WebSocket only. The fast
+  path was up about 1.5 s after the join, with 30 frames/s, no lost frames and no fallbacks; drawing the own kart cost
+  about 0.1 ms per rendered frame;
+- two tabs as two players in one race: each draws the other's kart where the server puts it, and a kart driven into
+  a standing one pushes it along, with corrections of 0.3 to 0.4 m a frame for both while they touch (the client
+  treats other karts as unmoving obstacles);
+- a reload: it signs back in with the stored token and rejoins on the same seat, fast path included.
+
+The browser's measured RTT is about 16 ms higher than the Editor's against the same local server: a Web player has
+no threads, so the client's timers and continuations run once per rendered frame.
+
+Not yet run: a real GPU, Firefox, Safari, mobile browsers, a page served over HTTPS (`wss://`), a deployed server, a
+hidden tab (frames, and with them the client's clocks, stop), and a person playing it.
 
 ## Edit a track
 

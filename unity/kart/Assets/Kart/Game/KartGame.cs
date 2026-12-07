@@ -29,6 +29,10 @@ namespace Kart
         public bool fastPath = true;
         [Tooltip("Keep the access token between launches.")]
         public bool rememberSignIn = true;
+        [Tooltip("The karts' and crates' material, tinted per object. A player build has no default material for URP, so without one they draw magenta.")]
+        public Material material;
+        [Tooltip("Log the connection's stats, corrections and drawing cost once a second, as one JSON line.")]
+        public bool logStats;
 
         static readonly Vector3 KartSize = new Vector3(1.2f, 0.5f, 1.8f);
         const float CrateSize = 0.8f;
@@ -60,6 +64,29 @@ namespace Kart
         Drive sent;
         readonly Dictionary<string, Transform> drawn = new Dictionary<string, Transform>();
 
+        void Awake()
+        {
+#if UNITY_WEBGL && !UNITY_EDITOR
+            // The Web player takes its settings from the page's query: ?server=ws://…&player=name&fast=0&stats=1.
+            var url = Application.absoluteURL;
+            var q = url.IndexOf('?');
+            if (q < 0) return;
+            foreach (var pair in url.Substring(q + 1).Split('#')[0].Split('&'))
+            {
+                var eq = pair.IndexOf('=');
+                if (eq < 0) continue;
+                var value = Uri.UnescapeDataString(pair.Substring(eq + 1));
+                switch (pair.Substring(0, eq))
+                {
+                    case "server": serverUrl = value; break;
+                    case "player": email = $"kart-{value}@example.com"; displayName = value; break;
+                    case "fast": fastPath = value != "0"; break;
+                    case "stats": logStats = value == "1"; break;
+                }
+            }
+#endif
+        }
+
         async void Start()
         {
             var bytes = trackFile.bytes;
@@ -69,7 +96,7 @@ namespace Kart
             auth = new AuthClient(new AuthClientOptions
             {
                 AuthedRole = "user",
-                Storage = rememberSignIn ? new PlayerPrefsTokenStorage("superline.kart.token") : null,
+                Storage = rememberSignIn ? new PlayerPrefsTokenStorage("superline.kart.token." + email) : null,
                 Connect = (role, ps) => new SuperLineClient(new SuperLineClientOptions
                 {
                     Transport = new WebSocketTransport(serverUrl),
@@ -141,6 +168,7 @@ namespace Kart
                 OwnKart = t;
                 Blend(t);
             }
+            if (logStats) LogStats(w);
             for (var i = 0; i < state.Props.Count; i++)
             {
                 var id = KartWorld.PropId(i);
@@ -184,6 +212,53 @@ namespace Kart
             t.SetPositionAndRotation(t.position + blendOffset, blendRotation * t.rotation);
         }
 
+        readonly List<double> loggedCorrections = new List<double>();
+        readonly List<double> loggedPredictMs = new List<double>();
+        KartState loggedState;
+        float loggedAt;
+        bool loggedFastPath;
+
+        void LogStats(World<KartState, Drive, Pose> w)
+        {
+            var s = w.Stats();
+            loggedPredictMs.Add(PredictMs);
+            if (!ReferenceEquals(w.State, loggedState))
+            {
+                loggedState = w.State;
+                if (s.Correction.HasValue) loggedCorrections.Add(s.Correction.Value);
+            }
+            if (Time.realtimeSinceStartup - loggedAt < 1 && s.FastPath == loggedFastPath) return;
+            loggedAt = Time.realtimeSinceStartup;
+            loggedFastPath = s.FastPath;
+            var positions = new Newtonsoft.Json.Linq.JObject();
+            foreach (var player in w.State.Seats.Keys)
+            {
+                var kart = w.State.KartOf(player);
+                if (kart == null) continue;
+                var p = KartBody.Decode(kart.Body).Position;
+                positions[player] = new Newtonsoft.Json.Linq.JArray(Math.Round(p.X, 2), Math.Round(p.Z, 2));
+            }
+            var line = new Newtonsoft.Json.Linq.JObject
+            {
+                ["t"] = Math.Round(Time.realtimeSinceStartup, 3),
+                ["seat"] = w.SeatId,
+                ["karts"] = w.State.Seats.Count,
+                ["fastPath"] = s.FastPath,
+                ["rttMs"] = s.RttMs,
+                ["framesPerSecond"] = s.FramesPerSecond,
+                ["frameBytes"] = s.FrameBytes,
+                ["fastFramesLost"] = s.FastFramesLost,
+                ["fastFallbacks"] = s.FastFallbacks,
+                ["commands"] = s.CommandsSent,
+                ["positions"] = positions,
+                ["corrections"] = new Newtonsoft.Json.Linq.JArray(loggedCorrections.ConvertAll(x => (object)Math.Round(x, 5)).ToArray()),
+                ["predictMs"] = new Newtonsoft.Json.Linq.JArray(loggedPredictMs.ConvertAll(x => (object)Math.Round(x, 3)).ToArray()),
+            };
+            loggedCorrections.Clear();
+            loggedPredictMs.Clear();
+            UnityEngine.Debug.Log("[KartStats] " + line.ToString(Newtonsoft.Json.Formatting.None));
+        }
+
         static Quaternion Unity(Quat q) => new Quaternion((float)q.X, (float)q.Y, (float)q.Z, (float)q.W);
 
         Transform Place(string id, Vector3 size, Color color)
@@ -194,7 +269,9 @@ namespace Kart
                 var go = GameObject.CreatePrimitive(PrimitiveType.Cube);
                 go.name = id;
                 Destroy(go.GetComponent<Collider>());
-                go.GetComponent<Renderer>().material.color = color;
+                var r = go.GetComponent<Renderer>();
+                if (material != null) r.sharedMaterial = material;
+                r.material.color = color;
                 t = go.transform;
                 t.localScale = size;
                 drawn[id] = t;

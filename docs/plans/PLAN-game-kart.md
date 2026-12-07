@@ -124,6 +124,14 @@ Measured on one laptop (Apple M1 Max, load average 7–18), local server, unless
    Jolt's single-threaded job system. The kart game built for Web, joined a local server over the browser WebSocket
    and drove through a checkpoint in headless Chrome.
 
+6. **Web end to end** (headless Chrome with a software renderer, localhost, local server with SFU credentials).
+   Fast path up 1.6–1.7 s after join, 30 frames per second, 169–195 B frames, 0 lost, 0 fallbacks, RTT 21–45 ms
+   (about 16 ms above the Editor's, because Web timers run once per rendered frame). Two tabs see each other, and a
+   reload rejoins the same seat. Correction settles near 1 mm, but a 2–5 s burst of up to 1.16 m appears at the start
+   of a drive over the fast path while the kart accelerates and the RTT estimate settles; macOS shows the same shape
+   (max 0.54 m), so it is in the package's tick alignment, not in Web or Jolt. While two karts touch, both players
+   see 0.3–0.4 m corrections every frame, because the client holds other karts still.
+
 **Not measured or not done:** correction under real latency (the Unity side has no delay facility); any browser
 other than headless Chromium; a real GPU; packet loss; the kart server in a deployed Container; more than one human
 player. Other karts are held still at their latest frame position on the client and crates are not simulated there,

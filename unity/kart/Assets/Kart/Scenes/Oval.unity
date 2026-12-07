@@ -833,6 +833,8 @@ MonoBehaviour:
   displayName: unity
   fastPath: 1
   rememberSignIn: 1
+  material: {fileID: 2100000, guid: 31321ba15b8f8eb4c954353edc038b1d, type: 2}
+  logStats: 0
 --- !u!4 &1309352120
 Transform:
   m_ObjectHideFlags: 0

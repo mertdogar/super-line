@@ -107,6 +107,7 @@ namespace SuperLine.Multiplayer
 
         JObject joined;
         JObject latest;
+        StateNode state;
         TState latestTyped;
         bool latestTypedSet;
         string closedReason;
@@ -137,7 +138,7 @@ namespace SuperLine.Multiplayer
         long? fastSeen;
         readonly List<FastCommand> fastSent = new List<FastCommand>();
         readonly HashSet<long> viaConn = new HashSet<long>();
-        readonly Dictionary<long, JToken> held = new Dictionary<long, JToken>();
+        readonly Dictionary<long, StateNode> held = new Dictionary<long, StateNode>();
         readonly Queue<long> heldOrder = new Queue<long>();
         int fastLost, fastFallbacks, fastTrimmed, fastTooLarge;
         object glidedFrom;
@@ -258,7 +259,7 @@ namespace SuperLine.Multiplayer
             public double TickRate => w.TickRate;
             public double SendRate => w.SendRate;
             public long Tick => (long)w.latest["tick"];
-            public JToken State => w.latest["state"];
+            public StateNode State => w.state;
             public double? ServerTick(double now) => w.SendTick(now);
         }
 
@@ -272,7 +273,7 @@ namespace SuperLine.Multiplayer
         {
             if (!latestTypedSet)
             {
-                latestTyped = latest["state"].ToObject<TState>(json);
+                latestTyped = state.To<TState>(json);
                 latestTypedSet = true;
             }
             return latestTyped;
@@ -518,12 +519,13 @@ namespace SuperLine.Multiplayer
             fastSeen = Math.Max(fastSeen ?? 0, n);
             var latestN = (long?)latest["n"];
             if (latestN != null && n <= latestN) return;
-            JToken next = r["state"];
+            StateNode next;
             if (r["patch"] != null)
             {
                 if (!held.TryGetValue((long)r["base"], out var from)) return;
-                next = StatePatch.Apply(from, r["patch"]);
+                next = from.Apply(r["patch"]);
             }
+            else next = StateNode.From(r["state"]);
             if (fastMode && latestN != null) fastLost += (int)(n - latestN.Value - 1);
             fastMode = true;
             fastAt = LocalClock.Now;
@@ -531,10 +533,9 @@ namespace SuperLine.Multiplayer
             var f = new JObject { ["world"] = Id };
             foreach (var p in r.Properties())
                 if (p.Name != "base" && p.Name != "patch" && p.Name != "state") f[p.Name] = p.Value;
-            f["state"] = next;
             wire = sized = f;
             frameBytes = data.Length;
-            Accept(f);
+            Accept(f, next);
         }
 
         // ---- frames ----
@@ -544,7 +545,7 @@ namespace SuperLine.Multiplayer
             var n = (long?)f["n"];
             if (fastPath == null || n == null) return;
             if (!held.ContainsKey(n.Value)) heldOrder.Enqueue(n.Value);
-            held[n.Value] = f["state"];
+            held[n.Value] = state;
             while (held.Count > Held && heldOrder.Count > 0) held.Remove(heldOrder.Dequeue());
         }
 
@@ -554,6 +555,7 @@ namespace SuperLine.Multiplayer
             joined = j;
             var frame = (JObject)j["frame"];
             latest = wire = frame;
+            state = StateNode.From(frame["state"]);
             latestTypedSet = false;
             owner.AtLeastSeq((long?)frame["acks"]?[SeatId] ?? 0);
             clock.Reading((double)frame["tick"], TickRate, (double?)frame["ms"], (string)frame["epoch"], now);
@@ -561,11 +563,11 @@ namespace SuperLine.Multiplayer
             Hold(frame);
         }
 
-        void Accept(JObject f)
+        void Accept(JObject f, StateNode next)
         {
             var now = LocalClock.Now;
             var made = predictor.LastMade;
-            hasCorrectFrom = def.HasEntity && def.HasCommand && TickRate > 0 && made != null && ReferenceEquals(made.Base, latest["state"]);
+            hasCorrectFrom = def.HasEntity && def.HasCommand && TickRate > 0 && made != null && ReferenceEquals(made.Base, state);
             if (hasCorrectFrom) correctFrom = made.State;
             if ((string)f["epoch"] != (string)latest["epoch"])
             {
@@ -573,6 +575,7 @@ namespace SuperLine.Multiplayer
                 heldOrder.Clear();
             }
             latest = f;
+            state = next;
             latestTypedSet = false;
             Hold(f);
             if ((string)f["epoch"] != clock.Epoch) clock.Reading((double)f["tick"], TickRate, (double?)f["ms"], (string)f["epoch"], now);
@@ -619,6 +622,7 @@ namespace SuperLine.Multiplayer
         {
             if (closedReason != null) return;
             JObject f;
+            StateNode next;
             var n = (long?)received["n"];
             var latestN = (long?)latest["n"];
             if (received["patch"] != null)
@@ -632,12 +636,16 @@ namespace SuperLine.Multiplayer
                 f = new JObject();
                 foreach (var p in received.Properties())
                     if (p.Name != "patch") f[p.Name] = p.Value;
-                f["state"] = StatePatch.Apply(latest["state"], received["patch"]);
+                next = state.Apply(received["patch"]);
             }
             else if (fastPath != null && n != null && (string)received["epoch"] == (string)latest["epoch"] && n <= (latestN ?? -1)) return;
-            else f = received;
+            else
+            {
+                f = received;
+                next = StateNode.From(received["state"]);
+            }
             wire = received;
-            Accept(f);
+            Accept(f, next);
             if (LocalClock.Now - fastAt > 3_000 / SendRate) LeaveFast();
         }
 

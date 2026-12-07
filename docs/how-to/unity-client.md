@@ -25,7 +25,7 @@ Desktop and mobile players use `System.Net.WebSockets` and `com.unity.webrtc`. W
 In **Window → Package Manager → + → Install package from git URL**, add:
 
 ```
-https://github.com/mertdogar/super-line.git?path=unity/com.superline.client#unity-v0.3.2
+https://github.com/mertdogar/super-line.git?path=unity/com.superline.client#unity-v0.4.0
 ```
 
 Unity installs its two dependencies, `com.unity.nuget.newtonsoft-json` and `com.unity.webrtc`, with it.
@@ -251,6 +251,34 @@ void Update()
 - `Stats()` is cheap enough to read every frame, for a debug overlay.
 - `Leave()` gives the seat up. `mp.Dispose()` stops following every world but leaves the seats, which the
   server holds for its grace period.
+
+### Large states
+
+The client keeps each frame's state as a tree that shares everything a patch left alone, so a patch frame
+costs memory in proportion to what changed. Your state type is still built from the whole state for each
+frame. For a large part your rules never change (a map, a level layout), give that member a converter that
+takes it uncopied:
+
+```csharp
+sealed class Uncopied : JsonConverter
+{
+    public override bool CanConvert(Type type) => true;
+    public override object ReadJson(JsonReader reader, Type type, object existing, JsonSerializer serializer) =>
+        reader is StateReader state ? state.TakeToken() : JToken.Load(reader);
+    public override void WriteJson(JsonWriter writer, object value, JsonSerializer serializer) =>
+        ((JToken)value).WriteTo(writer);
+}
+
+sealed class State
+{
+    [JsonConverter(typeof(Uncopied))] public JToken Map;
+    public Dictionary<string, Player> Players;
+}
+```
+
+`TakeToken()` returns the same token for every frame in which that part did not change, so treat it as
+read-only. Override `Clone` in your `WorldDefinition` as well: its default is a JSON round trip of the whole
+state, run once per predicted command.
 
 ## Add the fast path
 

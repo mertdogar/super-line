@@ -16,7 +16,7 @@ namespace SuperLine.Multiplayer
         double SendRate { get; }
         long Tick { get; }
         /// <summary>The latest server state; its identity says whether it changed.</summary>
-        JToken State { get; }
+        StateNode State { get; }
         double? ServerTick(double now);
     }
 
@@ -37,7 +37,7 @@ namespace SuperLine.Multiplayer
 
         internal sealed class Made
         {
-            public JToken Base;
+            public StateNode Base;
             public int Version;
             public long From;
             public long To;
@@ -129,7 +129,7 @@ namespace SuperLine.Multiplayer
                 return made.State;
 
             var seat = source.Seat;
-            var state = baseState.ToObject<TState>(json);
+            var state = baseState.To<TState>(json);
             var next = 0;
             void ApplyDue(double before, long at)
             {

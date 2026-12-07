@@ -6,9 +6,11 @@
   "scripts": {
     "start": "tsx --env-file-if-exists=.dev.vars src/server.ts",
     "dev": "tsx watch --env-file-if-exists=.dev.vars src/server.ts",
+    "build": "node scripts/build-server.mjs",
+    "container:dev": "pnpm build && wrangler dev",
     "vectors": "tsx scripts/body-vectors.ts && tsx scripts/handling-vectors.ts && tsx scripts/parity-vectors.ts",
     "bench": "tsx bench/frames.ts",
-    "typecheck": "tsc --noEmit -p tsconfig.json"
+    "typecheck": "tsc --noEmit -p tsconfig.json && tsc --noEmit -p tsconfig.worker.json"
   },
   "dependencies": {
     "@super-line/collections-memory": "workspace:*",
@@ -23,7 +25,10 @@
     "zod": "^4.2.0"
   },
   "devDependencies": {
+    "@cloudflare/workers-types": "^5.20261013.1",
+    "esbuild": "^0.25.12",
     "tsx": "^4.22.4",
-    "typescript": "^5.7.2"
+    "typescript": "^5.7.2",
+    "wrangler": "^4.151.0"
   }
 }

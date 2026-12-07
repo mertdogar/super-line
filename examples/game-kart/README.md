@@ -21,6 +21,28 @@ WebSocket alone.
 
 The tests run in the repo's fast lane: `pnpm test:fast examples/game-kart` from the root.
 
+## Run it in a Container
+
+The same server, bundled, runs in a Cloudflare Container. A small Worker (`src/worker.ts`) serves the Unity Web build
+from `./web` and forwards `/ws` to a Durable Object that starts the Container with the two SFU values from **Worker
+secrets**, waits for `/health`, and forwards the socket to port 8080. Every race lives in that one Container.
+
+```bash
+pnpm build           # the server into dist-server/server.mjs (Jolt inside, node-datachannel stays outside)
+# the Web player into ./web, from the repo root:
+KART_WEB_OUT="$PWD/web" Unity -batchmode -nographics -projectPath ../../unity/kart -buildTarget WebGL -executeMethod Kart.Editor.WebBuild.Build
+pnpm container:dev   # pnpm build && wrangler dev: Worker + Container on http://localhost:8787 (needs Docker)
+npx wrangler deploy --secrets-file .dev.vars
+```
+
+The Web player races on the server that served its page, so the deployed address needs no parameters. Unity writes
+`Build/*.br` already Brotli-compressed; the Worker answers those itself, as stored, with `Content-Encoding: br` and
+their length, because the asset server would compress them a second time. They are sent whole on every load.
+
+Checked once, deployed: the page loads in Chrome, a typed name joins a race on the fast path (round trip 36 to 44 ms,
+0 frames lost), three players see each other. The Container stops 10 minutes after its Durable Object goes inactive;
+accounts and races are in memory, so a new Container starts empty; anyone who can open the page can race.
+
 ## How the world works
 
 The world's JSON state is the truth. It holds, per kart, its input (`steer`, `throttle`, `brake`), its race progress

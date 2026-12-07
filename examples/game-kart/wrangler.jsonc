@@ -1,0 +1,26 @@
+// A Worker serves the Unity Web build from ./web and forwards the WebSocket on /ws to one Container, which runs the
+// Node world server (src/server.ts, bundled by `pnpm build`) for every race.
+{
+  "$schema": "node_modules/wrangler/config-schema.json",
+  "name": "super-line-game-kart",
+  "main": "./src/worker.ts",
+  "compatibility_date": "2026-10-01",
+  // The Worker runs first for /Build/*: Unity writes those files already Brotli-compressed.
+  "assets": { "directory": "./web", "binding": "ASSETS", "run_worker_first": ["/Build/*"] },
+  "containers": [
+    {
+      "class_name": "KartContainer",
+      "scheduling_policy": "durable_object",
+      "images": { "base": { "dockerfile": "./Dockerfile" } }
+    }
+  ],
+  "durable_objects": {
+    "bindings": [{ "name": "KART", "class_name": "KartContainer" }]
+  },
+  "exports": {
+    "KartContainer": { "type": "durable-object", "storage": "sqlite" }
+  },
+  // `wrangler secret put` each one before deploying; locally they come from .dev.vars.
+  "secrets": { "required": ["REALTIME_SFU_APP_ID", "REALTIME_SFU_BEARER_TOKEN"] },
+  "observability": { "enabled": true }
+}

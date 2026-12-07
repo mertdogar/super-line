@@ -5,6 +5,16 @@ run `pnpm changelog` rather than editing by hand.
 
 ## 2026-12-07
 
+### Features
+
+- **unity:** A patch frame shares the state it left alone in com.superline.client 0.4.0 ([8a7bdf7])
+
+### Documentation
+
+- **changelog:** Root aggregate for multiplayer-cloudflare 0.1.1 ([9e409e8])
+
+## 2026-12-07
+
 ### Bug Fixes
 
 - **multiplayer-cloudflare:** Cap a link's maxBytes at 64 KiB, the SFU's real limit ([527c60d])

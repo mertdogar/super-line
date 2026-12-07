@@ -1240,7 +1240,7 @@ cloudflareFastPathClient(opts?: { rtc?: typeof RTCPeerConnection; iceServers?: R
 
 ## com.superline.client (Unity, C#)
 
-**A Unity client for the same TypeScript server** — no server change. UPM git URL `https://github.com/mertdogar/super-line.git?path=unity/com.superline.client#unity-v0.4.0`; Unity 6000.3+; desktop and mobile players (`System.Net.WebSockets` + `com.unity.webrtc`) and Web players (the browser's `WebSocket` + `RTCPeerConnection` through a bundled `.jslib`; `com.unity.webrtc` is not built there). Assemblies: `SuperLine.Core` (no `UnityEngine`, netstandard2.1: client, auth, multiplayer) · `SuperLine.Unity` (`PlayerPrefsTokenStorage`, `CloudflareFastPath`, `MainThread`). Scope: requests/events/topics, read-only row collections, plugin-auth, plugin-chat channels and messages, plugin-multiplayer, the Cloudflare fast path. Not: row writes, CRDT docs, chat streaming/resources, peer.
+**A Unity client for the same TypeScript server** — no server change. UPM git URL `https://github.com/mertdogar/super-line.git?path=unity/com.superline.client#unity-v0.4.1`; Unity 6000.3+; desktop and mobile players (`System.Net.WebSockets` + `com.unity.webrtc`) and Web players (the browser's `WebSocket` + `RTCPeerConnection` through a bundled `.jslib`; `com.unity.webrtc` is not built there). Assemblies: `SuperLine.Core` (no `UnityEngine`, netstandard2.1: client, auth, multiplayer) · `SuperLine.Unity` (`PlayerPrefsTokenStorage`, `CloudflareFastPath`, `MainThread`). Scope: requests/events/topics, read-only row collections, plugin-auth, plugin-chat channels and messages, plugin-multiplayer, the Cloudflare fast path. Not: row writes, CRDT docs, chat streaming/resources, peer.
 
 ```csharp
 // namespace SuperLine
@@ -1294,6 +1294,7 @@ abstract class WorldDefinition<TState, TCommand, TEntity> {   // also <TState, T
 // Large states: a patch frame allocates only for what changed, but TState is still built from the whole state per frame.
 // For a big member your rules never change: [JsonConverter] whose ReadJson returns
 //   reader is StateReader r ? r.TakeToken() : JToken.Load(reader)   // the SAME read-only JToken until that part changes
+// Test it as the client reads frames: StateNode.From(jtoken) · .Apply(patch) → StateNode · .To<TState>(json = default) · .Token()
 new MultiplayerClient<TState, TCommand, TEntity>(client, def, new MultiplayerClientOptions { ClockEveryMs = 5000, FastPath = null })
   .Join(worldId) → Task<World<…>> · .Close()/Dispose()   // stops following; seats are NOT left (server grace)
 World<…>: Id · SeatId · TickRate · SendRate · MaxPlayers · Tick · State · Predicted · ClosedReason · ServerTick(now) · ServerTickNow

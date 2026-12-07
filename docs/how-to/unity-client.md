@@ -25,7 +25,7 @@ Desktop and mobile players use `System.Net.WebSockets` and `com.unity.webrtc`. W
 In **Window → Package Manager → + → Install package from git URL**, add:
 
 ```
-https://github.com/mertdogar/super-line.git?path=unity/com.superline.client#unity-v0.4.0
+https://github.com/mertdogar/super-line.git?path=unity/com.superline.client#unity-v0.4.1
 ```
 
 Unity installs its two dependencies, `com.unity.nuget.newtonsoft-json` and `com.unity.webrtc`, with it.
@@ -277,7 +277,15 @@ sealed class State
 ```
 
 `TakeToken()` returns the same token for every frame in which that part did not change, so treat it as
-read-only. Override `Clone` in your `WorldDefinition` as well: its default is a JSON round trip of the whole
+read-only. To test such a converter, read your state the way the client does:
+
+```csharp
+var first = StateNode.From(JToken.Parse(json));
+var next = first.Apply(JToken.Parse("{\"players\":{\"ann\":{\"x\":[5]}}}"));
+Assert.AreSame(first.To<State>().Map, next.To<State>().Map);
+```
+
+Override `Clone` in your `WorldDefinition` as well: its default is a JSON round trip of the whole
 state, run once per predicted command.
 
 ## Add the fast path

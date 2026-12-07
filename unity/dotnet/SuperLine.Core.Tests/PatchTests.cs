@@ -73,7 +73,7 @@ public sealed class PatchTests
         Assert.True(JToken.DeepEquals(parsed, node.Token()));
 
         var next = node.Apply(J("{\"after\":[8],\"kids\":{\"k\":{\"after\":[2]}}}"));
-        var later = next.To<Shape>(json);
+        var later = next.To<Shape>();
         Assert.Equal(8, later.After);
         Assert.Same(shape.Map, later.Map);
         Assert.Same(shape.Kids["k"].Map, later.Kids["k"].Map);

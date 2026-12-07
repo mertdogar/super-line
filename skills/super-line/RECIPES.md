@@ -1115,7 +1115,7 @@ world.stats().fastPath // true once frames arrive over it (about a second after 
 
 ## A Unity game client (`com.superline.client`)
 
-The server from the game-world recipe above, unchanged; the client is Unity C#. Install by git URL `https://github.com/mertdogar/super-line.git?path=unity/com.superline.client#unity-v0.4.0` (Package Manager → Install package from git URL).
+The server from the game-world recipe above, unchanged; the client is Unity C#. Install by git URL `https://github.com/mertdogar/super-line.git?path=unity/com.superline.client#unity-v0.4.1` (Package Manager → Install package from git URL).
 
 ```csharp
 using SuperLine;
@@ -1174,7 +1174,7 @@ public sealed class Game : MonoBehaviour
 - After a sign-in or sign-out, `auth.Client` is a new client: build a new `MultiplayerClient` on it.
 - The same code builds for Unity Web (browser WebSocket and RTCPeerConnection under the same classes); there, never `ConfigureAwait(false)`, `Task.Run` or `Task.Delay` in game code, and serve the page over HTTPS or from `localhost` for the fast path.
 - Rows and chat: `var users = client.Collection("users").Subscribe(new CollectionQuery { Filter = Q.Eq("team", "red") }); await users.Ready;` then read `users.Rows` and listen to `users.Changed`; `var chat = new ChatClient(auth.Client); var messages = chat.Messages(channelId); await chat.Send(channelId, "hello");`.
-- Large state: a patch frame allocates only for what changed, but the state class is rebuilt per frame. Give a big member the rules never change the type `JToken` and a `JsonConverter` whose `ReadJson` returns `reader is StateReader r ? r.TakeToken() : JToken.Load(reader)` (uncopied and read-only: the same token until that part changes), and override `Clone` in the `WorldDefinition`.
+- Large state: a patch frame allocates only for what changed, but the state class is rebuilt per frame. Give a big member the rules never change the type `JToken` and a `JsonConverter` whose `ReadJson` returns `reader is StateReader r ? r.TakeToken() : JToken.Load(reader)` (uncopied and read-only: the same token until that part changes), and override `Clone` in the `WorldDefinition`. Test the converter as the client reads frames: `StateNode.From(jtoken).Apply(patch).To<State>()`.
 - Not row writes, CRDT docs, chat streaming/resources or peer — call your own requests for those.
 - Runnable: the package's **Arena** sample plays `examples/game-arena-fast` (`pnpm start` there, then add `ArenaGame` to an empty scene).
 

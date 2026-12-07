@@ -10,22 +10,23 @@ namespace SuperLine.Multiplayer
 {
     /// <summary>
     /// A world state as an immutable JSON tree. A node has no parent, so a patched state shares every subtree the patch
-    /// did not touch with its base: a JToken tree cannot, because a token belongs to one container.
+    /// did not touch with its base: a JToken tree cannot, because a token belongs to one container. The client holds every
+    /// state this way; it is public so a game can test its own state type and converters against it.
     /// </summary>
-    internal sealed class StateNode
+    public sealed class StateNode
     {
         static readonly string[] NoKeys = new string[0];
         static readonly StateNode[] NoItems = new StateNode[0];
         static readonly StateNode Null = new StateNode(JsonToken.Null, null);
         static readonly StateNode True = new StateNode(JsonToken.Boolean, true);
         static readonly StateNode False = new StateNode(JsonToken.Boolean, false);
-        public static readonly StateNode Empty = new StateNode(NoKeys, NoItems);
+        internal static readonly StateNode Empty = new StateNode(NoKeys, NoItems);
 
         /// <summary>StartObject, StartArray, or the token of a value.</summary>
-        public readonly JsonToken Kind;
-        public readonly object Value;
-        public readonly string[] Keys;
-        public readonly StateNode[] Items;
+        internal readonly JsonToken Kind;
+        internal readonly object Value;
+        internal readonly string[] Keys;
+        internal readonly StateNode[] Items;
         JToken token;
 
         StateNode(JsonToken kind, object value)
@@ -43,6 +44,7 @@ namespace SuperLine.Multiplayer
 
         bool IsObject => Kind == JsonToken.StartObject;
 
+        /// <summary>The tree for a JSON value; the token is copied, not kept.</summary>
         public static StateNode From(JToken t)
         {
             if (t is JObject o)
@@ -93,9 +95,10 @@ namespace SuperLine.Multiplayer
             return a;
         }
 
-        public T To<T>(JsonSerializer json)
+        /// <summary>This state as <typeparamref name="T"/>, read through a <see cref="StateReader"/> as the client reads frames.</summary>
+        public T To<T>(JsonSerializer json = null)
         {
-            using (var reader = new StateReader(this)) return json.Deserialize<T>(reader);
+            using (var reader = new StateReader(this)) return (json ?? SuperLineClient.DefaultJson()).Deserialize<T>(reader);
         }
 
         /// <summary>

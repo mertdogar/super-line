@@ -5,6 +5,16 @@ run `pnpm changelog` rather than editing by hand.
 
 ## 2026-12-07
 
+### Bug Fixes
+
+- **unity:** A string that looks like a date stays a string in com.superline.client 0.3.1 ([da0e807])
+
+### Documentation
+
+- **changelog:** Root aggregate for unity 0.3.0 ([c38eab6])
+
+## 2026-12-07
+
 ### Features
 
 - **unity:** Row collections, a chat client, the close reason and request headers in com.superline.client 0.3.0 ([f4ab99c])

@@ -22,7 +22,7 @@ Desktop and mobile players use `System.Net.WebSockets` and `com.unity.webrtc`. W
 In **Window → Package Manager → + → Install package from git URL**, add:
 
 ```
-https://github.com/mertdogar/super-line.git?path=unity/com.superline.client#unity-v0.1.0
+https://github.com/mertdogar/super-line.git?path=unity/com.superline.client#unity-v0.2.0
 ```
 
 Unity installs its two dependencies, `com.unity.nuget.newtonsoft-json` and `com.unity.webrtc`, with it.

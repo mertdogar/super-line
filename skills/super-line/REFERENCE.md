@@ -1240,7 +1240,7 @@ cloudflareFastPathClient(opts?: { rtc?: typeof RTCPeerConnection; iceServers?: R
 
 ## com.superline.client (Unity, C#)
 
-**A Unity client for the same TypeScript server** — no server change. UPM git URL `https://github.com/mertdogar/super-line.git?path=unity/com.superline.client#unity-v0.1.0`; Unity 6000.3+; desktop and mobile players (`System.Net.WebSockets` + `com.unity.webrtc`) and Web players (the browser's `WebSocket` + `RTCPeerConnection` through a bundled `.jslib`; `com.unity.webrtc` is not built there). Assemblies: `SuperLine.Core` (no `UnityEngine`, netstandard2.1: client, auth, multiplayer) · `SuperLine.Unity` (`PlayerPrefsTokenStorage`, `CloudflareFastPath`, `MainThread`). Scope: requests/events/topics, plugin-auth, plugin-multiplayer, the Cloudflare fast path. Not: collections, CRDT docs, chat, peer.
+**A Unity client for the same TypeScript server** — no server change. UPM git URL `https://github.com/mertdogar/super-line.git?path=unity/com.superline.client#unity-v0.2.0`; Unity 6000.3+; desktop and mobile players (`System.Net.WebSockets` + `com.unity.webrtc`) and Web players (the browser's `WebSocket` + `RTCPeerConnection` through a bundled `.jslib`; `com.unity.webrtc` is not built there). Assemblies: `SuperLine.Core` (no `UnityEngine`, netstandard2.1: client, auth, multiplayer) · `SuperLine.Unity` (`PlayerPrefsTokenStorage`, `CloudflareFastPath`, `MainThread`). Scope: requests/events/topics, plugin-auth, plugin-multiplayer, the Cloudflare fast path. Not: collections, CRDT docs, chat, peer.
 
 ```csharp
 // namespace SuperLine

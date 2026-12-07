@@ -1115,7 +1115,7 @@ world.stats().fastPath // true once frames arrive over it (about a second after 
 
 ## A Unity game client (`com.superline.client`)
 
-The server from the game-world recipe above, unchanged; the client is Unity C#. Install by git URL `https://github.com/mertdogar/super-line.git?path=unity/com.superline.client#unity-v0.1.0` (Package Manager → Install package from git URL).
+The server from the game-world recipe above, unchanged; the client is Unity C#. Install by git URL `https://github.com/mertdogar/super-line.git?path=unity/com.superline.client#unity-v0.2.0` (Package Manager → Install package from git URL).
 
 ```csharp
 using SuperLine;

@@ -46,7 +46,8 @@
     }
   },
   "files": [
-    "dist"
+    "dist",
+    "CHANGELOG.md"
   ],
   "sideEffects": false,
   "engines": {
@@ -64,7 +65,7 @@
     "@logtape/logtape": "^2.2.4"
   },
   "peerDependencies": {
-    "@super-line/plugin-multiplayer": ">=0.2.0 <1.0.0",
+    "@super-line/plugin-multiplayer": ">=0.3.0 <1.0.0",
     "node-datachannel": "^0.32.3"
   },
   "peerDependenciesMeta": {

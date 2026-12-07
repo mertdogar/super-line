@@ -3,6 +3,13 @@
 Generated from conventional commits by [git-cliff](https://git-cliff.org) —
 run `pnpm changelog` rather than editing by hand.
 
+## [plugin-multiplayer-v0.3.0] — 2026-12-07
+
+### Features
+
+- **plugin-multiplayer:** A fast frame carries only the receiving seat's ack ([f4b8eb0])
+- **plugin-multiplayer:** Optional lossy fast path per seat ([ad650c5])
+
 ## [plugin-multiplayer-v0.2.1] — 2026-12-01
 
 ### Bug Fixes

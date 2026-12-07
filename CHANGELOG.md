@@ -3,6 +3,54 @@
 Generated from conventional commits by [git-cliff](https://git-cliff.org) —
 run `pnpm changelog` rather than editing by hand.
 
+## 2026-12-07
+
+### Features
+
+- **unity:** Kart lobby asking for the player's name, server address from the page ([e1cff9d])
+- **examples:** Game-kart in a Cloudflare Container, serving the Unity Web build ([aad84fe])
+- **unity:** The kart game end to end in a Web player ([10f4ba9])
+- **unity:** Jolt for Unity Web in the kart project ([ed20dad])
+- **unity:** Unity Web support in com.superline.client ([2b83a07])
+- **unity:** Kart prediction with Jolt through a joltc binding ([0856a2a])
+- **unity:** Kart project drawing the game-kart world from frames ([ca320ab])
+- **examples:** Game-kart, a kart racer with Jolt physics on the server ([6cfbef9])
+- **plugin-multiplayer:** A fast frame carries only the receiving seat's ack ([f4b8eb0])
+
+### Documentation
+
+- **unity:** Install com.superline.client 0.2.0 ([ed3083d])
+- Game-kart plan and ADR-0034 amendment for Unity Web ([38ab544])
+
+## 2026-12-06
+
+### Features
+
+- **unity:** Arena sample for examples/game-arena-fast ([d006fd6])
+- **unity:** SuperLine.Unity with the Cloudflare SFU fast path and PlayerPrefs storage ([7b1e458])
+- **unity:** C# multiplayer client, cross-tested against plugin-multiplayer ([fb844f3])
+- **unity:** C# auth client, cross-tested against plugin-auth ([a4a92a1])
+- **unity:** C# client core, cross-tested against the TS server ([c23644b])
+- **examples:** Game-arena-fast, the arena on a Node server with the fast path ([f5ea564])
+- **multiplayer-cloudflare:** Fast-path provider over Cloudflare Realtime SFU ([2e24b13])
+- **plugin-multiplayer:** Optional lossy fast path per seat ([ad650c5])
+- **examples:** In-game chat in game-arena-better-auth ([5a357e4])
+
+### Testing
+
+- **unity:** Fast path cross-tested through a C# lossy provider ([5c2eb4c])
+
+### Chores
+
+- **unity:** Fast-path spike on com.unity.webrtc against the real SFU ([8c557cf])
+
+### Documentation
+
+- **unity:** How-to page, skill sections and Tickflare notices for com.superline.client ([fd3fb01])
+- ADR-0034 Unity as a native C# client of the same wire ([ebd7b74])
+- Multiplayer fast path guide, ADR-0033 and agent guide ([f9a1d54])
+- **changelog:** Regenerate the root aggregate ([6f9232f])
+
 ## 2026-12-01
 
 ### Features

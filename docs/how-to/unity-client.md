@@ -13,8 +13,8 @@ It covers what a game needs:
 It does not cover collections, CRDT documents, chat or peer rooms. Call your own requests for those.
 
 ::: warning Platforms
-The client uses `System.Net.WebSockets` and `com.unity.webrtc`, so it runs on desktop and mobile players.
-WebGL is not supported. Unity 6000.3 or newer.
+Desktop and mobile players use `System.Net.WebSockets` and `com.unity.webrtc`. Web players use the browser's own
+`WebSocket` and `RTCPeerConnection` instead; see [Unity Web](#unity-web). Unity 6000.3 or newer.
 :::
 
 ## Install
@@ -32,7 +32,7 @@ The package has two assemblies:
 | Assembly | What it holds |
 | --- | --- |
 | `SuperLine.Core` | The client, auth and multiplayer. No `UnityEngine`; it builds for `netstandard2.1`. |
-| `SuperLine.Unity` | `PlayerPrefsTokenStorage`, the `CloudflareFastPath` provider and the `MainThread` helper. |
+| `SuperLine.Unity` | `PlayerPrefsTokenStorage`, the `CloudflareFastPath` provider, the `MainThread` helper and the Web player's browser bridge. |
 
 ## Connect
 
@@ -188,12 +188,37 @@ var mp = new MultiplayerClient<ArenaState, Walk, Point>(auth.Client, new ArenaWo
 ```
 
 - `CloudflareFastPath` takes no SFU credentials: the server creates every session, as with the browser client.
-- Pass `RTCIceServer[]` to its constructor to use your own STUN or TURN servers.
+- Pass `RTCIceServer[]` to its constructor to use your own STUN or TURN servers. On Web the constructor takes the
+  browser's `RTCIceServer[]` as a JSON string instead.
 - Frames and the commands `IsFast` marks travel on lossy WebRTC data channels. Everything else stays on the
   connection, and the world falls back to the connection by itself when the path fails.
 - `Stats().FastPath` says whether the path is up right now.
 
 Unity 6000.6 marks `com.unity.webrtc` as deprecated in the Package Manager. It still builds and runs there.
+
+## Unity Web
+
+The same code builds for the Web platform. Your game keeps constructing `WebSocketTransport` and
+`CloudflareFastPath`; in a Web player they run on the browser's `WebSocket` and `RTCPeerConnection` through a
+JavaScript plug-in that ships in the package. What differs:
+
+- Unity Web has no threads, so `System.Threading` timers and the thread pool never run there. At startup the
+  package gives every client a scheduler that checks its timers once per frame and runs its continuations on the
+  main thread. Request timeouts, reconnects, keepalive and world clocks therefore move only while the player
+  runs frames; a hidden browser tab, which stops frames, holds them until it is shown again.
+- In your own code, `await` from the main thread as usual. `ConfigureAwait(false)`, `Task.Run`, `Task.Delay`
+  and `ContinueWith` without a scheduler hang a Web player.
+- `com.unity.webrtc` is still installed with the package, but it doesn't build for Web and the Web player
+  doesn't use it.
+- Browsers allow WebRTC, and so the fast path, only on a page served over HTTPS or from `localhost`. A page
+  served over HTTPS must also reach the server over `wss://`.
+- `PlayerPrefsTokenStorage` saves after every change, and on Web `PlayerPrefs` lives in the browser's
+  IndexedDB, so a reload signs back in. Storage is per site: another origin, a private window or cleared site
+  data starts signed out.
+
+Web support has been run in headless Chromium on macOS, from `localhost`, against
+`examples/game-arena-fast`: sign-up, a reload that signs back in, a join, commands over the connection, and the
+fast path. Firefox, Safari, mobile browsers and a page served over HTTPS have not been tried yet.
 
 ## Try the sample
 

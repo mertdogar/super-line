@@ -15,12 +15,15 @@ namespace SuperLine
 
         public WebSocketTransport(string url) => this.url = new Uri(url);
 
-        public IRawConnection Connect(IReadOnlyDictionary<string, string> handshakeParams, ITransportHooks hooks)
+        /// <summary>Opens the socket. Default: <c>System.Net.WebSockets</c>; Unity Web swaps in the browser's WebSocket at startup.</summary>
+        public static Func<Uri, ITransportHooks, IRawConnection> Open { get; set; } = (uri, hooks) =>
         {
             var conn = new Connection(hooks);
-            _ = conn.Run(BuildUrl(url, handshakeParams));
+            _ = conn.Run(uri);
             return conn;
-        }
+        };
+
+        public IRawConnection Connect(IReadOnlyDictionary<string, string> handshakeParams, ITransportHooks hooks) => Open(BuildUrl(url, handshakeParams), hooks);
 
         static Uri BuildUrl(Uri url, IReadOnlyDictionary<string, string> ps)
         {

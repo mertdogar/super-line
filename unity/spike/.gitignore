@@ -6,3 +6,5 @@ UnitySpike/obj/
 UnitySpike/*.csproj
 UnitySpike/*.slnx
 UnitySpike/.vscode/
+UnitySpike/Data/
+UnitySpike/Assets/Scenes/WebCheck.unity*

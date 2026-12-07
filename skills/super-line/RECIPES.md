@@ -1172,7 +1172,8 @@ public sealed class Game : MonoBehaviour
 
 - C# property names map to camel case on the wire (`Ix` ↔ `ix`); state classes mirror the world's state schema.
 - After a sign-in or sign-out, `auth.Client` is a new client: build a new `MultiplayerClient` on it.
-- Not WebGL. Not collections, CRDT docs, chat or peer — call your own requests for those.
+- The same code builds for Unity Web (browser WebSocket and RTCPeerConnection under the same classes); there, never `ConfigureAwait(false)`, `Task.Run` or `Task.Delay` in game code, and serve the page over HTTPS or from `localhost` for the fast path.
+- Not collections, CRDT docs, chat or peer — call your own requests for those.
 - Runnable: the package's **Arena** sample plays `examples/game-arena-fast` (`pnpm start` there, then add `ArenaGame` to an empty scene).
 
 ## Author a plugin · compose a library

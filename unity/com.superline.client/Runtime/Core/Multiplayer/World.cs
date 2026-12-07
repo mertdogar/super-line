@@ -2,7 +2,6 @@ using System;
 using System.Collections.Generic;
 using System.Linq;
 using System.Text;
-using System.Threading;
 using System.Threading.Tasks;
 using Newtonsoft.Json;
 using Newtonsoft.Json.Linq;
@@ -112,8 +111,8 @@ namespace SuperLine.Multiplayer
         bool latestTypedSet;
         string closedReason;
         Queued queued;
-        Timer flushTimer;
-        Timer pingTimer;
+        IDisposable flushTimer;
+        IDisposable pingTimer;
         bool pinging;
         int sent, applied, handled, rejected, superseded;
         JToken server;
@@ -129,8 +128,8 @@ namespace SuperLine.Multiplayer
         int rateFrames;
         double ratePerSecond;
         Link link;
-        Timer linkTimer;
-        Timer retryTimer;
+        IDisposable linkTimer;
+        IDisposable retryTimer;
         int retries;
         bool unsupported;
         bool fastMode;
@@ -313,7 +312,7 @@ namespace SuperLine.Multiplayer
             {
                 if (t.IsFaulted) q.Done.TrySetException(t.Exception.InnerException);
                 else q.Done.TrySetResult(t.Result);
-            }, TaskScheduler.Default);
+            }, client.Scheduler.Tasks);
         }
 
         double UntilNextTick()
@@ -370,7 +369,7 @@ namespace SuperLine.Multiplayer
                     }
                     return result;
                 }
-            }, TaskScheduler.Default);
+            }, client.Scheduler.Tasks);
         }
 
         // ---- fast path ----
@@ -471,7 +470,7 @@ namespace SuperLine.Multiplayer
                         throw t.Exception.InnerException;
                     }
                     return t.Result;
-                }, TaskScheduler.Default);
+                }, client.Scheduler.Tasks);
             IFastPathLink path;
             try
             {
@@ -664,7 +663,7 @@ namespace SuperLine.Multiplayer
                     EmitFrame(latest, Typed());
                     OpenFast();
                 }
-            }, TaskScheduler.Default);
+            }, client.Scheduler.Tasks);
         }
 
         internal void Rejoin()
@@ -706,7 +705,7 @@ namespace SuperLine.Multiplayer
                     clock.Reading((double)r["tick"], TickRate, (double?)r["ms"], (string)r["epoch"], now);
                     server = r["stats"];
                 }
-            }, TaskScheduler.Default);
+            }, client.Scheduler.Tasks);
         }
 
         // ---- stats, leave, close ----
@@ -788,7 +787,7 @@ namespace SuperLine.Multiplayer
             }
             try
             {
-                await client.Request("mpLeave", new JObject { ["world"] = Id }).ConfigureAwait(false);
+                await client.Request("mpLeave", new JObject { ["world"] = Id }).Resume(client.Scheduler);
             }
             catch (SuperLineError e) when (e.Code == "NOT_SEATED" || e.Code == ErrorCodes.Disconnected)
             {
@@ -817,14 +816,9 @@ namespace SuperLine.Multiplayer
 
         void Emit(Action a) => client.Post(a);
 
-        Timer After(double ms, Action a)
+        IDisposable After(double ms, Action a) => client.Scheduler.After(ms, () =>
         {
-            Timer t = null;
-            t = new Timer(_ =>
-            {
-                lock (gate) a();
-            }, null, (int)Math.Max(0, ms), Timeout.Infinite);
-            return t;
-        }
+            lock (gate) a();
+        });
     }
 }

@@ -73,12 +73,12 @@ namespace SuperLine.Multiplayer
         {
             try
             {
-                var j = (JObject)await Client.Request("mpJoin", new JObject { ["world"] = world }).ConfigureAwait(false);
+                var j = (JObject)await Client.Request("mpJoin", new JObject { ["world"] = world }).Resume(Client.Scheduler);
                 lock (Gate)
                 {
                     if (detached)
                     {
-                        _ = Client.Request("mpLeave", new JObject { ["world"] = world }).ContinueWith(_ => { }, TaskScheduler.Default);
+                        _ = Client.Request("mpLeave", new JObject { ["world"] = world }).ContinueWith(_ => { }, Client.Scheduler.Tasks);
                         throw new SuperLineError(ErrorCodes.Disconnected, "Multiplayer client closed");
                     }
                     var w = new World<TState, TCommand, TEntity>(this, world, j);

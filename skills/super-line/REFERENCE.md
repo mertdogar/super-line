@@ -1240,7 +1240,7 @@ cloudflareFastPathClient(opts?: { rtc?: typeof RTCPeerConnection; iceServers?: R
 
 ## com.superline.client (Unity, C#)
 
-**A Unity client for the same TypeScript server** — no server change. UPM git URL `https://github.com/mertdogar/super-line.git?path=unity/com.superline.client#unity-v0.1.0`; Unity 6000.3+; desktop and mobile players, **not WebGL** (`System.Net.WebSockets` + `com.unity.webrtc`). Assemblies: `SuperLine.Core` (no `UnityEngine`, netstandard2.1: client, auth, multiplayer) · `SuperLine.Unity` (`PlayerPrefsTokenStorage`, `CloudflareFastPath`, `MainThread`). Scope: requests/events/topics, plugin-auth, plugin-multiplayer, the Cloudflare fast path. Not: collections, CRDT docs, chat, peer.
+**A Unity client for the same TypeScript server** — no server change. UPM git URL `https://github.com/mertdogar/super-line.git?path=unity/com.superline.client#unity-v0.1.0`; Unity 6000.3+; desktop and mobile players (`System.Net.WebSockets` + `com.unity.webrtc`) and Web players (the browser's `WebSocket` + `RTCPeerConnection` through a bundled `.jslib`; `com.unity.webrtc` is not built there). Assemblies: `SuperLine.Core` (no `UnityEngine`, netstandard2.1: client, auth, multiplayer) · `SuperLine.Unity` (`PlayerPrefsTokenStorage`, `CloudflareFastPath`, `MainThread`). Scope: requests/events/topics, plugin-auth, plugin-multiplayer, the Cloudflare fast path. Not: collections, CRDT docs, chat, peer.
 
 ```csharp
 // namespace SuperLine
@@ -1288,9 +1288,11 @@ World<…>: Id · SeatId · TickRate · SendRate · MaxPlayers · Tick · State 
 
 // namespace SuperLine.Unity
 new CloudflareFastPath(RTCIceServer[] iceServers = null)   // IFastPathClient; no SFU credentials
+new CloudflareFastPath(string iceServersJson = null)        // the same on Unity Web: the browser's RTCIceServer[] as JSON
 ```
 
 - **Threads:** construct on the Unity main thread so every event and world callback runs there; WebRTC calls are marshalled to the main thread by `MainThread`.
+- **Unity Web:** no threads, so the package installs a scheduler at startup (`SuperLine.Scheduler.Default`; per client `SuperLineClientOptions.Scheduler`): timers are checked once per frame and continuations run on the main thread, so timeouts, reconnects and world clocks pause while a hidden tab runs no frames. Game code must not use `ConfigureAwait(false)`, `Task.Run`, `Task.Delay` or `ContinueWith` without a scheduler there (they hang the player). The fast path needs a page on HTTPS or `localhost` (and `wss://` from HTTPS). `PlayerPrefsTokenStorage` saves on every change into IndexedDB, so a reload signs back in (per origin).
 - **Prediction rules:** `OnCommand`/`Step` must match the server world's logic or show as corrections; they run on copies and must not keep references to the state.
 - **Results:** as in TypeScript — `Handled` = a fast command a frame confirmed (applied or rejected unknown), `SUPERSEDED` = a newer `Send` in the same tick, `UNCONFIRMED` = given up when the client left the fast path. Don't re-join from `Closed` on `replaced`/`removed`.
 - Unity 6000.6 lists `com.unity.webrtc` as deprecated in the Package Manager; it still builds and runs.

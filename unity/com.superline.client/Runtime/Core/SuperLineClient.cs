@@ -27,6 +27,8 @@ namespace SuperLine
         public JsonSerializer Json;
         /// <summary>Where callbacks and event handlers run. Default: the SynchronizationContext current at construction, if any.</summary>
         public SynchronizationContext Context;
+        /// <summary>Where timers and the client's own continuations run. Default: <see cref="SuperLine.Scheduler.Default"/>.</summary>
+        public IScheduler Scheduler;
     }
 
     public sealed class CallOptions
@@ -68,7 +70,7 @@ namespace SuperLine
             public string Method;
             public string Frame;
             public TaskCompletionSource<JToken> Done;
-            public Timer Timer;
+            public IDisposable Timer;
             public CancellationTokenRegistration Cancel;
             public bool Sent;
         }
@@ -91,12 +93,13 @@ namespace SuperLine
         bool closed;
         bool connectedOnce;
         int attempt;
-        Timer reconnectTimer;
-        Timer keepaliveTimer;
+        IDisposable reconnectTimer;
+        IDisposable keepaliveTimer;
         bool heard = true;
         JToken env;
 
         public JsonSerializer Json { get; }
+        internal IScheduler Scheduler { get; }
         public string Role => opts.Role;
 
         public event Action Connected;
@@ -112,6 +115,7 @@ namespace SuperLine
             if (opts.Transport == null) throw new ArgumentException("Transport is required", nameof(opts));
             if (string.IsNullOrEmpty(opts.Role)) throw new ArgumentException("Role is required", nameof(opts));
             context = opts.Context ?? SynchronizationContext.Current;
+            Scheduler = opts.Scheduler ?? SuperLine.Scheduler.Default;
             Json = opts.Json ?? DefaultJson();
             handshake = new Dictionary<string, string>(opts.Params ?? new Dictionary<string, string>()) { ["role"] = opts.Role };
             Connect();
@@ -151,7 +155,7 @@ namespace SuperLine
 
         public async Task<TOut> Request<TOut>(string method, object input = null, CallOptions call = null)
         {
-            var result = await Request(method, input, call).ConfigureAwait(false);
+            var result = await Request(method, input, call).Resume(Scheduler);
             return result == null || result.Type == JTokenType.Null ? default : result.ToObject<TOut>(Json);
         }
 
@@ -175,7 +179,7 @@ namespace SuperLine
                 }
             }
             if (timeoutMs > 0)
-                op.Timer = new Timer(_ => Settle(id, o => o.Done.TrySetException(new SuperLineError(ErrorCodes.Timeout, $"Request '{method}' timed out"))), null, timeoutMs, Timeout.Infinite);
+                op.Timer = Scheduler.After(timeoutMs, () => Settle(id, o => o.Done.TrySetException(new SuperLineError(ErrorCodes.Timeout, $"Request '{method}' timed out"))));
             if (cancel.CanBeCanceled)
                 op.Cancel = cancel.Register(() => Settle(id, o => o.Done.TrySetException(new SuperLineError(ErrorCodes.BadRequest, "Aborted"))));
             return op.Done.Task;
@@ -328,7 +332,7 @@ namespace SuperLine
                 {
                     var delay = Backoff.Delay(attempt++, opts.ReconnectBaseMs, opts.ReconnectMaxMs, opts.ReconnectFactor);
                     reconnectTimer?.Dispose();
-                    reconnectTimer = new Timer(_ => Connect(), null, (int)delay, Timeout.Infinite);
+                    reconnectTimer = Scheduler.After(delay, Connect);
                 }
             }
             Fire(() => Disconnected?.Invoke(code), ClientErrorKind.Disconnect);
@@ -465,7 +469,7 @@ namespace SuperLine
             JObject reply;
             try
             {
-                var output = await Run(() => handler(frame["d"])).ConfigureAwait(false);
+                var output = await Run(() => handler(frame["d"])).Resume(Scheduler);
                 reply = new JObject { ["t"] = "sres", ["i"] = id, ["d"] = ToToken(output) };
             }
             catch (Exception e)
@@ -491,7 +495,7 @@ namespace SuperLine
                         if (t.IsFaulted) done.TrySetException(t.Exception.InnerException);
                         else if (t.IsCanceled) done.TrySetCanceled();
                         else done.TrySetResult(t.Result);
-                    }, TaskScheduler.Default);
+                    }, Scheduler.Tasks);
                 }
                 catch (Exception e)
                 {
@@ -520,10 +524,17 @@ namespace SuperLine
         {
             if (opts.KeepaliveMs <= 0) return;
             heard = true;
-            keepaliveTimer = new Timer(_ =>
+            Keepalive();
+        }
+
+        void Keepalive()
+        {
+            IDisposable timer = null;
+            timer = keepaliveTimer = Scheduler.After(opts.KeepaliveMs, () =>
             {
                 lock (gate)
                 {
+                    if (keepaliveTimer != timer) return;
                     if (!heard)
                     {
                         conn?.Terminate();
@@ -531,8 +542,9 @@ namespace SuperLine
                     }
                     heard = false;
                     SendFrame(new JObject { ["t"] = "ping" });
+                    Keepalive();
                 }
-            }, null, opts.KeepaliveMs, opts.KeepaliveMs);
+            });
         }
 
         void StopKeepalive()

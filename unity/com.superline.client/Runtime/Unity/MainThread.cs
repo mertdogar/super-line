@@ -1,6 +1,8 @@
 using System;
 using System.Collections;
+using System.Collections.Generic;
 using System.Threading;
+using System.Threading.Tasks;
 using UnityEngine;
 
 namespace SuperLine.Unity
@@ -16,6 +18,10 @@ namespace SuperLine.Unity
         {
             context = SynchronizationContext.Current;
             runner = null;
+#if UNITY_WEBGL && !UNITY_EDITOR
+            Scheduler.Default = new PlayerLoopScheduler();
+            WebSocketTransport.Open = BrowserWebSocket.Open;
+#endif
         }
 
         public static void Post(Action action)
@@ -25,7 +31,9 @@ namespace SuperLine.Unity
             else context.Post(_ => action(), null);
         }
 
-        public static void Run(IEnumerator routine) => Post(() =>
+        public static void Run(IEnumerator routine) => Post(() => Runner().StartCoroutine(routine));
+
+        static MainThread Runner()
         {
             if (runner == null)
             {
@@ -33,7 +41,51 @@ namespace SuperLine.Unity
                 DontDestroyOnLoad(go);
                 runner = go.AddComponent<MainThread>();
             }
-            runner.StartCoroutine(routine);
-        });
+            return runner;
+        }
+
+        readonly List<Due> timers = new List<Due>();
+
+        sealed class Due : IDisposable
+        {
+            public double At;
+            public Action Action;
+            public void Dispose() => Action = null;
+        }
+
+        void Update()
+        {
+            if (timers.Count == 0) return;
+            var now = Time.realtimeSinceStartupAsDouble * 1000;
+            var due = timers.FindAll(t => t.Action == null || t.At <= now);
+            timers.RemoveAll(t => t.Action == null || t.At <= now);
+            foreach (var t in due)
+            {
+                var a = t.Action;
+                t.Action = null;
+                if (a == null) continue;
+                try
+                {
+                    a();
+                }
+                catch (Exception e)
+                {
+                    Debug.LogException(e);
+                }
+            }
+        }
+
+        /// <summary>For a player without threads: timers checked every frame, continuations posted to the main thread.</summary>
+        internal sealed class PlayerLoopScheduler : IScheduler
+        {
+            public TaskScheduler Tasks { get; } = TaskScheduler.FromCurrentSynchronizationContext();
+
+            public IDisposable After(double ms, Action action)
+            {
+                var t = new Due { At = Time.realtimeSinceStartupAsDouble * 1000 + ms, Action = action };
+                Runner().timers.Add(t);
+                return t;
+            }
+        }
     }
 }

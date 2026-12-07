@@ -4,6 +4,10 @@ using System.Collections.Generic;
 using System.Threading;
 using System.Threading.Tasks;
 using UnityEngine;
+using UnityEngine.Scripting;
+
+// A game that names only SuperLine.Core types would otherwise have this assembly, and its startup hook, stripped.
+[assembly: AlwaysLinkAssembly]
 
 namespace SuperLine.Unity
 {
@@ -13,6 +17,7 @@ namespace SuperLine.Unity
         static SynchronizationContext context;
         static MainThread runner;
 
+        [Preserve]
         [RuntimeInitializeOnLoadMethod(RuntimeInitializeLoadType.SubsystemRegistration)]
         static void Capture()
         {

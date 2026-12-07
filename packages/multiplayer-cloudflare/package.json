@@ -1,6 +1,6 @@
 {
   "name": "@super-line/multiplayer-cloudflare",
-  "version": "0.1.0",
+  "version": "0.1.1",
   "type": "module",
   "description": "The Cloudflare Realtime SFU fast path for @super-line/plugin-multiplayer — lossy, unordered WebRTC data channels between a server-run world and each seated player, beside their connection.",
   "license": "MIT",

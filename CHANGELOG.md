@@ -7,6 +7,16 @@ run `pnpm changelog` rather than editing by hand.
 
 ### Bug Fixes
 
+- **multiplayer-cloudflare:** Cap a link's maxBytes at 64 KiB, the SFU's real limit ([527c60d])
+
+### Documentation
+
+- **changelog:** Root aggregate for unity 0.3.2 ([98bd6d1])
+
+## 2026-12-07
+
+### Bug Fixes
+
 - **unity:** Keep SuperLine.Unity through code stripping in com.superline.client 0.3.2 ([0942b04])
 
 ### Documentation

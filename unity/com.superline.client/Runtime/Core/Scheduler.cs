@@ -33,6 +33,8 @@ namespace SuperLine
         /// Await a task without capturing the caller's context, unless the scheduler is not the pool: an awaited
         /// continuation with no context goes to the pool, which a scheduler like that is there to avoid.
         /// </summary>
+        internal static ConfiguredTaskAwaitable Resume(this Task task, IScheduler s) => task.ConfigureAwait(s.Tasks != TaskScheduler.Default);
+
         internal static ConfiguredTaskAwaitable<T> Resume<T>(this Task<T> task, IScheduler s) => task.ConfigureAwait(s.Tasks != TaskScheduler.Default);
     }
 }

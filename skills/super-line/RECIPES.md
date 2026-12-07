@@ -1115,7 +1115,7 @@ world.stats().fastPath // true once frames arrive over it (about a second after 
 
 ## A Unity game client (`com.superline.client`)
 
-The server from the game-world recipe above, unchanged; the client is Unity C#. Install by git URL `https://github.com/mertdogar/super-line.git?path=unity/com.superline.client#unity-v0.2.0` (Package Manager → Install package from git URL).
+The server from the game-world recipe above, unchanged; the client is Unity C#. Install by git URL `https://github.com/mertdogar/super-line.git?path=unity/com.superline.client#unity-v0.3.0` (Package Manager → Install package from git URL).
 
 ```csharp
 using SuperLine;
@@ -1173,7 +1173,8 @@ public sealed class Game : MonoBehaviour
 - C# property names map to camel case on the wire (`Ix` ↔ `ix`); state classes mirror the world's state schema.
 - After a sign-in or sign-out, `auth.Client` is a new client: build a new `MultiplayerClient` on it.
 - The same code builds for Unity Web (browser WebSocket and RTCPeerConnection under the same classes); there, never `ConfigureAwait(false)`, `Task.Run` or `Task.Delay` in game code, and serve the page over HTTPS or from `localhost` for the fast path.
-- Not collections, CRDT docs, chat or peer — call your own requests for those.
+- Rows and chat: `var users = client.Collection("users").Subscribe(new CollectionQuery { Filter = Q.Eq("team", "red") }); await users.Ready;` then read `users.Rows` and listen to `users.Changed`; `var chat = new ChatClient(auth.Client); var messages = chat.Messages(channelId); await chat.Send(channelId, "hello");`.
+- Not row writes, CRDT docs, chat streaming/resources or peer — call your own requests for those.
 - Runnable: the package's **Arena** sample plays `examples/game-arena-fast` (`pnpm start` there, then add `ArenaGame` to an empty scene).
 
 ## Author a plugin · compose a library

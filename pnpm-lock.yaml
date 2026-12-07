@@ -2831,6 +2831,9 @@ importers:
       '@super-line/plugin-auth':
         specifier: workspace:*
         version: link:../../packages/plugin-auth
+      '@super-line/plugin-chat':
+        specifier: workspace:*
+        version: link:../../packages/plugin-chat
       '@super-line/plugin-multiplayer':
         specifier: workspace:*
         version: link:../../packages/plugin-multiplayer

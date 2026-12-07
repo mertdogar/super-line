@@ -6,11 +6,14 @@ Unity game joins the same server as your browser players: your server stays Type
 It covers what a game needs:
 
 - requests, events and topics on a plain `SuperLineClient`
+- live [row collections](/collections/row-collections), read-only
 - sign-in with [`@super-line/plugin-auth`](/how-to/plugin-auth)
+- channels and messages of [`@super-line/plugin-chat`](/how-to/plugin-chat)
 - [`@super-line/plugin-multiplayer`](/how-to/plugin-multiplayer) worlds, with prediction and interpolation
 - the [lossy fast path](/how-to/multiplayer-fast-path) over the Cloudflare Realtime SFU
 
-It does not cover collections, CRDT documents, chat or peer rooms. Call your own requests for those.
+It does not cover row writes, CRDT documents, chat streaming and resources, or peer rooms. Call your own
+requests for those.
 
 ::: warning Platforms
 Desktop and mobile players use `System.Net.WebSockets` and `com.unity.webrtc`. Web players use the browser's own
@@ -22,7 +25,7 @@ Desktop and mobile players use `System.Net.WebSockets` and `com.unity.webrtc`. W
 In **Window → Package Manager → + → Install package from git URL**, add:
 
 ```
-https://github.com/mertdogar/super-line.git?path=unity/com.superline.client#unity-v0.2.0
+https://github.com/mertdogar/super-line.git?path=unity/com.superline.client#unity-v0.3.0
 ```
 
 Unity installs its two dependencies, `com.unity.nuget.newtonsoft-json` and `com.unity.webrtc`, with it.
@@ -60,12 +63,57 @@ await sub.Ready;
 - A failed request throws `SuperLineError`. Its `Code` is the server's code (`ErrorCodes.Forbidden`, …).
 - The client reconnects by itself (`Reconnect`, `ReconnectBaseMs`, `ReconnectMaxMs`) and resubscribes its topics.
 - `client.Implement(name, handler)` answers a server→client request.
+- `client.Disconnected` gives the close code and the close reason, so a game can tell two closes with the same
+  code apart: `client.Disconnected += (code, reason) => …`. The reason is `""` when the server sent none.
+
+### Request headers
+
+In the Editor and in desktop and mobile players, the WebSocket upgrade can carry headers. They are read at every
+connect, so a token you replace is used by the next reconnect:
+
+```csharp
+var transport = new WebSocketTransport("wss://example.com/ws");
+transport.Headers["Authorization"] = "Bearer " + token;
+```
+
+A Web player sends none of them: a browser sets the headers of a WebSocket itself, and sends the page's cookies
+to its own origin.
 
 ### Threads
 
 The client captures `SynchronizationContext.Current` when you construct it. Construct it on the main thread (in
 `Start`, say) and every event, handler and world callback runs on the main thread, where you can touch
 GameObjects. A client built on a worker thread calls back on the thread pool.
+
+## Read a collection
+
+`Collection(name)` reads a row collection of your contract. A subscription gives the rows the server lets this
+connection read, then every change as it commits:
+
+```csharp
+var users = client.Collection("users").Subscribe(new CollectionQuery
+{
+    Filter = Q.And(Q.Eq("team", "red"), Q.Gte("score", 10)),
+    OrderBy = new[] { new OrderBy("score", descending: true) },
+    Limit = 20,
+});
+users.Changed += change => Debug.Log($"{change.Type} {change.Id}");
+await users.Ready;
+foreach (JObject row in users.Rows) Debug.Log(row["name"]);
+users.Close();
+```
+
+- The client has no contract, so name the collection's key field when it is not `id`:
+  `client.Collection("userPresence", key: "userId")`.
+- `Q` builds the same filters as the TypeScript client: `Eq`, `Neq`, `Lt`, `Lte`, `Gt`, `Gte`, `In`, `Like`,
+  `ILike`, `Has`, `And`, `Or`, `Not`.
+- `Rows` is ordered and trimmed as the query asks, and stays the same list until something changes. `Changed`
+  runs once per row that entered, changed in or left `Rows`; `Updated` runs once after each group of them.
+- `Ready` completes when the first snapshot is in `Rows`. It throws the server's refusal, `FORBIDDEN` for a
+  collection this connection may not read.
+- After a reconnect the subscription asks again and reports only what differs.
+- `Collection(name).Query(query)` reads the rows once and leaves no subscription.
+- Rows are read-only from Unity. Change them through your own requests.
 
 ## Sign in
 
@@ -101,6 +149,34 @@ auth.Changed += state => Debug.Log($"{state.Status} {state.UserId}");
 - `SignUp(email, password, displayName)`, `SignOut()` and `Reauthenticate()` work as in the TypeScript client.
 - When your backend vends tokens (after a platform login, say), set `ResolveToken` instead of `Storage`, and
   `TokenParam = "jwt"` for server-minted assertions.
+
+## Chat
+
+`ChatClient` is the client half of [`@super-line/plugin-chat`](/how-to/plugin-chat) for channels and messages:
+
+```csharp
+using SuperLine.Chat;
+
+var chat = new ChatClient(auth.Client);
+var channels = chat.Channels();
+var messages = chat.Messages(channelId, limit: 50);
+messages.Changed += () => Redraw(messages.Rows);     // oldest first
+await chat.Send(channelId, "hello");
+
+var page = await chat.History(channelId, limit: 50);  // the newest 50, read once
+var older = await chat.History(channelId, page.NextCursor, 50);
+chat.Close();
+```
+
+- A store's rows are `JObject`s shaped as the chat contract's rows (`id`, `channelId`, `authorId`, `content`,
+  `createdAt`, …). `Ready` completes with the first snapshot; a store the server refuses stays empty.
+- The stores open their subscriptions again whenever the user's channel memberships change, so a store opened
+  before the user joined a channel fills once they are a member.
+- The client asks the server's `whoami` request for the user's id. On a server without plugin-auth, pass it:
+  `new ChatClient(client, new ChatClientOptions { UserId = id })`.
+- Everything else in the chat contract (creating channels, joining, members, editing) is a plain request:
+  `client.Request("joinChannel", new { channelId })`.
+- After a sign-in or sign-out, `auth.Client` is a new client: make a new `ChatClient` on it.
 
 ## Join a world
 

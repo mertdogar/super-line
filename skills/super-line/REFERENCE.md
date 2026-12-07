@@ -1240,12 +1240,13 @@ cloudflareFastPathClient(opts?: { rtc?: typeof RTCPeerConnection; iceServers?: R
 
 ## com.superline.client (Unity, C#)
 
-**A Unity client for the same TypeScript server** — no server change. UPM git URL `https://github.com/mertdogar/super-line.git?path=unity/com.superline.client#unity-v0.2.0`; Unity 6000.3+; desktop and mobile players (`System.Net.WebSockets` + `com.unity.webrtc`) and Web players (the browser's `WebSocket` + `RTCPeerConnection` through a bundled `.jslib`; `com.unity.webrtc` is not built there). Assemblies: `SuperLine.Core` (no `UnityEngine`, netstandard2.1: client, auth, multiplayer) · `SuperLine.Unity` (`PlayerPrefsTokenStorage`, `CloudflareFastPath`, `MainThread`). Scope: requests/events/topics, plugin-auth, plugin-multiplayer, the Cloudflare fast path. Not: collections, CRDT docs, chat, peer.
+**A Unity client for the same TypeScript server** — no server change. UPM git URL `https://github.com/mertdogar/super-line.git?path=unity/com.superline.client#unity-v0.3.0`; Unity 6000.3+; desktop and mobile players (`System.Net.WebSockets` + `com.unity.webrtc`) and Web players (the browser's `WebSocket` + `RTCPeerConnection` through a bundled `.jslib`; `com.unity.webrtc` is not built there). Assemblies: `SuperLine.Core` (no `UnityEngine`, netstandard2.1: client, auth, multiplayer) · `SuperLine.Unity` (`PlayerPrefsTokenStorage`, `CloudflareFastPath`, `MainThread`). Scope: requests/events/topics, read-only row collections, plugin-auth, plugin-chat channels and messages, plugin-multiplayer, the Cloudflare fast path. Not: row writes, CRDT docs, chat streaming/resources, peer.
 
 ```csharp
 // namespace SuperLine
 new SuperLineClient(new SuperLineClientOptions {
   Transport = new WebSocketTransport("ws://host/ws"), Role = "user", Params = dict,   // handshake params (e.g. token)
+  // transport.Headers["Authorization"] = "Bearer …": upgrade headers, read at every connect; Editor/desktop/mobile only, never Web
   TimeoutMs = 30_000, Reconnect = true, ReconnectBaseMs = 500, ReconnectMaxMs = 30_000, KeepaliveMs = 0,
   Json = null,      // default: Newtonsoft, camel-case names, nulls omitted
   Context = null,   // default: SynchronizationContext.Current at construction — callbacks run there
@@ -1254,9 +1255,22 @@ new SuperLineClient(new SuperLineClientOptions {
   .On(evt, Action<JToken>) / .On<T>(evt, Action<T>) → IDisposable
   .Subscribe(topic, Action<JToken>) → Subscription { Task Ready; Unsubscribe() }
   .Implement(name, Func<JToken, Task<object>>)   // answer a server→client request
-  .IsConnected · .Env · .EnvReady · events Connected / Reconnected / Disconnected(code) / Error(ex, ClientErrorKind) / EnvChanged
+  .Collection(name, key = "id")                  // a row collection; `key` = its primary-key field (no contract in C#)
+    .Subscribe(new CollectionQuery { Filter, OrderBy = new[] { new OrderBy(field, descending) }, Limit, Offset })
+      → LiveRows { IReadOnlyList<JObject> Rows; event Changed(RowChange { Type Insert|Update|Delete, Id, Row }); event Updated; Task Ready; Close() }
+    .Query(query) → Task<IReadOnlyList<JObject>>   // read once
+  // Q.Eq/Neq/Lt/Lte/Gt/Gte(field, value) · Q.In(field, values…) · Q.Like/ILike(field, pattern) · Q.Has(field, value) · Q.And/Or(…) · Q.Not(e)
+  // Ready faults with the server's refusal (FORBIDDEN); resubscribes and re-diffs after a reconnect; read-only
+  .IsConnected · .Env · .EnvReady · events Connected / Reconnected / Disconnected(code, reason) / Error(ex, ClientErrorKind) / EnvChanged
   .Close() / Dispose()
 SuperLineError { Code, Detail }   // ErrorCodes.Unauthorized, Forbidden, NotFound, Timeout, Validation, Disconnected, Internal, Conflict, BadRequest
+
+// namespace SuperLine.Chat: plugin-chat channels and messages
+new ChatClient(client, new ChatClientOptions { UserId = null /* null → asks `whoami` */, MessageLimit = 200 })
+  .Ready · .UserId · .Channels() / .Messages(channelId, limit?) → ChatLiveStore { IReadOnlyList<JObject> Rows; event Changed; Task Ready; Close() }   // messages oldest first
+  .History(channelId, before?, limit = 50) → Task<HistoryPage { Messages; HistoryCursor? NextCursor }>
+  .Send(channelId, content, metadata?) → Task<JObject>   · .Close()
+  // stores re-open when the user's memberships change; other chat requests go through client.Request("joinChannel", …)
 
 new AuthClient(new AuthClientOptions {
   AuthedRole = "user",

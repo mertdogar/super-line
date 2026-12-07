@@ -102,7 +102,7 @@ public sealed class SchedulerTests : IDisposable
             {
                 if (!Open) return;
                 Open = false;
-                Hooks.OnClose(code);
+                Hooks.OnClose(code, "");
             }
         }
     }

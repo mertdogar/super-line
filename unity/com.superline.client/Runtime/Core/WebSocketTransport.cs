@@ -15,15 +15,19 @@ namespace SuperLine
 
         public WebSocketTransport(string url) => this.url = new Uri(url);
 
+        /// <summary>Request headers for the upgrade, read at every connect. Unity Web sends none: a browser sets its own.</summary>
+        public IDictionary<string, string> Headers { get; } = new Dictionary<string, string>();
+
         /// <summary>Opens the socket. Default: <c>System.Net.WebSockets</c>; Unity Web swaps in the browser's WebSocket at startup.</summary>
-        public static Func<Uri, ITransportHooks, IRawConnection> Open { get; set; } = (uri, hooks) =>
+        public static Func<Uri, IReadOnlyDictionary<string, string>, ITransportHooks, IRawConnection> Open { get; set; } = (uri, headers, hooks) =>
         {
             var conn = new Connection(hooks);
+            foreach (var kv in headers) conn.Header(kv.Key, kv.Value);
             _ = conn.Run(uri);
             return conn;
         };
 
-        public IRawConnection Connect(IReadOnlyDictionary<string, string> handshakeParams, ITransportHooks hooks) => Open(BuildUrl(url, handshakeParams), hooks);
+        public IRawConnection Connect(IReadOnlyDictionary<string, string> handshakeParams, ITransportHooks hooks) => Open(BuildUrl(url, handshakeParams), new Dictionary<string, string>(Headers), hooks);
 
         static Uri BuildUrl(Uri url, IReadOnlyDictionary<string, string> ps)
         {
@@ -48,9 +52,11 @@ namespace SuperLine
 
             public bool Writable => ws.State == WebSocketState.Open;
 
-            void Announce(int code)
+            public void Header(string name, string value) => ws.Options.SetRequestHeader(name, value);
+
+            void Announce(int code, string reason = "")
             {
-                if (Interlocked.Exchange(ref announced, 1) == 0) hooks.OnClose(code);
+                if (Interlocked.Exchange(ref announced, 1) == 0) hooks.OnClose(code, reason ?? "");
             }
 
             public async Task Run(Uri uri)
@@ -76,13 +82,14 @@ namespace SuperLine
                         if (r.MessageType == WebSocketMessageType.Close)
                         {
                             var code = (int?)ws.CloseStatus ?? 1005;
+                            var reason = ws.CloseStatusDescription;
                             try
                             {
                                 if (ws.State == WebSocketState.CloseReceived)
                                     await ws.CloseOutputAsync(WebSocketCloseStatus.NormalClosure, "", CancellationToken.None).ConfigureAwait(false);
                             }
                             catch { }
-                            Announce(code);
+                            Announce(code, reason);
                             break;
                         }
                         message.Write(buffer, 0, r.Count);

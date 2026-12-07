@@ -1,8 +1,8 @@
 {
   "name": "com.superline.client",
-  "version": "0.2.0",
+  "version": "0.3.0",
   "displayName": "super-line client",
-  "description": "Unity client for super-line: requests, events, topics, auth and server-ticked multiplayer worlds, with an optional lossy fast path over Cloudflare Realtime.",
+  "description": "Unity client for super-line: requests, events, topics, row collections, auth, chat and server-ticked multiplayer worlds, with an optional lossy fast path over Cloudflare Realtime.",
   "unity": "6000.3",
   "dependencies": {
     "com.unity.nuget.newtonsoft-json": "3.2.1",

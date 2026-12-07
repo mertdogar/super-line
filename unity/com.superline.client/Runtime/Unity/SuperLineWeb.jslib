@@ -59,8 +59,13 @@ var SuperLineWeb = {
       message: function (id, p) {
         {{{ makeDynCall('vip', 'message') }}}(id, p);
       },
-      close: function (id, code) {
-        {{{ makeDynCall('vii', 'close') }}}(id, code);
+      close: function (id, code, reason) {
+        var p = stringToNewUTF8(reason);
+        try {
+          {{{ makeDynCall('viip', 'close') }}}(id, code, p);
+        } finally {
+          _free(p);
+        }
       },
     };
   },
@@ -69,10 +74,10 @@ var SuperLineWeb = {
   SuperLineWsOpen: function (url) {
     var id = SL.next++;
     var cb = SL.ws_cb;
-    var closed = function (code) {
+    var closed = function (code, reason) {
       if (!SL.ws[id]) return;
       delete SL.ws[id];
-      cb.close(id, code);
+      cb.close(id, code, reason || '');
     };
     var ws;
     try {
@@ -92,7 +97,7 @@ var SuperLineWeb = {
       if (SL.ws[id] === ws && typeof e.data === 'string') SL.text(cb.message, id, e.data);
     };
     ws.onclose = function (e) {
-      closed(e.code || 1005);
+      closed(e.code || 1005, e.reason);
     };
     return id;
   },

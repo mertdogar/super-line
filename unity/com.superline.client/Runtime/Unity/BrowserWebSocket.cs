@@ -12,9 +12,9 @@ namespace SuperLine.Unity
     {
         delegate void IdHandler(int id);
         delegate void TextHandler(int id, string text);
-        delegate void CodeHandler(int id, int code);
+        delegate void CloseHandler(int id, int code, string reason);
 
-        [DllImport("__Internal")] static extern void SuperLineWsInit(IdHandler open, TextHandler message, CodeHandler close);
+        [DllImport("__Internal")] static extern void SuperLineWsInit(IdHandler open, TextHandler message, CloseHandler close);
         [DllImport("__Internal")] static extern int SuperLineWsOpen(string url);
         [DllImport("__Internal")] static extern void SuperLineWsSend(int id, string text);
         [DllImport("__Internal")] static extern void SuperLineWsClose(int id, int code, string reason);
@@ -29,7 +29,7 @@ namespace SuperLine.Unity
 
         BrowserWebSocket(ITransportHooks hooks) => this.hooks = hooks;
 
-        public static IRawConnection Open(Uri url, ITransportHooks hooks)
+        public static IRawConnection Open(Uri url, IReadOnlyDictionary<string, string> headers, ITransportHooks hooks)
         {
             if (!ready)
             {
@@ -63,13 +63,13 @@ namespace SuperLine.Unity
             Announce(1006);
         }
 
-        void Announce(int code)
+        void Announce(int code, string reason = "")
         {
             if (announced) return;
             announced = true;
             writable = false;
             open.Remove(id);
-            hooks.OnClose(code);
+            hooks.OnClose(code, reason ?? "");
         }
 
         [MonoPInvokeCallback(typeof(IdHandler))]
@@ -86,10 +86,10 @@ namespace SuperLine.Unity
             if (open.TryGetValue(id, out var s)) s.hooks.OnMessage(text);
         });
 
-        [MonoPInvokeCallback(typeof(CodeHandler))]
-        static void OnClose(int id, int code) => Guard(() =>
+        [MonoPInvokeCallback(typeof(CloseHandler))]
+        static void OnClose(int id, int code, string reason) => Guard(() =>
         {
-            if (open.TryGetValue(id, out var s)) s.Announce(code);
+            if (open.TryGetValue(id, out var s)) s.Announce(code, reason);
         });
 
         static void Guard(Action a)

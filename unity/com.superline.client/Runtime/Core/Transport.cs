@@ -7,8 +7,8 @@ namespace SuperLine
     {
         void OnOpen();
         void OnMessage(string text);
-        /// <summary>Called exactly once per connection, whatever ended it. 1006 when no close code is known.</summary>
-        void OnClose(int code);
+        /// <summary>Called exactly once per connection, whatever ended it. 1006 when no close code is known; the reason is "" when none came.</summary>
+        void OnClose(int code, string reason);
     }
 
     /// <summary>One live connection a transport opened.</summary>

@@ -69,7 +69,7 @@ public class WebCheck : MonoBehaviour
                 var c = new SuperLineClient(new SuperLineClientOptions { Transport = new WebSocketTransport(server), Role = role, Params = ps, KeepaliveMs = 5_000 });
                 c.Error += (e, kind) => errors.Add($"{kind}: {e.Message}");
                 c.Connected += () => Log("connected", new JObject { ["role"] = role });
-                c.Disconnected += code => Log("disconnected", new JObject { ["role"] = role, ["code"] = code });
+                c.Disconnected += (code, _) => Log("disconnected", new JObject { ["role"] = role, ["code"] = code });
                 return c;
             },
         });

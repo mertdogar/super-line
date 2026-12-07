@@ -57,7 +57,7 @@ namespace SuperLine
     /// A connection to a super-line server: requests, events, topics and server→client requests, reconnecting with
     /// backoff. Thread-safe; handlers run on <see cref="SuperLineClientOptions.Context"/>.
     /// </summary>
-    public sealed class SuperLineClient : IDisposable
+    public sealed partial class SuperLineClient : IDisposable
     {
         public static JsonSerializer DefaultJson() => JsonSerializer.Create(new JsonSerializerSettings
         {
@@ -104,7 +104,8 @@ namespace SuperLine
 
         public event Action Connected;
         public event Action Reconnected;
-        public event Action<int> Disconnected;
+        /// <summary>The connection ended: its close code and reason ("" when none came).</summary>
+        public event Action<int, string> Disconnected;
         public event Action<Exception, ClientErrorKind> Error;
         /// <summary>The server pushed a new connection env (null for none).</summary>
         public event Action<JToken> EnvChanged;
@@ -287,7 +288,7 @@ namespace SuperLine
             public Hooks(SuperLineClient client) => this.client = client;
             public void OnOpen() => client.OnOpen(this);
             public void OnMessage(string text) => client.OnMessage(this, text);
-            public void OnClose(int code) => client.OnClose(this, code);
+            public void OnClose(int code, string reason) => client.OnClose(this, code, reason);
         }
 
         void OnOpen(Hooks h)
@@ -305,6 +306,7 @@ namespace SuperLine
                     op.Sent = true;
                 }
                 foreach (var topic in topicListeners.Keys) SendSub(topic);
+                foreach (var sub in rowSubs.Values) SendRowSub(sub);
                 reconnect = connectedOnce;
                 connectedOnce = true;
             }
@@ -312,7 +314,7 @@ namespace SuperLine
             else Fire(() => Connected?.Invoke(), ClientErrorKind.Connect);
         }
 
-        void OnClose(Hooks h, int code)
+        void OnClose(Hooks h, int code, string reason)
         {
             var dropped = new List<Pending>();
             lock (gate)
@@ -328,6 +330,7 @@ namespace SuperLine
                     dropped.Add(kv.Value);
                 }
                 subAckById.Clear();
+                rowAckById.Clear();
                 if (!closed && opts.Reconnect)
                 {
                     var delay = Backoff.Delay(attempt++, opts.ReconnectBaseMs, opts.ReconnectMaxMs, opts.ReconnectFactor);
@@ -335,7 +338,8 @@ namespace SuperLine
                     reconnectTimer = Scheduler.After(delay, Connect);
                 }
             }
-            Fire(() => Disconnected?.Invoke(code), ClientErrorKind.Disconnect);
+            if (closed) FailRows();
+            Fire(() => Disconnected?.Invoke(code, reason), ClientErrorKind.Disconnect);
             foreach (var op in dropped)
             {
                 op.Timer?.Dispose();
@@ -378,6 +382,7 @@ namespace SuperLine
                         ready?.TrySetResult(true);
                         return;
                     }
+                    if (TakeRowAck(id, frame["d"], null)) return;
                     Settle(id, op => op.Done.TrySetResult(frame["d"]));
                     return;
                 }
@@ -395,6 +400,7 @@ namespace SuperLine
                         ready?.TrySetException(err);
                         return;
                     }
+                    if (TakeRowAck(id, null, err)) return;
                     Settle(id, op => op.Done.TrySetException(err));
                     return;
                 }
@@ -408,6 +414,9 @@ namespace SuperLine
                     lock (gate) env = frame["d"];
                     envReady.TrySetResult(true);
                     Fire(() => EnvChanged?.Invoke(frame["d"]), ClientErrorKind.Handler);
+                    return;
+                case "cchg":
+                    RowChanged(frame);
                     return;
                 case "sreq":
                     _ = HandleServerRequest(frame);
@@ -599,6 +608,7 @@ namespace SuperLine
                     requests.Clear();
                 }
                 foreach (var op in pending) op.Done.TrySetException(new SuperLineError(ErrorCodes.Disconnected, "Client closed"));
+                FailRows();
             }
         }
 

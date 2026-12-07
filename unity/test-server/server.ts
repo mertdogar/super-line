@@ -4,17 +4,21 @@
 import { createServer } from 'node:http'
 import { WebSocketServer, type WebSocket } from 'ws'
 import * as z from 'zod'
-import { SuperLineError, defineContract } from '@super-line/core'
+import { SuperLineError, and, defineContract, eq, neq } from '@super-line/core'
 import { createSuperLineServer } from '@super-line/server'
 import { webSocketServerTransport } from '@super-line/transport-websocket'
 import { memoryCollections } from '@super-line/collections-memory'
 import { authContract } from '@super-line/plugin-auth'
 import { auth } from '@super-line/plugin-auth/server'
+import { chatContract } from '@super-line/plugin-chat'
+import { chat } from '@super-line/plugin-chat/server'
 import { defineWorld, multiplayerContract, reject } from '@super-line/plugin-multiplayer'
 import { multiplayer } from '@super-line/plugin-multiplayer/server'
 import type { FastPathServer } from '@super-line/plugin-multiplayer'
 
+const note = z.object({ id: z.string(), owner: z.string(), n: z.number(), tag: z.string().nullable() })
 const contract = defineContract({
+  collections: { notes: { schema: note, key: 'id' }, vault: { schema: z.object({ id: z.string() }), key: 'id' } },
   shared: {
     serverToClient: {
       tick: { payload: z.object({ n: z.number() }), subscribe: true },
@@ -35,6 +39,8 @@ const contract = defineContract({
         askMe: { input: z.object({ q: z.string() }), output: z.unknown() },
         setLevel: { input: z.object({ level: z.number() }), output: z.null() },
         kick: { input: z.null(), output: z.null() },
+        putNote: { input: note, output: z.null() },
+        delNote: { input: z.object({ id: z.string() }), output: z.null() },
       },
     },
   },
@@ -49,6 +55,9 @@ const srv = createSuperLineServer(contract, {
     return { role: 'user' as const, ctx: { user }, env: { user, level: 1 } }
   },
   identify: (conn) => (conn.ctx as { user: string }).user,
+  collections: memoryCollections(),
+  // `notes`: a connection reads its own user's rows, minus those tagged `hidden`. `vault` has no policy: refused.
+  policies: { notes: { read: (principal) => and(eq('owner', principal), neq('tag', 'hidden')) } },
   use: [
     (_ctx, info, next) => {
       if (info.kind === 'subscribe' && info.name === 'secret') throw new SuperLineError('FORBIDDEN', 'not for you')
@@ -84,6 +93,16 @@ srv.implement({
       setTimeout(() => srv.toConn(conn.id).close(), 20)
       return null
     },
+    putNote: async (row) => {
+      const notes = srv.collection('notes')
+      if (await notes.read(row.id)) await notes.update(row)
+      else await notes.insert(row)
+      return null
+    },
+    delNote: async ({ id }) => {
+      await srv.collection('notes').delete(id)
+      return null
+    },
   },
 })
 
@@ -91,10 +110,11 @@ srv.implement({
 // assertion the way a host backend would (the client then connects with `?jwt=`).
 const authApp = defineContract({
   roles: { user: { clientToServer: { hello: { input: z.null(), output: z.string() } } } },
-  plugins: [authContract()],
+  plugins: [authContract(), chatContract()],
 })
 const authBackend = memoryCollections()
 const authKit = auth({ contract: authApp, collections: authBackend, defaultRoles: ['user'], jwt: { secret: 'unity-test-only' } })
+const chatKit = chat({ contract: authApp })
 const authHttp = createServer(async (req, res) => {
   const url = new URL(req.url ?? '/', 'http://localhost')
   if (url.pathname !== '/mint') return void res.writeHead(404).end()
@@ -107,7 +127,7 @@ const authSrv = createSuperLineServer(authApp, {
   collections: authBackend,
   authenticate: authKit.authenticate,
   identify: authKit.identify,
-  plugins: [authKit.plugin],
+  plugins: [authKit.plugin, chatKit.plugin],
 })
 authSrv.implement({ user: { hello: (_input, ctx) => `hello ${(ctx as { userId: string }).userId}` } })
 
@@ -215,7 +235,10 @@ const live = new Map<string, { close(): void }>()
 let downMaxBytes: number | undefined
 const relayHttp = createServer()
 new WebSocketServer({ server: relayHttp }).on('connection', (socket, req) => {
-  const token = new URL(req.url ?? '/', 'http://localhost').searchParams.get('token') ?? ''
+  const url = new URL(req.url ?? '/', 'http://localhost')
+  // `/close` ends the socket with 4403 and the request's Authorization header as the reason.
+  if (url.pathname === '/close') return socket.close(4403, req.headers.authorization ?? 'none')
+  const token = url.searchParams.get('token') ?? ''
   sockets.set(token, socket)
   socket.on('close', () => sockets.delete(token))
 })

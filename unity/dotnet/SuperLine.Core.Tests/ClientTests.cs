@@ -150,7 +150,7 @@ public sealed class ClientTests : IDisposable
     {
         var closes = new ConcurrentQueue<int>();
         var c = Connect(new() { ["token"] = "bad" });
-        c.Disconnected += code => closes.Enqueue(code);
+        c.Disconnected += (code, _) => closes.Enqueue(code);
         var e = await Assert.ThrowsAsync<SuperLineError>(() => Within(c.Request("echo", 1)));
         Assert.Equal(ErrorCodes.Unauthorized, e.Code);
         await Task.Delay(500);
@@ -169,7 +169,7 @@ public sealed class ClientTests : IDisposable
         await Within(sub.Ready);
 
         var disconnected = new TaskCompletionSource<bool>();
-        c.Disconnected += _ => disconnected.TrySetResult(true);
+        c.Disconnected += (_, _) => disconnected.TrySetResult(true);
         await Within(c.Request("kick", JValue.CreateNull()));
         await Within(disconnected.Task);
         var queued = c.Request("echo", "after");

@@ -67,8 +67,8 @@ describe('cloudflareFastPath with its client half', () => {
     const a = seat(srv, net, 'ann')
     await until(() => a.got.up === 1, 'up')
     expect(srv.seats).toBe(1)
-    expect(a.server.maxBytes).toBe(262_144)
-    expect((a.client as { maxBytes?: number }).maxBytes).toBe(262_144)
+    expect(a.server.maxBytes).toBe(65_536)
+    expect((a.client as { maxBytes?: number }).maxBytes).toBe(65_536)
 
     a.client.send(text.encode('{"input":1}'))
     a.server.send(text.encode('{"frame":1}'))
@@ -346,10 +346,10 @@ describe('cloudflareFastPath with its client half', () => {
 
   it('maxBytes is the smaller end; nothing larger is sent', async () => {
     const { net, srv } = setup()
-    const a = seat(srv, net, 'ann', { max: 65_536 })
+    const a = seat(srv, net, 'ann', { max: 16_384 })
     await until(() => a.got.up === 1, 'up')
-    expect(a.server.maxBytes).toBe(65_536)
-    a.server.send(new Uint8Array(65_537))
+    expect(a.server.maxBytes).toBe(16_384)
+    a.server.send(new Uint8Array(16_385))
     a.server.send(text.encode('small'))
     await until(() => a.got.frames.length === 1, 'small frame')
     expect(a.got.frames).toEqual(['small'])
@@ -514,8 +514,8 @@ describe('cloudflareFastPath with its client half', () => {
     const a = seat(srv, net, 'ann')
     await until(() => a.got.up === 1 || a.got.down === 1, 'settled')
     expect(a.got.up).toBe(1)
-    expect(a.server.maxBytes).toBe(262_144)
-    expect(a.client.maxBytes).toBe(262_144)
+    expect(a.server.maxBytes).toBe(65_536)
+    expect(a.client.maxBytes).toBe(65_536)
   })
 
   it('an open on a server peer that dies meanwhile fails at once, not at the next step', async () => {

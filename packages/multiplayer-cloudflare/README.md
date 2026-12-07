@@ -67,7 +67,8 @@ with backoff.
 ## Behaviour worth knowing
 
 - **Message size.** Each link reports `maxBytes`, the smallest maximum message size either end advertised, at most
-  256 KiB. The plugin sends nothing larger on it; a larger message would close the receiving channel without an error.
+  64 KiB: the SFU closes a channel on a larger message, whatever the peers advertise. The plugin sends nothing larger
+  on it, so a state frame above 64 KiB goes over the connection instead.
 - **Frame pacing.** A tick's frames do not all leave at once: a burst of n frames goes out in slices of
   max(20, n/5), up to 10 ms apart. A burst of 20 or fewer leaves at once, so a small world waits for no timer.
 - **Backpressure.** A seat whose channel still holds more than one frame unsent skips the new frame; the next one

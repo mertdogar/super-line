@@ -280,7 +280,7 @@ outline, or the spike's requirements:
 5. **Additions not in the outline:** frame pacing (a burst of n frames goes out in slices of max(20, n/5), at
    most 10 ms apart, so a burst of 20 or fewer leaves at once), and backpressure (a seat whose frame channel
    still holds more unsent data than the new frame's size skips it; `framesDropped` counts it). `maxBytes` is the smallest
-   of 256 KiB, both ends' SDP `max-message-size`, and the transport's SCTP maximum.
+   of 64 KiB (the SFU's real limit, measured: 65,536 bytes pass, 65,537 close the channel), both ends' SDP `max-message-size`, and the transport's SCTP maximum.
 6. **Tests:** the package runs in the fast lane against an in-process fake SFU (`test/fake-sfu.ts`); the real
    SFU only through `scripts/e2e.ts` (`pnpm e2e`), which needs credentials and stays out of every lane.
 

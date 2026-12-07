@@ -245,7 +245,8 @@ The fast path fails quietly: the frames move back to the connection and the game
 ## Size and backpressure
 
 Each fast-path link has a largest message it carries, `maxBytes`. With the Cloudflare provider it is the
-smallest maximum either end advertised, at most 256 KiB. The plugin never hands the provider a larger
+smallest maximum either end advertised, at most 64 KiB (the SFU closes a channel on a larger message, whatever
+the peers advertise). The plugin never hands the provider a larger
 message, because a message over the limit would close the receiving channel without an error.
 
 - **A frame too large for the link** goes to that seat over the connection as a whole frame, for that frame

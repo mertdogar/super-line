@@ -2,8 +2,8 @@ export type Rtc = new (config?: RTCConfiguration) => RTCPeerConnection
 
 export const ICE_SERVERS: RTCIceServer[] = [{ urls: 'stun:stun.cloudflare.com:3478' }]
 
-/** libdatachannel's ceiling, and the largest message any end here sends. */
-export const MAX_BYTES = 262_144
+/** The largest message the SFU forwards; one byte more closes the channel, whatever the SDPs advertise. */
+export const MAX_BYTES = 65_536
 
 /** Unordered, never retransmitted: what the SFU calls `ordered: false, maxRetransmits: 0`. */
 export const LOSSY = { ordered: false, maxRetransmits: 0 } as const

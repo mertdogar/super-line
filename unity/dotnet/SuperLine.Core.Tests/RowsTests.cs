@@ -145,6 +145,25 @@ public sealed class RowsTests : IDisposable
     }
 
     [Fact]
+    public async Task A_string_that_looks_like_a_date_stays_that_string()
+    {
+        const string iso = "2026-12-07T10:00:00Z";
+        var c = Connect();
+        Assert.Equal(iso, (string)await c.Request("echo", iso));
+        Assert.Equal(iso, (await c.Request<Dictionary<string, string>>("echo", new { at = iso }))["at"]);
+        await Put(c, "a", 1, iso);
+        var live = c.Collection("notes").Subscribe(new CollectionQuery { Filter = Q.Eq("tag", iso) });
+        await Within(live.Ready);
+        Assert.Equal(iso, (string)live.Rows.Single()["tag"]);
+        await Put(c, "b", 2, iso);
+        await Until(() => live.Rows.Count == 2);
+        Assert.All(live.Rows, r => Assert.Equal(JTokenType.String, r["tag"].Type));
+
+        var frame = Multiplayer.FastPacket.DecodeFrame(System.Text.Encoding.UTF8.GetBytes("{\"n\":1,\"state\":{\"at\":\"" + iso + "\"}}"));
+        Assert.Equal(iso, (string)frame["state"]["at"]);
+    }
+
+    [Fact]
     public async Task A_close_carries_its_reason_and_the_upgrade_its_headers()
     {
         var c = Connect(server.RelayUrl + "/close", t => t.Headers["Authorization"] = "Bearer t0k", reconnect: false);

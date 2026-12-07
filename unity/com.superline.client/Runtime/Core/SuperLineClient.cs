@@ -63,7 +63,19 @@ namespace SuperLine
         {
             ContractResolver = new DefaultContractResolver { NamingStrategy = new CamelCaseNamingStrategy { ProcessDictionaryKeys = false, OverrideSpecifiedNames = false } },
             NullValueHandling = NullValueHandling.Ignore,
+            DateParseHandling = DateParseHandling.None,
         });
+
+        /// <summary>Parse JSON from the wire. A string stays a string, whatever it looks like: Newtonsoft's default turns an ISO date into a date.</summary>
+        public static JToken ParseJson(string text)
+        {
+            using (var reader = new JsonTextReader(new System.IO.StringReader(text)) { DateParseHandling = DateParseHandling.None })
+            {
+                var token = JToken.ReadFrom(reader);
+                if (reader.Read()) throw new JsonReaderException("Additional text after the JSON value");
+                return token;
+            }
+        }
 
         sealed class Pending
         {
@@ -355,7 +367,7 @@ namespace SuperLine
             JObject frame;
             try
             {
-                frame = JObject.Parse(text);
+                frame = (JObject)ParseJson(text);
             }
             catch
             {

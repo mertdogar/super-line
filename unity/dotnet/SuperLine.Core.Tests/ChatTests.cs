@@ -81,21 +81,22 @@ public sealed class ChatTests : IDisposable
 
         var sent = await Within(annChat.Send(channel, "one"));
         Assert.Equal(annId, (string)sent["authorId"]);
+        Assert.Equal("2026-12-07T10:00:00Z", (string)(await Within(annChat.Send(channel + "", "2026-12-07T10:00:00Z")))["content"]);
         foreach (var text in new[] { "two", "three", "four" }) await Within(bobChat.Send(channel, text));
-        await Until(() => Texts(annMessages.Rows) == "one,two,three,four");
+        await Until(() => Texts(annMessages.Rows) == "one,2026-12-07T10:00:00Z,two,three,four");
         await Until(() => Texts(bobMessages.Rows) == "two,three,four");
-        Assert.True(changes >= 4);
+        Assert.True(changes >= 5);
 
         var newest = await Within(annChat.History(channel, limit: 3));
         Assert.Equal("two,three,four", Texts(newest.Messages));
         var older = await Within(annChat.History(channel, newest.NextCursor, 3));
-        Assert.Equal("one", Texts(older.Messages));
+        Assert.Equal("one,2026-12-07T10:00:00Z", Texts(older.Messages));
         Assert.Null(older.NextCursor);
 
         annChat.Close();
         await Within(bobChat.Send(channel, "five"));
         await Until(() => Texts(bobMessages.Rows) == "three,four,five");
-        Assert.Equal("one,two,three,four", Texts(annMessages.Rows));
+        Assert.Equal("one,2026-12-07T10:00:00Z,two,three,four", Texts(annMessages.Rows));
     }
 
     [Fact]

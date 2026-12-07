@@ -91,7 +91,7 @@ namespace SuperLine.Unity
                 string reply = null;
                 try
                 {
-                    reply = (await signal(JToken.Parse(payload)))?.ToString(Formatting.None);
+                    reply = (await signal(SuperLineClient.ParseJson(payload)))?.ToString(Formatting.None);
                 }
                 catch
                 {

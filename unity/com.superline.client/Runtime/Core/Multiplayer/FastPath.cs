@@ -70,7 +70,7 @@ namespace SuperLine.Multiplayer
         {
             try
             {
-                var o = JObject.Parse(Encoding.UTF8.GetString(data));
+                var o = (JObject)SuperLineClient.ParseJson(Encoding.UTF8.GetString(data));
                 return o["n"]?.Type == JTokenType.Integer ? o : null;
             }
             catch

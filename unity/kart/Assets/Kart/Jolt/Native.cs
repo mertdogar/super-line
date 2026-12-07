@@ -104,6 +104,10 @@ namespace Kart.Jolt
         [DllImport(Lib)] public static extern void JPH_UnregisterTypes();
 
         [DllImport(Lib)] public static extern IntPtr JPH_JobSystemThreadPool_Create(ref JobSystemThreadPoolConfig config);
+#if UNITY_WEBGL && !UNITY_EDITOR
+        /// <summary>Web only: Jolt's job system that runs every job on the calling thread (Native/web/jobs.cpp).</summary>
+        [DllImport(Lib)] public static extern IntPtr JPH_JobSystemSingleThreaded_Create(uint maxJobs);
+#endif
         [DllImport(Lib)] public static extern void JPH_JobSystem_Destroy(IntPtr jobSystem);
         [DllImport(Lib)] public static extern IntPtr JPH_TempAllocatorImpl_Create(uint size);
         [DllImport(Lib)] public static extern void JPH_TempAllocator_Destroy(IntPtr allocator);

@@ -4,8 +4,9 @@ The Unity client of [`examples/game-kart`](../../examples/game-kart): it signs i
 predicts your own kart with Jolt Physics and draws every other kart and crate from the server's frames, interpolated a
 little in the past.
 
-Unity 6000.6 (the version in `ProjectSettings/ProjectVersion.txt`), macOS on Apple Silicon (the Jolt library is built
-for arm64 only). The client package `com.superline.client` is installed from `../com.superline.client`.
+Unity 6000.6 (the version in `ProjectSettings/ProjectVersion.txt`), macOS on Apple Silicon or the Web (the Jolt
+library is built for those two only). The client package `com.superline.client` is installed from
+`../com.superline.client`.
 
 ## Run against the local server
 
@@ -44,7 +45,21 @@ same constants, same order of operations, same math functions. A change to one i
 Measured on an Apple M1 Max replaying the server's own drives through this client's Jolt: the kart ends 3 s of
 throttle, braking or rest on exactly the server's millimetres; steering differs by at most 1 mm; against a wall by at
 most 4.2 mm and 1.5 degrees when the run restarts from the server's body every 1, 3 or 6 ticks (9.1 mm and 2.8 degrees
-over 3 s without restarting). One tick costs about 0.02 ms.
+over 3 s without restarting). One tick costs about 0.02 ms. In the browser (Chrome, the Web build's WebAssembly) the
+same drives end on the server's own body on every tick, walls included, and one tick costs about 0.012 ms.
+
+## Web build
+
+The Web Player settings the Jolt archive is built for: **Target WebAssembly 2023** on, **Enable Exceptions** on
+(explicitly thrown), **Enable Native C/C++ Multithreading** off. Change one and rebuild the archive
+(`Native/build-web.sh`, see `Native/README.md`). Build from the command line with:
+
+```bash
+Unity -batchmode -nographics -projectPath unity/kart -buildTarget WebGL -executeMethod Kart.Editor.WebBuild.Build
+```
+
+It builds the scenes in the build settings into `Build/Web` (or the folder in `KART_WEB_OUT`). The build is
+Brotli-compressed, so serve it with `Content-Encoding: br` on the `.br` files.
 
 ## Edit a track
 

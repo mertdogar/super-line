@@ -8,3 +8,4 @@ Build/
 *.sln
 *.slnx
 .vscode/
+/Data/

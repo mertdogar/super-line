@@ -31,8 +31,7 @@ namespace Kart
         public KartSim(TrackFile file)
         {
             Runtime.Acquire();
-            var jobConfig = new JobSystemThreadPoolConfig { NumThreads = 1 };
-            jobs = Native.JPH_JobSystemThreadPool_Create(ref jobConfig);
+            jobs = Runtime.CreateJobSystem();
             temp = Native.JPH_TempAllocatorImpl_Create(TempAllocatorBytes);
 
             objectFilter = Native.JPH_ObjectLayerPairFilterTable_Create(2);

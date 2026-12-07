@@ -58,11 +58,20 @@ TypeScript, unchanged. A world's rules exist in C# only as optional [prediction 
 
 ## Amendment, 2026-12-06: Unity Web becomes a target
 
-Decided for the kart example (`docs/plans/PLAN-game-kart.md`), not yet built. The game ships on macOS and in the
-browser from one Unity project, so `SuperLine.Unity` gains two Web-only implementations behind the existing seams:
-a WebSocket transport and a fast-path provider, both over a `.jslib` bridge to the browser's own `WebSocket` and
-`RTCPeerConnection`. `SuperLine.Core` does not change. This replaces the consequence "WebGL builds have no fast
-path and are not a target of this package"; the rejected "WebGL-only bridge" stays rejected, because the bridge
-carries bytes for the C# client and does not run the TypeScript client.
+Decided for the kart example (`docs/plans/PLAN-game-kart.md`) and built in package version 0.2.0. The game ships on
+macOS and in the browser from one Unity project, so `SuperLine.Unity` gains two Web-only implementations behind the
+existing seams: a WebSocket transport and a fast-path provider, both over a `.jslib` bridge to the browser's own
+`WebSocket` and `RTCPeerConnection`. The game's code does not change between targets.
+
+Unity Web has no threads: `System.Threading` timers never fire and the thread pool hangs the player. So
+`SuperLine.Core` takes every timer and continuation from one seam, `IScheduler` (`Scheduler.Default`, or
+`SuperLineClientOptions.Scheduler` per client). The default keeps the thread-pool behaviour; on Web `SuperLine.Unity`
+installs one that runs from the player loop. Core therefore never uses `new Timer`, `Task.Delay`, `Task.Run`,
+`ConfigureAwait(false)` or `ContinueWith(TaskScheduler.Default)`; the .NET lane cannot notice a violation, only a Web
+player can. Timeouts, reconnects and clocks move only while the player runs frames, so a hidden tab holds them.
+
+This replaces the consequence "WebGL builds have no fast path and are not a target of this package"; the rejected
+"WebGL-only bridge" stays rejected, because the bridge carries bytes for the C# client and does not run the
+TypeScript client. Checked in headless Chromium only; no automated test covers the `.jslib`.
 
 [prediction rules]: ../../CONTEXT.md

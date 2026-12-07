@@ -1,6 +1,6 @@
 # PLAN: game-kart — a kart racer with Jolt physics on the server and in Unity
 
-Status: **locked 2026-12-06.** Decisions settled in a design interview. Nothing is built. Builds on
+Status: **built 2026-12-07**, all five steps; see "As built". Decisions settled in a design interview on 2026-12-06. Builds on
 `PLAN-multiplayer-fast-path.md`, ADR-0031, ADR-0033 and ADR-0034 (amended for WebGL by this plan).
 
 ## Goal
@@ -96,3 +96,36 @@ Each step ends with something that runs. Steps 4 and 5 do not start before step 
   both sides, or prediction without physics.
 - Unity's Emscripten version and flags against Jolt's build (step 5).
 - Re-stepping 3 to 6 ticks of Jolt on every frame on the client: cost unmeasured.
+
+## As built
+
+Measured on one laptop (Apple M1 Max, load average 7–18), local server, unless stated.
+
+1. **Server world** (`examples/game-kart`). 8 karts and 8 crates tick in 0.37 ms p50, about 1 ms p99. Jolt is freed
+   only when the last player leaves; a world restored without a join skips physics until Jolt has loaded. The track
+   hash travels in the world id (`<name>@<sha256>`), because `mpJoin` accepts only a world. World callbacks do not
+   receive the world id, so the state carries it.
+2. **Frame size.** First build 1753 B mean. Karts keyed by seat number and each body packed into one 36-character
+   string (27 bytes: int24 position in mm, int16 rotation with `w` dropped, int16 velocities in mm/s and mrad/s):
+   1298 B. `plugin-multiplayer` then changed so a fast frame carries only the receiving seat's ack: 990 B mean,
+   1137 p95, 1254 max, in a worst case where every kart steers every tick and every crate is hit. Decision 8's
+   "array of integers" became a string, because the plugin's patch writes an index per changed array element.
+   Velocities saturate at 32.767 m/s and rad/s.
+3. **Unity on macOS** (`unity/kart`). The track export reproduces the generated oval byte for byte, so Unity is the
+   track's source and the TypeScript generator is gone. The server loads only tracks listed in `world.ts`.
+4. **Prediction.** `joltc` at `add2fadd57f0` and Jolt at `1a14e5e68d25` (v5.7.0 plus 18 commits, the source
+   `jolt-physics` 1.1.2 is built from), `USE_FMADD=OFF`. Against the server's bodies over 3 s: rest, throttle and
+   brake bit-identical; steering within 1.0 mm open loop; a wall contact 9.1 mm open loop and 4.2 mm with resets.
+   A predicted tick costs 0.02 ms. In the browser's WebAssembly build every tick of every drive was identical to the
+   server (0 of 90 ticks differ). So decision 7's "no bit-exact match" was pessimistic: the same Jolt source with
+   contraction off agrees to the encoding's resolution, without `CROSS_PLATFORM_DETERMINISTIC`.
+5. **Unity Web.** `com.superline.client` 0.2.0 runs in a Web player (ADR-0034 amendment). `joltc` is compiled with
+   Unity's bundled Emscripten 4.0.20-git into a 3.5 MB archive, about 1 MB of wasm (283 KB brotli), scalar, with
+   Jolt's single-threaded job system. The kart game built for Web, joined a local server over the browser WebSocket
+   and drove through a checkpoint in headless Chrome.
+
+**Not measured or not done:** correction under real latency (the Unity side has no delay facility); any browser
+other than headless Chromium; a real GPU; packet loss; the kart server in a deployed Container; more than one human
+player. Other karts are held still at their latest frame position on the client and crates are not simulated there,
+so contact with either is corrected by the server. The package's `Correction` stat counts a tick of motion when a
+tick boundary falls between two rendered frames (up to 0.58 m at top speed); the kart project measures its own.

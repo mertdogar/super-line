@@ -7,6 +7,16 @@ run `pnpm changelog` rather than editing by hand.
 
 ### Features
 
+- **unity:** StateNode is public so a game can test its state converters in com.superline.client 0.4.1 ([f34cf0e])
+
+### Documentation
+
+- **changelog:** Root aggregate for unity 0.4.0 ([6136e2c])
+
+## 2026-12-07
+
+### Features
+
 - **unity:** A patch frame shares the state it left alone in com.superline.client 0.4.0 ([8a7bdf7])
 
 ### Documentation

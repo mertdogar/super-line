@@ -13,10 +13,11 @@ library is built for those two only). The client package `com.superline.client` 
 1. Start the server: `pnpm start` in `examples/game-kart` (port 8080; SFU credentials in its `.dev.vars` turn the
    fast path on).
 2. Open this folder in Unity, open `Assets/Kart/Scenes/Oval.unity` and press Play.
-3. Drive with WASD or the arrow keys; space brakes.
+3. Type a name and press Race. Each name is an account of its own, created the first time it is used.
+4. Drive with WASD or the arrow keys; space brakes.
 
-The `Game` object's `KartGame` sets the server URL, the account (it signs up the first time) and whether to use the
-fast path. The top-left readout shows your lap, next checkpoint or finishing place, the round trip, frames per second,
+The `Game` object's `KartGame` sets the server URL and whether to use the fast path; with `Lobby` off it joins at once
+as the account in its fields. A Web build races on the server that served its page. The top-left readout shows your lap, next checkpoint or finishing place, the round trip, frames per second,
 frame size, whether frames arrive over the fast path, the corrections of your kart and what drawing it cost.
 
 The client joins the world `oval@<SHA-256 of Assets/Kart/Tracks/oval.json>`. A server without that exact track file

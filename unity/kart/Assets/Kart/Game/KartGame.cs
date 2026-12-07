@@ -1,6 +1,7 @@
 using System;
 using System.Collections.Generic;
 using System.Diagnostics;
+using System.Text;
 using SuperLine;
 using SuperLine.Multiplayer;
 using SuperLine.Unity;
@@ -22,6 +23,8 @@ namespace Kart
         public string race = "oval";
         [Tooltip("The track file this build drives, written by Kart > Export Track.")]
         public TextAsset trackFile;
+        [Tooltip("Ask for the player's name before joining. Off: join at once as the account below.")]
+        public bool lobby = true;
         public string email = "kart@example.com";
         public string password = "kart-racer-1";
         public string displayName = "unity";
@@ -36,6 +39,8 @@ namespace Kart
 
         static readonly Vector3 KartSize = new Vector3(1.2f, 0.5f, 1.8f);
         const float CrateSize = 0.8f;
+        const string NameKey = "superline.kart.name";
+        const int MaxName = 16;
         const float CameraBack = 7;
         const float CameraUp = 3;
         const float CameraFollow = 5;
@@ -45,7 +50,7 @@ namespace Kart
         /// <summary>When set, driven instead of the keyboard.</summary>
         public Drive Autopilot { get; set; }
         public World<KartState, Drive, Pose> World { get; private set; }
-        public string Status { get; private set; } = "connecting";
+        public string Status { get; private set; }
         /// <summary>The drawn kart of this player, once it has one.</summary>
         public Transform OwnKart { get; private set; }
         /// <summary>How far the latest re-run of the prediction moved the own kart, metres; counted by <see cref="Corrections"/>.</summary>
@@ -61,14 +66,19 @@ namespace Kart
         Quaternion blendRotation = Quaternion.identity;
         MultiplayerClient<KartState, Drive, Pose> mp;
         int gates;
+        bool racing;
+        string typed;
         Drive sent;
         readonly Dictionary<string, Transform> drawn = new Dictionary<string, Transform>();
 
         void Awake()
         {
 #if UNITY_WEBGL && !UNITY_EDITOR
-            // The Web player takes its settings from the page's query: ?server=ws://…&player=name&fast=0&stats=1.
+            // The Web player races on the server that served its page. The page's query can override that and the rest,
+            // for a build served from elsewhere and for automated runs: ?server=ws://…&player=name&fast=0&stats=1.
             var url = Application.absoluteURL;
+            var page = new Uri(url);
+            serverUrl = $"{(page.Scheme == "https" ? "wss" : "ws")}://{page.Authority}/ws";
             var q = url.IndexOf('?');
             if (q < 0) return;
             foreach (var pair in url.Substring(q + 1).Split('#')[0].Split('&'))
@@ -79,7 +89,7 @@ namespace Kart
                 switch (pair.Substring(0, eq))
                 {
                     case "server": serverUrl = value; break;
-                    case "player": email = $"kart-{value}@example.com"; displayName = value; break;
+                    case "player": Name(value); lobby = false; break;
                     case "fast": fastPath = value != "0"; break;
                     case "stats": logStats = value == "1"; break;
                 }
@@ -87,8 +97,23 @@ namespace Kart
 #endif
         }
 
-        async void Start()
+        void Start()
         {
+            typed = PlayerPrefs.GetString(NameKey, "");
+            if (!lobby) Race();
+        }
+
+        /// <summary>The account of a typed name: one per name, whatever characters it has.</summary>
+        void Name(string name)
+        {
+            displayName = name;
+            email = $"kart-{BitConverter.ToString(Encoding.UTF8.GetBytes(name.ToLowerInvariant())).Replace("-", "").ToLowerInvariant()}@example.com";
+        }
+
+        async void Race()
+        {
+            racing = true;
+            Status = "connecting";
             var bytes = trackFile.bytes;
             var track = TrackFile.Parse(bytes);
             gates = track.Checkpoints.Count;
@@ -295,8 +320,39 @@ namespace Kart
             return d;
         }
 
+        void Lobby(float scale)
+        {
+            var label = new GUIStyle(GUI.skin.label) { fontSize = 22, alignment = TextAnchor.MiddleCenter };
+            var field = new GUIStyle(GUI.skin.textField) { fontSize = 22, alignment = TextAnchor.MiddleLeft };
+            var button = new GUIStyle(GUI.skin.button) { fontSize = 22 };
+            var enter = Event.current.type == EventType.KeyDown && Event.current.keyCode is KeyCode.Return or KeyCode.KeypadEnter;
+            GUILayout.BeginArea(new Rect(Screen.width / scale / 2 - 180, Screen.height / scale / 2 - 90, 360, 180), GUI.skin.box);
+            GUILayout.Label("Your name", label, GUILayout.Height(40));
+            GUI.SetNextControlName("name");
+            typed = GUILayout.TextField(typed, MaxName, field, GUILayout.Height(40));
+            GUILayout.Space(12);
+            var name = typed.Trim();
+            GUI.enabled = name.Length > 0;
+            var go = GUILayout.Button("Race", button, GUILayout.Height(44)) || (enter && GUI.enabled);
+            GUI.enabled = true;
+            GUILayout.EndArea();
+            if (GUI.GetNameOfFocusedControl() == "") GUI.FocusControl("name");
+            if (!go) return;
+            PlayerPrefs.SetString(NameKey, name);
+            Name(name);
+            Race();
+        }
+
         void OnGUI()
         {
+            // Screen pixels are device pixels: on a dense display unscaled text is half its size.
+            var scale = Mathf.Max(1, Screen.height / 600f);
+            GUI.matrix = Matrix4x4.Scale(new Vector3(scale, scale, 1));
+            if (!racing)
+            {
+                Lobby(scale);
+                return;
+            }
             var lines = new List<string>();
             if (Status != null) lines.Add(Status);
             var w = World;

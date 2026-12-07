@@ -28,6 +28,7 @@ namespace Kart.Tests
             go.SetActive(false);
             game = go.AddComponent<KartGame>();
             game.serverUrl = Environment.GetEnvironmentVariable("KART_SERVER_URL") ?? "ws://localhost:8080/ws";
+            game.lobby = false;
             game.email = $"kart-{Guid.NewGuid():N}@example.com";
             game.rememberSignIn = false;
             game.fastPath = fastPath;

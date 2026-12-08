@@ -25,7 +25,7 @@ Desktop and mobile players use `System.Net.WebSockets` and `com.unity.webrtc`. W
 In **Window → Package Manager → + → Install package from git URL**, add:
 
 ```
-https://github.com/mertdogar/super-line.git?path=unity/com.superline.client#unity-v0.4.1
+https://github.com/mertdogar/super-line.git?path=unity/com.superline.client#unity-v0.4.2
 ```
 
 Unity installs its two dependencies, `com.unity.nuget.newtonsoft-json` and `com.unity.webrtc`, with it.
@@ -241,7 +241,7 @@ void Update()
 }
 ```
 
-- `TryAt(id, out entity)` is what you draw each frame: your own seat predicted, everyone else interpolated.
+- `TryAt(id, out entity)` is what you draw each frame: your own seat predicted, everyone else interpolated. When a frame draws several entities, take `LocalClock.Now` once and pass it, `TryAt(id, now, out entity)` and `PredictedAt(now)`, so all of them are read as of one moment.
 - `State` is the newest confirmed state, `Predicted` the state with your pending commands run ahead.
 - `Send` returns a `CommandResult`: `Applied` with its `Tick`, `Handled` for a fast command a frame confirmed,
   or `Code`/`Reason` when it was refused. In a ticking world one command goes out per tick; a newer `Send`

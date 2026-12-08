@@ -1240,7 +1240,7 @@ cloudflareFastPathClient(opts?: { rtc?: typeof RTCPeerConnection; iceServers?: R
 
 ## com.superline.client (Unity, C#)
 
-**A Unity client for the same TypeScript server** — no server change. UPM git URL `https://github.com/mertdogar/super-line.git?path=unity/com.superline.client#unity-v0.4.1`; Unity 6000.3+; desktop and mobile players (`System.Net.WebSockets` + `com.unity.webrtc`) and Web players (the browser's `WebSocket` + `RTCPeerConnection` through a bundled `.jslib`; `com.unity.webrtc` is not built there). Assemblies: `SuperLine.Core` (no `UnityEngine`, netstandard2.1: client, auth, multiplayer) · `SuperLine.Unity` (`PlayerPrefsTokenStorage`, `CloudflareFastPath`, `MainThread`). Scope: requests/events/topics, read-only row collections, plugin-auth, plugin-chat channels and messages, plugin-multiplayer, the Cloudflare fast path. Not: row writes, CRDT docs, chat streaming/resources, peer.
+**A Unity client for the same TypeScript server** — no server change. UPM git URL `https://github.com/mertdogar/super-line.git?path=unity/com.superline.client#unity-v0.4.2`; Unity 6000.3+; desktop and mobile players (`System.Net.WebSockets` + `com.unity.webrtc`) and Web players (the browser's `WebSocket` + `RTCPeerConnection` through a bundled `.jslib`; `com.unity.webrtc` is not built there). Assemblies: `SuperLine.Core` (no `UnityEngine`, netstandard2.1: client, auth, multiplayer) · `SuperLine.Unity` (`PlayerPrefsTokenStorage`, `CloudflareFastPath`, `MainThread`). Scope: requests/events/topics, read-only row collections, plugin-auth, plugin-chat channels and messages, plugin-multiplayer, the Cloudflare fast path. Not: row writes, CRDT docs, chat streaming/resources, peer.
 
 ```csharp
 // namespace SuperLine
@@ -1300,6 +1300,7 @@ new MultiplayerClient<TState, TCommand, TEntity>(client, def, new MultiplayerCli
 World<…>: Id · SeatId · TickRate · SendRate · MaxPlayers · Tick · State · Predicted · ClosedReason · ServerTick(now) · ServerTickNow
   .Send(cmd) → Task<CommandResult { Applied, Handled, Tick, Code, Reason }>
   .TryAt(id, out entity)   // own seat predicted, others interpolated — call per render frame
+  .TryAt(id, now, out entity) / .PredictedAt(now)   // the same as of one LocalClock.Now, taken once per frame
   .Stats() → WorldStats    // cheap; RttMs, Correction, FastPath, FastFallbacks, …, Server (mpClock reply)
   .Leave()
   events Frame(WorldFrame<TState>) · Message(JToken) · Seat(player, change) · Rejected(seq, code, reason) · Closed(reason, detail)

@@ -172,8 +172,8 @@ namespace SuperLine.Multiplayer
             if (double.IsNaN(ticks) || double.IsInfinity(ticks)) return;
             leads.Add(Math.Max(-2 * tickRate, Math.Min(ticks, 2 * tickRate)));
             if (leads.Count > LeadsKept) leads.RemoveAt(0);
-            var sorted = leads.OrderBy(x => x).ToList();
-            Lead = sorted[sorted.Count / 2];
+            if (leads.Min() > Lead) Lead = leads.Min();
+            else if (leads.Max() < Lead) Lead = leads.Max();
         }
     }
 }

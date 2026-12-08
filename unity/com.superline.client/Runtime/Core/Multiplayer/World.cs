@@ -195,12 +195,15 @@ namespace SuperLine.Multiplayer
         }
 
         /// <summary>The latest state with this player's unconfirmed commands re-applied by the prediction rules. Read-only.</summary>
-        public TState Predicted
+        public TState Predicted => PredictedAt(LocalClock.Now);
+
+        /// <summary>
+        /// <see cref="Predicted"/> as of <paramref name="now"/>, a <see cref="LocalClock"/> time. Read the clock once per drawn
+        /// frame and pass it to every read of that frame, so all of it is drawn for one moment however long each read takes.
+        /// </summary>
+        public TState PredictedAt(double now)
         {
-            get
-            {
-                lock (gate) return predictor.Predicted(LocalClock.Now);
-            }
+            lock (gate) return predictor.Predicted(now);
         }
 
         /// <summary>Set once the handle closed; a closed handle stays closed.</summary>
@@ -221,14 +224,16 @@ namespace SuperLine.Multiplayer
         public double? ServerTickNow => ServerTick(LocalClock.Now);
 
         /// <summary>
-        /// The entity to draw for <paramref name="id"/> now. Your own seat's comes from the prediction, glided over one tick;
+        /// The entity to draw for <paramref name="id"/> now. Your own seat's comes from the prediction, a tick behind it;
         /// everyone else's is drawn a little in the past. False without <c>TryEntity</c> or when the state lacks it.
         /// </summary>
-        public bool TryAt(string id, out TEntity entity)
+        public bool TryAt(string id, out TEntity entity) => TryAt(id, LocalClock.Now, out entity);
+
+        /// <summary><see cref="TryAt(string, out TEntity)"/> as of <paramref name="now"/>, a <see cref="LocalClock"/> time, as <see cref="PredictedAt"/>.</summary>
+        public bool TryAt(string id, double now, out TEntity entity)
         {
             lock (gate)
             {
-                var now = LocalClock.Now;
                 if (id != SeatId || !def.HasLerp || !def.HasCommand || !(TickRate > 0)) return buffer.TryAt(id, now, out entity);
                 var state = predictor.Predicted(now);
                 if (!def.TryEntity(state, id, out var own))
@@ -236,12 +241,9 @@ namespace SuperLine.Multiplayer
                     entity = default;
                     return false;
                 }
-                if (!ReferenceEquals(state, glidedFrom))
-                {
-                    glidedFrom = state;
-                    glide.To(own, now);
-                }
-                entity = glide.At(now);
+                var clock = SendTick(now);
+                entity = clock == null ? own : glide.At(own, !ReferenceEquals(state, glidedFrom), clock.Value, now);
+                glidedFrom = state;
                 return true;
             }
         }
@@ -709,7 +711,7 @@ namespace SuperLine.Multiplayer
                     if (closedReason != null) return;
                     var now = LocalClock.Now;
                     var r = t.Result;
-                    clock.RoundTrip(now - sentAt);
+                    clock.RoundTrip(now - sentAt, now);
                     clock.Reading((double)r["tick"], TickRate, (double?)r["ms"], (string)r["epoch"], now);
                     server = r["stats"];
                 }

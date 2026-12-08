@@ -141,7 +141,11 @@ namespace SuperLine.Multiplayer
         }
     }
 
-    /// <summary>Glides to each new value from wherever it was being drawn, so a correction bends the motion instead of jumping.</summary>
+    /// <summary>
+    /// Draws a value that changes once a tick, a tick behind: through each tick it goes from the value the tick before ended
+    /// on to the tick's own, by the world's clock, so its pace does not depend on when frames arrive or are drawn. A value
+    /// that changes within a tick is a correction, and bends the motion over one tick instead of jumping.
+    /// </summary>
     internal sealed class Glide<TEntity>
     {
         readonly Func<TEntity, TEntity, float, TEntity> lerp;
@@ -149,6 +153,11 @@ namespace SuperLine.Multiplayer
         bool has;
         TEntity from;
         TEntity to;
+        double tick;
+        bool bending;
+        TEntity oldFrom;
+        TEntity oldTo;
+        double oldTick;
         double since;
 
         public Glide(Func<TEntity, TEntity, float, TEntity> lerp, double durationMs)
@@ -157,21 +166,41 @@ namespace SuperLine.Multiplayer
             this.durationMs = Math.Max(1, durationMs);
         }
 
-        public void To(TEntity target, double now)
+        /// <summary>The value to draw at <paramref name="clock"/>, the world's fractional tick; <paramref name="changed"/> says the target may differ from the last one.</summary>
+        public TEntity At(TEntity target, bool changed, double clock, double now)
         {
-            from = has ? At(now) : target;
-            to = target;
-            since = now;
-            has = true;
+            var at = Math.Floor(clock);
+            if (!has || at < tick)
+            {
+                from = to = target;
+                tick = at;
+                has = true;
+                bending = false;
+            }
+            else if (at > tick)
+            {
+                from = to;
+                to = target;
+                tick = at;
+            }
+            else if (changed && !System.Collections.Generic.EqualityComparer<TEntity>.Default.Equals(target, to))
+            {
+                (oldFrom, oldTo, oldTick, since, bending) = (from, to, tick, now, true);
+                to = target;
+            }
+            var drawn = Along(from, to, clock - tick);
+            if (!bending) return drawn;
+            var t = (now - since) / durationMs;
+            if (t >= 1)
+            {
+                bending = false;
+                return drawn;
+            }
+            return lerp(Along(oldFrom, oldTo, clock - oldTick), drawn, (float)t);
         }
 
-        public TEntity At(double now)
-        {
-            if (!has) return default;
-            var t = Math.Min(1, Math.Max(0, (now - since) / durationMs));
-            return t >= 1 ? to : lerp(from, to, (float)t);
-        }
+        TEntity Along(TEntity a, TEntity b, double alpha) => alpha <= 0 ? a : alpha >= 1 ? b : lerp(a, b, (float)alpha);
 
-        public void Clear() => has = false;
+        public void Clear() => has = bending = false;
     }
 }

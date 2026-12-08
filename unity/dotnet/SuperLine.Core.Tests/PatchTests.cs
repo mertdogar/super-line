@@ -98,6 +98,17 @@ public sealed class ClockTests
         Assert.Equal("f", c.Epoch);
         Assert.Equal(101, c.Tick(3000));
     }
+    [Fact]
+    public void A_late_reading_bends_the_clock_and_never_steps_it()
+    {
+        var c = new ServerClock();
+        c.Reading(10, 20, 0, "e", 1000);
+        var before = c.Tick(2040).Value;
+        c.Reading(30, 20, 0, "e", 2040);
+        Assert.Equal(before, c.Tick(2040).Value, 9);
+        Assert.True(c.Tick(2100) > before);
+        Assert.Equal(30 + (2300 - 2010) * 20 / 1000.0, c.Tick(2300).Value, 9);
+    }
 }
 
 public sealed class PredictorTests
@@ -130,5 +141,52 @@ public sealed class PredictorTests
         p.Shown(1);
         Assert.Equal(0, p.PendingCount);
         Assert.Equal(13, p.Predicted(0).Players["me"].X);
+    }
+
+    [Fact]
+    public void Holds_its_lead_while_the_commands_land_a_tick_apart()
+    {
+        var json = SuperLineClient.DefaultJson();
+        var src = new Source { Tick = 10, State = StateNode.From(JToken.Parse("{\"players\":{},\"count\":0,\"ticks\":10}")), Clock = 10.5 };
+        var p = new Predictor<Arena, ArenaCommand, Player>(new ArenaWorld(), src, json);
+        var seen = new List<double>();
+        for (var seq = 1; seq <= 20; seq++)
+        {
+            p.Sent(seq, new ArenaCommand { Type = "move", Dx = 1 }, 0);
+            p.Applied(seq, 10 + 1 + seq % 2);
+            p.Settle(seq);
+            seen.Add(p.Lead);
+        }
+        Assert.All(seen, lead => Assert.Equal(3, lead));
+    }
+}
+
+public sealed class GlideTests
+{
+    static Glide<double> New() => new((a, b, t) => a + (b - a) * t, 50);
+
+    [Fact]
+    public void A_frame_that_predicts_the_same_place_leaves_the_pace_alone()
+    {
+        var g = New();
+        g.At(0, true, 10, 0);
+        Assert.Equal(0, g.At(1, true, 11, 50));
+        Assert.Equal(0.25, g.At(1, false, 11.25, 62.5), 6);
+        Assert.Equal(0.5, g.At(1, true, 11.5, 75), 6);
+        Assert.Equal(0.75, g.At(1, true, 11.75, 87.5), 6);
+        Assert.Equal(1, g.At(2, true, 12, 100), 6);
+        Assert.Equal(1.5, g.At(2, false, 12.5, 125), 6);
+    }
+
+    [Fact]
+    public void A_correction_within_a_tick_is_bent_in_over_one_tick()
+    {
+        var g = New();
+        g.At(0, true, 10, 0);
+        g.At(1, true, 11, 50);
+        Assert.Equal(0.5, g.At(3, true, 11.5, 75), 6);
+        var mid = g.At(3, false, 11.75, 87.5);
+        Assert.InRange(mid, 0.75, 2.25);
+        Assert.Equal(3.5, g.At(4, false, 12.5, 125), 6);
     }
 }

@@ -199,6 +199,14 @@ describe('syncedSql change capture', () => {
     expect(await exec(src, "SELECT name FROM sqlite_master WHERE type = 'trigger' AND tbl_name = '__miniflare_do_name'")).toMatchObject([{ rows: [] }])
   })
 
+  it("never tracks Litestream's control tables", async () => {
+    const src = source()
+    await exec(src, 'CREATE TABLE _litestream_seq (id INTEGER PRIMARY KEY, seq INTEGER)', 'INSERT INTO _litestream_seq VALUES (1, 1)')
+    await exec(src, 'UPDATE _litestream_seq SET seq = 2')
+    expect(await src.changesSince(0)).toMatchObject({ clock: 0, changes: [], wipeAll: false })
+    expect(await exec(src, "SELECT name FROM sqlite_master WHERE type = 'trigger' AND tbl_name = '_litestream_seq'")).toMatchObject([{ rows: [] }])
+  })
+
   it('a failed statement rolls the whole batch back without moving the clock; maxBytes caps the rows', async () => {
     const src = source()
     await exec(src, 'CREATE TABLE t (id TEXT PRIMARY KEY)')

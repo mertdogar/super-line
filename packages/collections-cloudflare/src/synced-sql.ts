@@ -56,7 +56,7 @@ const TABLES_SQL = `SELECT l.name AS name, l.wr AS wr,
   (SELECT name FROM pragma_table_info(l.name) WHERE pk = 1) AS pk
   FROM pragma_table_list() AS l
   WHERE l.schema = 'main' AND l.type = 'table' AND l.name NOT GLOB 'sqlite_*' AND l.name NOT GLOB '_cf_*' AND l.name NOT GLOB '_sl_*'
-  AND l.name NOT GLOB '__miniflare_*'`
+  AND l.name NOT GLOB '__miniflare_*' AND l.name NOT GLOB '_litestream_*'`
 
 type Trigger = { name: string; tbl: string }
 const OPS = ['i', 'u', 'd'] as const

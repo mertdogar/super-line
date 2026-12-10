@@ -3,6 +3,12 @@
 Generated from conventional commits by [git-cliff](https://git-cliff.org) —
 run `pnpm changelog` rather than editing by hand.
 
+## [collections-cloudflare-v0.3.3] — 2026-12-10
+
+### Bug Fixes
+
+- **collections-cloudflare:** SyncedSql leaves out Litestream's control tables ([eff159f])
+
 ## [collections-cloudflare-v0.3.2] — 2026-10-23
 
 ### Bug Fixes

@@ -3,6 +3,22 @@
 Generated from conventional commits by [git-cliff](https://git-cliff.org) —
 run `pnpm changelog` rather than editing by hand.
 
+## 2026-12-10
+
+### Bug Fixes
+
+- **collections-cloudflare:** SyncedSql leaves out Litestream's control tables ([eff159f])
+
+## 2026-12-08
+
+### Bug Fixes
+
+- **unity:** The own entity is drawn at an even pace in com.superline.client 0.4.2 ([84f7578])
+
+### Documentation
+
+- **changelog:** Root aggregate for unity 0.4.1 ([353456f])
+
 ## 2026-12-07
 
 ### Features

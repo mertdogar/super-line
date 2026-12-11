@@ -1,7 +1,12 @@
 using System;
 using System.Collections.Generic;
 using System.IO;
+using System.Linq;
+using System.Net;
+using System.Net.Security;
+using System.Net.Sockets;
 using System.Net.WebSockets;
+using System.Security.Cryptography;
 using System.Text;
 using System.Threading;
 using System.Threading.Tasks;
@@ -44,15 +49,16 @@ namespace SuperLine
         sealed class Connection : IRawConnection
         {
             readonly ITransportHooks hooks;
-            readonly ClientWebSocket ws = new ClientWebSocket();
+            readonly Dictionary<string, string> headers = new Dictionary<string, string>();
+            WebSocket ws;
             readonly SemaphoreSlim sending = new SemaphoreSlim(1, 1);
             int announced;
 
             public Connection(ITransportHooks hooks) => this.hooks = hooks;
 
-            public bool Writable => ws.State == WebSocketState.Open;
+            public bool Writable => ws?.State == WebSocketState.Open;
 
-            public void Header(string name, string value) => ws.Options.SetRequestHeader(name, value);
+            public void Header(string name, string value) => headers[name] = value;
 
             void Announce(int code, string reason = "")
             {
@@ -63,12 +69,11 @@ namespace SuperLine
             {
                 try
                 {
-                    await ws.ConnectAsync(uri, CancellationToken.None).ConfigureAwait(false);
+                    ws = await Dial(uri, headers).ConfigureAwait(false);
                 }
                 catch
                 {
                     Announce(1006);
-                    ws.Dispose();
                     return;
                 }
                 hooks.OnOpen();
@@ -109,6 +114,83 @@ namespace SuperLine
                 }
             }
 
+            /// <summary>
+            /// The opening handshake over a socket this dials itself. <c>ClientWebSocket</c> tries a host's addresses one
+            /// after another, so where IPv6 is unreachable but not refused (an iPhone on an IPv4-only Wi-Fi) it waits out a
+            /// TCP timeout per IPv6 address before it reaches IPv4: minutes. This dials every address at once.
+            /// </summary>
+            static async Task<WebSocket> Dial(Uri uri, Dictionary<string, string> headers)
+            {
+                var secure = uri.Scheme == "wss";
+                var socket = await Fastest(await Dns.GetHostAddressesAsync(uri.DnsSafeHost).ConfigureAwait(false), uri.Port).ConfigureAwait(false);
+                Stream stream = new NetworkStream(socket, true);
+                try
+                {
+                    if (secure)
+                    {
+                        var tls = new SslStream(stream);
+                        stream = tls;
+                        await tls.AuthenticateAsClientAsync(uri.DnsSafeHost).ConfigureAwait(false);
+                    }
+                    var nonce = new byte[16];
+                    using (var random = RandomNumberGenerator.Create()) random.GetBytes(nonce);
+                    var key = Convert.ToBase64String(nonce);
+                    var request = new StringBuilder($"GET {uri.PathAndQuery} HTTP/1.1\r\nHost: {(uri.IsDefaultPort ? uri.Host : uri.Authority)}\r\nUpgrade: websocket\r\nConnection: Upgrade\r\nSec-WebSocket-Key: {key}\r\nSec-WebSocket-Version: 13\r\n");
+                    foreach (var kv in headers) request.Append(kv.Key).Append(": ").Append(kv.Value).Append("\r\n");
+                    var bytes = Encoding.ASCII.GetBytes(request.Append("\r\n").ToString());
+                    await stream.WriteAsync(bytes, 0, bytes.Length).ConfigureAwait(false);
+
+                    // A byte at a time, so nothing of the first frame is read with the headers.
+                    var head = new StringBuilder();
+                    var one = new byte[1];
+                    while (!(head.Length >= 4 && head.ToString(head.Length - 4, 4) == "\r\n\r\n"))
+                    {
+                        if (head.Length > 16 * 1024 || await stream.ReadAsync(one, 0, 1).ConfigureAwait(false) == 0) throw new WebSocketException("The server closed the handshake");
+                        head.Append((char)one[0]);
+                    }
+                    var lines = head.ToString().Split(new[] { "\r\n" }, StringSplitOptions.RemoveEmptyEntries);
+                    string accept;
+                    using (var sha = SHA1.Create()) accept = Convert.ToBase64String(sha.ComputeHash(Encoding.ASCII.GetBytes(key + "258EAFA5-E914-47DA-95CA-C5AB0DC85B11")));
+                    var accepted = lines.Skip(1).Any(l => l.StartsWith("Sec-WebSocket-Accept:", StringComparison.OrdinalIgnoreCase) && l.Substring(l.IndexOf(':') + 1).Trim() == accept);
+                    if (!lines[0].StartsWith("HTTP/1.1 101") || !accepted) throw new WebSocketException($"The server refused the upgrade: {lines[0]}");
+                    return WebSocket.CreateFromStream(stream, false, null, WebSocket.DefaultKeepAliveInterval);
+                }
+                catch
+                {
+                    stream.Dispose();
+                    throw;
+                }
+            }
+
+            static async Task<Socket> Fastest(IPAddress[] addresses, int port)
+            {
+                var sockets = addresses.Select(a => new Socket(a.AddressFamily, SocketType.Stream, ProtocolType.Tcp) { NoDelay = true }).ToList();
+                var dials = sockets.Select((s, i) => Reach(s, addresses[i], port)).ToList();
+                Socket first = null;
+                while (first == null && dials.Count > 0)
+                {
+                    var done = await Task.WhenAny(dials).ConfigureAwait(false);
+                    dials.Remove(done);
+                    first = done.Result;
+                }
+                foreach (var s in sockets)
+                    if (s != first) s.Dispose();
+                return first ?? throw new SocketException((int)SocketError.HostUnreachable);
+            }
+
+            static async Task<Socket> Reach(Socket socket, IPAddress address, int port)
+            {
+                try
+                {
+                    await socket.ConnectAsync(address, port).ConfigureAwait(false);
+                    return socket;
+                }
+                catch
+                {
+                    return null;
+                }
+            }
+
             public void Send(string text)
             {
                 if (!Writable) return;
@@ -135,7 +217,7 @@ namespace SuperLine
 
             public void Close(int code = 1000, string reason = "")
             {
-                if (ws.State != WebSocketState.Open) return;
+                if (!Writable) return;
                 _ = CloseAsync(code, reason);
             }
 
@@ -155,7 +237,7 @@ namespace SuperLine
             {
                 try
                 {
-                    ws.Abort();
+                    ws?.Abort();
                 }
                 catch { }
                 Announce(1006);

@@ -4,6 +4,13 @@ import type { Serializer, ServerFrame, ServerMessageDef, EmitData, RawConn, Sche
 /** Package-internal: sees each res/err a connection is about to send; returning true withholds it (ADR-0027). */
 export const replyHooks = new WeakMap<object, (frame: ResFrame | ErrFrame) => boolean>()
 
+// A fan-out hands the same payload to every recipient in a row, so one entry covers it.
+let recoded: { payload: string | Uint8Array; to: Serializer; out: string | Uint8Array } | undefined
+function recode(payload: string | Uint8Array, from: Serializer, to: Serializer): string | Uint8Array {
+  if (recoded?.payload !== payload || recoded.to !== to) recoded = { payload, to, out: to.encode(from.decode(payload)) }
+  return recoded.out
+}
+
 /**
  * A single client connection, passed to handlers as the third argument.
  *
@@ -67,7 +74,14 @@ export class Conn<
     private readonly envSchema?: Schema,
     /** Optional inspector tap for `env.set` (called with the new env on every {@link Conn.setEnv}). */
     private readonly onSetEnv?: (env: unknown) => void,
+    /** The server's serializer, set only when this connection speaks a different one (`serializers`). */
+    private readonly bus?: Serializer,
   ) {}
+
+  /** Decode a frame this connection sent. */
+  decode(bytes: Uint8Array): unknown {
+    return this.serializer.decode(bytes)
+  }
 
   /**
    * Vend (or update) this connection's client-visible {@link Conn.env} (ADR-0012). Validates a non-null
@@ -92,7 +106,7 @@ export class Conn<
   /** Forward an already-encoded frame (fan-out path; encoded once at the source). */
   sendRaw(payload: string | Uint8Array): void {
     if (!this.raw.writable) return
-    this.raw.send(payload)
+    this.raw.send(this.bus ? recode(payload, this.bus, this.serializer) : payload)
   }
 
   /** Push an event to THIS connection (node-local). Scoped to the role's events. */

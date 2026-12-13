@@ -535,6 +535,12 @@ export interface SuperLineServerOptions<
   transports: ServerTransport[]
   /** Wire serializer; MUST match the client. Defaults to `jsonSerializer`. */
   serializer?: Serializer
+  /**
+   * Other serializers a connection may ask for by name, with the handshake param `encoding`
+   * (`?encoding=msgpack`). A connection that names none speaks {@link SuperLineServerOptions.serializer};
+   * an unknown name is refused with `BAD_REQUEST`. The cluster bus always uses `serializer`.
+   */
+  serializers?: Record<string, Serializer>
   /** Cross-node fan-out adapter. Defaults to a per-server in-memory adapter. */
   adapter?: Adapter
   /**
@@ -1162,8 +1168,17 @@ export function createSuperLineServer<
 
   // Core owns the auth decision; each transport calls this at its native moment and rejects natively on throw.
   const authHook = async (handshake: Handshake): Promise<AuthOutcome> => {
+    const encoding = opts.serializers ? handshake.query.encoding : undefined
+    if (encoding !== undefined && !opts.serializers?.[encoding]) throw new SuperLineError('BAD_REQUEST', `Unknown encoding: ${encoding}`)
     const auth = await opts.authenticate(handshake)
-    return { role: auth.role, ctx: auth.ctx, env: auth.env, transport: handshake.transport, connectionId: auth.connectionId }
+    return {
+      role: auth.role,
+      ctx: auth.ctx,
+      env: auth.env,
+      transport: handshake.transport,
+      connectionId: auth.connectionId,
+      ...(encoding !== undefined ? { encoding } : {}),
+    }
   }
 
   // A transport accepted (and authenticated) a connection — wire it up. Reserved conns (a role the server
@@ -1182,13 +1197,18 @@ export function createSuperLineServer<
       raw.close(1008, 'duplicate connection id')
       return undefined
     }
+    const own = auth.encoding === undefined ? serializer : opts.serializers?.[auth.encoding]
+    if (!own) {
+      raw.close(1008, 'unknown encoding')
+      return undefined
+    }
     const persist = transport.onSnapshotChanged?.bind(transport)
     const conn = new Conn(
       raw,
       connId,
       role,
       ctx,
-      serializer,
+      own,
       taps.length
         ? (event, data) => emitTap({ type: 'msg.event', target: connId, name: event, data })
         : undefined,
@@ -1199,6 +1219,7 @@ export function createSuperLineServer<
             snapshotChanged(conn)
           }
         : undefined,
+      own === serializer ? undefined : serializer,
     )
     if (restored) Object.assign(conn, { connectedAt: restored.connectedAt })
     if (persist) trackSnapshot(conn, { ...auth, connectionId: connId }, persist, restored)
@@ -1341,7 +1362,7 @@ export function createSuperLineServer<
   async function onMessage(conn: Conn, bytes: Uint8Array): Promise<void> {
     let frame: ClientFrame
     try {
-      frame = serializer.decode(bytes) as ClientFrame
+      frame = conn.decode(bytes) as ClientFrame
     } catch {
       return
     }

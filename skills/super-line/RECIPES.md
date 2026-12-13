@@ -417,6 +417,28 @@ const srv = createSuperLineServer(api, { transports: [loopback.server], authenti
 const client = createSuperLineClient(api, { transport: loopback.client(), role: 'user' })
 ```
 
+## Let a connection pick its encoding (MessagePack beside JSON)
+
+The server speaks `serializer` (default JSON) unless a connection names one of `serializers` with the handshake param `encoding`. Fan-out encodes once and re-encodes for the connections on another serializer; the cluster bus stays on `serializer`.
+
+```ts
+import { decode, encode } from '@msgpack/msgpack'
+import type { Serializer } from '@super-line/core'
+
+// ignoreUndefined drops undefined fields as JSON does (MessagePack would send null)
+export const msgpack: Serializer = {
+  encode: (value) => encode(value, { ignoreUndefined: true }),
+  decode: (data) => decode(typeof data === 'string' ? new TextEncoder().encode(data) : data),
+}
+
+const srv = createSuperLineServer(contract, { transports, authenticate, serializers: { msgpack } })
+
+// a client that wants it: name it AND use it
+const client = createSuperLineClient(contract, { transport, role: 'user', params: { encoding: 'msgpack' }, serializer: msgpack })
+```
+
+The server refuses an unknown `encoding` at the handshake (`BAD_REQUEST`); the client's calls then fail with `DISCONNECTED`.
+
 ## Collections (typed rows)
 
 A **collection** is server-authoritative, on-contract persisted state — typed **rows**, schema-validated, with deny-by-default row security. super-line syncs the rows; **TanStack DB** is the query engine (joins, live queries). Declare rows on the contract, pick one backend, write `policies`.

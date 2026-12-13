@@ -93,7 +93,9 @@ type AuthResult<C> = { [R in keyof C['roles']]: { role: R; ctx: unknown; env?: E
 
 interface SuperLineServerOptions<C, A> {
   transports: ServerTransport[]               // REQUIRED. e.g. [webSocketServerTransport({ server })] from @super-line/transport-websocket
-  serializer?: Serializer                     // default jsonSerializer; MUST match the client
+  serializer?: Serializer                     // default jsonSerializer; what a connection speaks unless it names one of `serializers`
+  serializers?: Record<string, Serializer>    // others a connection may pick with the handshake param `encoding` (`?encoding=msgpack`);
+                                              // unknown name refused at the handshake (BAD_REQUEST). The cluster bus always uses `serializer`
   adapter?: Adapter                           // default: per-server in-memory; use redis for multi-node
   nodeName?: string                           // friendly name in srv.nodeName + cluster descriptor + Control Center topology
   nodeKey?: string                            // STABLE replica identity across restarts, for plugins that persist node-owned
@@ -245,7 +247,7 @@ interface SuperLineClientOptions<C, R> {
   transport: ClientTransport                   // REQUIRED. e.g. webSocketClientTransport({ url }) from @super-line/transport-websocket
   role: R                                      // REQUIRED: narrows the surface AND is sent to the server to verify
   params?: Record<string, string>             // appended as query string (read in authenticate via h.query); `role` is added automatically
-  serializer?: Serializer                       // MUST match the server
+  serializer?: Serializer                       // MUST match the server's `serializer`, or the `serializers` entry named by params.encoding
   timeoutMs?: number                            // default 30000
   validate?: 'off' | 'inbound'                  // default 'off'; 'inbound' re-validates server->client (catch drift)
   onValidationError?: (error, info: { kind: 'response'|'event'|'topic'; name }) => void

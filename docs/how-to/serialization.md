@@ -1,6 +1,6 @@
 # Configure serialization
 
-Every frame is encoded by a `Serializer`. The default is JSON; swap in something richer when your payloads carry types JSON can't represent. The server and client **must use the same serializer** — a mismatch produces garbled decodes, not a clean error.
+Every frame is encoded by a `Serializer`. The default is JSON; swap in something richer when your payloads carry types JSON can't represent. A connection's server and client **must use the same serializer**: a mismatch produces garbled decodes, not a clean error. A server can [offer several](#let-a-connection-pick-its-encoding) and let each connection pick one.
 
 ## Handle dates under the default JSON codec
 
@@ -51,6 +51,24 @@ interface Serializer {
 ```
 
 Returning a `Uint8Array` lets you use a binary format (e.g. msgpack). As always, both ends must agree.
+
+## Let a connection pick its encoding
+
+A server can offer more than one serializer. `serializer` stays the default; `serializers` lists others by name, and a connection asks for one with the handshake param `encoding`. A small device can speak MessagePack while browsers on the same server stay on JSON:
+
+```ts
+import { decode, encode } from '@msgpack/msgpack'
+
+const msgpack: Serializer = {
+  encode: (value) => encode(value, { ignoreUndefined: true }), // drop undefined fields as JSON does
+  decode: (data) => decode(typeof data === 'string' ? new TextEncoder().encode(data) : data),
+}
+
+createSuperLineServer(api, { transports, authenticate, serializers: { msgpack } })
+createSuperLineClient(api, { transport, role: 'user', params: { encoding: 'msgpack' }, serializer: msgpack })
+```
+
+A broadcast is encoded once and re-encoded only for connections on another serializer. The cluster bus between nodes always uses `serializer`. The server refuses an `encoding` it does not list at the handshake (`BAD_REQUEST`), and the client's calls fail with `DISCONNECTED`.
 
 ::: warning Validation still runs
 Validation happens **after** decode, against your schemas. So even with `superjson`, your schema must describe the decoded shape (a real `Date`, for `superjson`; a string/number, for JSON).

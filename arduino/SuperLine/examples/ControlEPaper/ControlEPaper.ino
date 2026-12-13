@@ -3,7 +3,7 @@
 // super-line repository) sends. Each part of the screen is one pattern: the `headline` and `tick` topics, the `led`
 // and `screen` events, the rows of `readings`, and the answers to the board's own requests.
 // Needs the GxEPD2 library, which is a dependency of this sketch only.
-// Only the part that changed is redrawn (about half a second); line.loop() does not run during it.
+// Only the part that changed is redrawn (about 0.4 s, with a shortened waveform); line.loop() does not run during it.
 // Define SUPERLINE_PLAIN to connect over ws:// (a server on your own network), SUPERLINE_JSON to speak JSON.
 #include <WiFi.h>
 #if !defined(SUPERLINE_PLAIN)
@@ -43,7 +43,54 @@
 
 // The board's panel connector: SCK 13, DIN 14, CS 15, DC 27, RST 26, BUSY 25.
 // A quarter of the frame is buffered (12 KB) and the panel is drawn in four passes.
-GxEPD2_BW<GxEPD2_750_GDEY075T7, GxEPD2_750_GDEY075T7::HEIGHT / 4> display(GxEPD2_750_GDEY075T7(15, 27, 26, 25));
+// A quick draw drives the panel for this many frames of 20 ms, in place of the panel's own 15. Fewer is faster
+// and leaves fainter blacks and more ghosting, which the full refresh clears. 0 keeps the panel's own waveform.
+#ifndef PANEL_FAST_FRAMES
+#define PANEL_FAST_FRAMES 8
+#endif
+// A full refresh follows this many quick draws once the screen is quiet, and QUICK_DRAWS_MAX of them at the latest.
+#ifndef QUICK_DRAWS_BEFORE_CLEAN
+#define QUICK_DRAWS_BEFORE_CLEAN 10
+#endif
+#ifndef QUICK_DRAWS_MAX
+#define QUICK_DRAWS_MAX 60
+#endif
+
+// The driver keeps the waveform to itself, so a quick refresh loads this one first: one phase that drives a
+// pixel going white or black, and holds the rest. A full refresh sets the panel back to its own.
+class FastPanel : public GxEPD2_750_GDEY075T7 {
+public:
+  using GxEPD2_750_GDEY075T7::GxEPD2_750_GDEY075T7;
+  using GxEPD2_750_GDEY075T7::refresh;
+
+  void refresh(int16_t x, int16_t y, int16_t w, int16_t h) {
+    if (PANEL_FAST_FRAMES && !_initial_refresh) {
+      _writeCommand(0x00);
+      _writeData(0x3f);
+      _writeCommand(0x82);
+      _writeData(0x30);
+      _writeCommand(0x50);
+      _writeData(0x39);
+      _writeData(0x07);
+      waveform(0x20, 0x00);
+      waveform(0x21, 0x00);
+      waveform(0x22, 0xAA);
+      waveform(0x23, 0x55);
+      waveform(0x24, 0x00);
+      waveform(0x25, 0x00);
+    }
+    GxEPD2_750_GDEY075T7::refresh(x, y, w, h);
+  }
+
+private:
+  void waveform(uint8_t command, uint8_t levels) {
+    uint8_t table[42] = {levels, PANEL_FAST_FRAMES, 0, 0, 0, 1};
+    _writeCommand(command);
+    _writeData(table, sizeof(table));
+  }
+};
+
+GxEPD2_BW<FastPanel, FastPanel::HEIGHT / 4> display(FastPanel(15, 27, 26, 25));
 SPIClass panelSpi(HSPI);
 
 #if defined(SUPERLINE_PLAIN)
@@ -220,7 +267,7 @@ void (*const drawPart[PARTS])(const Rect&) = {drawBar, drawHeadline, drawRows, d
 
 // The window sent to the panel is the box around the changed parts, and only the parts inside it are drawn.
 void paint() {
-  bool full = flash || quickDraws >= 60;
+  bool full = flash || quickDraws >= QUICK_DRAWS_MAX;
   uint8_t todo = 0;
   int16_t left = display.width(), top = display.height(), right = 0, bottom = 0;
   for (int part = 0; part < PARTS; part++) {
@@ -261,13 +308,17 @@ void paint() {
   unsigned long total = millis() - startedAt;
   Serial.printf("drawn in %lu ms (%s, parts %02x): render %lu, panel %lu, %s\n", total, full ? "full" : "quick", todo, rendering, total - rendering,
                 panelOn ? "was on" : "was off");
-  panelOn = true;
+  panelOn = !full;  // the driver powers the panel off after a full refresh
   drawnAt = millis();
 }
 
 // The panel stays powered while changes keep coming, so a draw does not pay for power-on again.
 void rest() {
   if (!panelOn || millis() - drawnAt < PANEL_IDLE_MS) return;
+  if (quickDraws >= QUICK_DRAWS_BEFORE_CLEAN) {
+    flash = true;
+    return;
+  }
   unsigned long startedAt = millis();
   display.powerOff();
   panelOn = false;

@@ -70,6 +70,14 @@ TEST_CASE("role and credential are URL-encoded into the query") {
   REQUIRE(reaches(line, State::Open));
 }
 
+TEST_CASE("a jwt is sent as the jwt parameter") {
+  SocketClient client;
+  SuperLine line(client, fakeClock);
+  line.jwt("a.b.c");
+  line.begin("127.0.0.1", peerPort(), "/line/jwt");
+  REQUIRE(reaches(line, State::Open));
+}
+
 TEST_CASE("a dropped connection reopens") {
   CountingClient client;
   SuperLine line(client, fakeClock);

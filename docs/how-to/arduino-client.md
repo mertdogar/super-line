@@ -7,8 +7,10 @@ and doesn't change.
 It covers what a device needs:
 
 - requests, events and topics, named by string as in your contract
+- answering requests the server makes to the board
 - `ws://` and `wss://`
-- an [`@super-line/plugin-auth`](/how-to/plugin-auth) identity, by API key or token
+- an [`@super-line/plugin-auth`](/how-to/plugin-auth) identity, by API key or token, or a JWT
+- the connection's [`env`](/how-to/connection-env)
 - reconnecting with backoff, and a keepalive
 - reading a row collection: the snapshot, then every live change
 
@@ -224,7 +226,7 @@ line.collection("readings").where("room", "lab").limit(20).subscribe(onRow);
 ```
 
 The callback gets the snapshot row by row, then `Ready`, then an `Upsert` or a `Remove` for every live
-change. `where` takes equality terms only, and `limit` bounds the snapshot only. The snapshot is read one
+change. `where` takes equality terms, `whereIn` takes a field and an array of strings, and `limit` bounds the snapshot only. The snapshot is read one
 row at a time, so its size isn't limited; `limit` keeps it short. After a reconnect the snapshot arrives again.
 
 On the server, the collection needs a [`read` policy](/collections/policies), or the subscription is

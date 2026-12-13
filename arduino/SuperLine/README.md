@@ -5,9 +5,11 @@ A sketch connects to a super-line server over WebSocket, makes requests, receive
 deliveries, and reconnects by itself. Your server stays TypeScript and doesn't change.
 
 - Requests, events, and topics, named by string as in your contract.
+- Answers requests the server makes to the board.
 - `ws://` and `wss://`. TLS belongs to the `Client` you pass in.
 - Connects as a [plugin-auth](https://super-line.dogar.biz/how-to/plugin-auth) identity with an API key
-  or a token.
+  or a token, or with a JWT.
+- Receives the connection's `env`.
 - Reads a row collection: the snapshot, then every live change. Read-only.
 - Nothing runs in the background: the sketch calls `line.loop()`, which returns at once when nothing has
   arrived.
@@ -156,8 +158,8 @@ line.role("device");
 line.apiKey("slp_your-key");
 ```
 
-`line.token(...)` sends a plugin-auth access token instead of an API key. The `ApiKey` example is a
-complete sketch.
+`line.token(...)` sends a plugin-auth access token instead of an API key, and `line.jwt(...)` sends a
+JWT as the `jwt` parameter. The `ApiKey` example is a complete sketch.
 
 **Your server must set `rejectUnauthenticated: true`.** By default plugin-auth accepts a connection that
 presents a wrong key or token and gives it the `guest` role. The board would then look connected and get
@@ -256,7 +258,40 @@ void listen() {
   subscribed.
 - `off(event)` removes an event handler.
 - `subscribe` and `on` return `false` when their table is full.
-- The library answers every request the server sends to the client with `NOT_FOUND`.
+
+### Requests from the server
+
+The server can make a request to the board (a request under `serverToClient` in your contract). Give it a
+handler:
+
+```cpp
+line.handle("confirm", [](uint32_t call, JsonVariantConst input) {
+  JsonDocument output;
+  output["yes"] = digitalRead(BUTTON_PIN) == LOW;
+  line.reply(call, output);
+});
+```
+
+- A handler answers with `reply(call, output)`, `reply(call)` (the answer is `null`) or
+  `fail(call, code, message)`.
+- It doesn't have to answer inside the handler. Keep `call` and answer from a later pass of `loop()`,
+  for example when a download has finished. The server stops waiting after its own timeout.
+- `reply` and `fail` return `false` when the connection is not open, or has reopened since the request
+  arrived. The server that asked is no longer waiting for that answer.
+- A request with no handler is answered with `NOT_FOUND`.
+- `handle` returns `false` when its table is full.
+
+### The connection's env
+
+`line.onEnv(fn)` receives the values the server keeps for this connection (its
+[`env`](https://super-line.dogar.biz/how-to/connection-env)). `fn` is called when the connection opens
+and each time the server changes them. The data is `null` when the role declares no `env`.
+
+```cpp
+line.onEnv([](JsonVariantConst env) {
+  strlcpy(base, env["base"] | "", sizeof(base));
+});
+```
 
 ## MessagePack
 
@@ -319,8 +354,9 @@ line.collection("readings").where("room", "lab").limit(20).subscribe(onRow, onRo
 ```
 
 - `where(field, value)` keeps rows whose field equals the value: a string, a number or a bool. Several
-  terms must all hold. A field can be a dot path such as `"meta.on"`. There are no other operators and no
-  ordering.
+  terms must all hold. A field can be a dot path such as `"meta.on"`.
+- `whereIn(field, values)` keeps rows whose field equals one of the strings in an array. The array is
+  kept by pointer, so make it `static`. There are no other operators and no ordering.
 - `limit(n)` bounds the snapshot only. Live changes aren't limited.
 - `key(field)` names the field that holds a row's key. It's `"id"` unless you set it.
 - There's one subscription per collection. A second `subscribe` for the same collection replaces the
@@ -363,8 +399,9 @@ The limits are compile-time settings. Define a setting as a build flag to change
 | `SUPERLINE_MAX_PENDING` | 8 | Requests waiting for an answer. |
 | `SUPERLINE_MAX_TOPICS` | 16 | Subscribed topics. |
 | `SUPERLINE_MAX_EVENTS` | 16 | Event names with a handler. |
+| `SUPERLINE_MAX_HANDLERS` | 16 | Server requests with a handler. |
 | `SUPERLINE_MAX_ROW_SUBS` | 4 | Subscribed row collections. |
-| `SUPERLINE_MAX_TERMS` | 4 | `where` terms in one row subscription. |
+| `SUPERLINE_MAX_TERMS` | 4 | `where` and `whereIn` terms in one row subscription. |
 | `SUPERLINE_MAX_RACED` | 8 | Changes kept while a row subscription waits for its snapshot. One more reconnects. |
 | `SUPERLINE_KEEPALIVE_MS` | 25000 | Time between keepalives, in milliseconds. |
 | `SUPERLINE_STALL_MS` | 5000 | How long a frame that has started may bring no byte before the connection is dropped. |

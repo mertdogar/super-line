@@ -225,6 +225,35 @@ TEST_CASE("a subscription with no answer is refused with TIMEOUT") {
   CHECK(peerGet("/log").find("{\"t\":\"cuns\",\"n\":\"readings\",\"s\":") != std::string::npos);
 }
 
+TEST_CASE("whereIn keeps rows whose field is one of the strings, in the snapshot and live") {
+  Guest guest;
+  set(guest.line, "i1", "north", 1);
+  set(guest.line, "i2", "south", 2);
+  set(guest.line, "i3", "west", 3);
+  static const char* const rooms[] = {"north", "south"};
+  REQUIRE(guest.line.collection("readings").whereIn("room", rooms).subscribe(row));
+  REQUIRE(gotReach(guest.line, 3));
+  std::sort(got.begin(), got.begin() + 2);
+  CHECK(got[0] == "snapshot i1 {\"id\":\"i1\",\"room\":\"north\",\"value\":1}");
+  CHECK(got[1] == "snapshot i2 {\"id\":\"i2\",\"room\":\"south\",\"value\":2}");
+  CHECK(got[2] == "ready");
+
+  set(guest.line, "i3", "south", 3);
+  REQUIRE(gotReach(guest.line, 4));
+  CHECK(got[3] == "upsert i3 {\"id\":\"i3\",\"room\":\"south\",\"value\":3}");
+  set(guest.line, "i1", "west", 1);
+  REQUIRE(gotReach(guest.line, 5));
+  CHECK(got[4] == "remove i1");
+}
+
+TEST_CASE("whereIn is sent as an in filter") {
+  Peer peer("/line/quiet");
+  static const char* const ids[] = {"a", "b"};
+  REQUIRE(peer.line.collection("items").whereIn("id", ids).subscribe(row));
+  run(peer.line);
+  CHECK(peerGet("/log") == "{\"t\":\"csub\",\"i\":1,\"n\":\"items\",\"s\":1,\"q\":{\"filter\":{\"op\":\"in\",\"field\":\"id\",\"values\":[\"a\",\"b\"]}}}");
+}
+
 TEST_CASE("more filter terms than the table holds is refused at the call") {
   Guest guest;
   SuperLineQuery query = guest.line.collection("readings");

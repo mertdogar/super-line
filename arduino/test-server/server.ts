@@ -135,6 +135,7 @@ peer.on('upgrade', (req, socket, head) => {
   // `/line/query` only upgrades when the query decodes to these exact values.
   if (path === '/line/query' && (url.searchParams.get('role') !== 'a b&c' || url.searchParams.get('token') !== 'x/y=z?'))
     return void socket.end('HTTP/1.1 400 Bad Request\r\nContent-Length: 0\r\n\r\n')
+  if (path === '/line/jwt' && url.searchParams.get('jwt') !== 'a.b.c') return void socket.end('HTTP/1.1 400 Bad Request\r\nContent-Length: 0\r\n\r\n')
   peerSockets.handleUpgrade(req, socket, head, (ws) => {
     const held: { i: number; m: string; d?: unknown }[] = []
     ws.on('message', (data, isBinary) => {
@@ -165,7 +166,9 @@ peer.on('upgrade', (req, socket, head) => {
     })
     ws.on('pong', (data) => ws.send(`pong:${data.toString()}`))
     // `/line/...` paths open the way a super-line server does, with an `env` frame.
-    if (path.startsWith('/line/')) ws.send('{"t":"env","d":null}')
+    if (path.startsWith('/line/')) ws.send(path === '/line/env' ? '{"t":"env","d":{"base":"https://cdn.example"}}' : '{"t":"env","d":null}')
+    // `/line/env` changes the env once the client has sent anything.
+    if (path === '/line/env') ws.once('message', () => ws.send('{"t":"env","d":{"base":"https://other.example"}}'))
     if (path === '/line/ping') ws.send('{"t":"ping"}')
     if (path === '/line/sreq') ws.send('{"t":"sreq","i":3,"m":"confirm","d":{"question":"ok?"}}')
     // `/line/rows` answers a `csub` with a change first and the snapshot after it, the order a real server can produce.

@@ -115,14 +115,24 @@ bool holds(const SuperLineTerm& term, JsonVariantConst row) {
       return value.is<double>() && value.as<double>() == term.real;
     case SuperLineTerm::Kind::Flag:
       return value.is<bool>() && value.as<bool>() == term.flag;
+    case SuperLineTerm::Kind::OneOf:
+      for (uint8_t i = 0; value.is<const char*>() && i < term.oneOf.count; i++) {
+        if (strcmp(value.as<const char*>(), term.oneOf.texts[i]) == 0) return true;
+      }
+      return false;
   }
   return false;
 }
 
 void writeTerm(JsonObject out, const SuperLineTerm& term) {
-  out["op"] = "eq";
+  out["op"] = term.kind == SuperLineTerm::Kind::OneOf ? "in" : "eq";
   out["field"] = term.field;
   switch (term.kind) {
+    case SuperLineTerm::Kind::OneOf: {
+      JsonArray values = out["values"].to<JsonArray>();
+      for (uint8_t i = 0; i < term.oneOf.count; i++) values.add(term.oneOf.texts[i]);
+      break;
+    }
     case SuperLineTerm::Kind::Text: out["value"] = term.text; break;
     case SuperLineTerm::Kind::Whole: out["value"] = term.whole; break;
     case SuperLineTerm::Kind::Real: out["value"] = term.real; break;
@@ -243,6 +253,7 @@ void SuperLine::pump() {
       if (current != SuperLineState::Open) {
         attempt = 0;
         since = clock();
+        opened++;
         setState(SuperLineState::Open);
         sendWaiting();
         for (Topic& topic : topics) {
@@ -296,6 +307,10 @@ void SuperLine::handleFrame() {
     return;
   }
 
+  if (strcmp(type, "env") == 0) {
+    if (envFn) envFn(frame["d"]);
+    return;
+  }
   if (strcmp(type, "pub") == 0) {
     const char* name = frame["c"];
     Topic* topic = name ? findTopic(name) : nullptr;
@@ -324,15 +339,17 @@ void SuperLine::handleFrame() {
     socket.close();  // no room: redial, which subscribes again and gets a fresh snapshot
     return;
   }
-  // The library answers no server requests; without this answer the server's call would wait for its timeout.
   if (strcmp(type, "sreq") == 0) {
-    if (!frame["i"].is<uint32_t>()) return;
-    JsonDocument reply;
-    reply["t"] = "serr";
-    reply["i"] = frame["i"].as<uint32_t>();
-    reply["code"] = "NOT_FOUND";
-    reply["m"] = "No handler";
-    sendFrame(reply);
+    // A call's number is the server's id with the connection it arrived on, so an answer kept across
+    // a reconnect is not sent to a server that never asked.
+    if (!frame["i"].is<uint32_t>() || frame["i"].as<uint32_t>() > 0x00FFFFFFUL) return;
+    uint32_t call = (opened << 24) | frame["i"].as<uint32_t>();
+    const char* name = frame["m"] | "";
+    for (Handler& handler : handlers) {
+      if (handler.name && strcmp(handler.name, name) == 0) return handler.fn(call, frame["d"]);
+    }
+    // Without this answer the server's call would wait for its timeout.
+    fail(call, "NOT_FOUND", "No handler");
     return;
   }
 
@@ -636,6 +653,15 @@ SuperLineQuery& SuperLineQuery::where(const char* field, bool value) {
   return add(term);
 }
 
+SuperLineQuery& SuperLineQuery::whereIn(const char* field, const char* const* values, uint8_t count) {
+  SuperLineTerm term;
+  term.field = field;
+  term.kind = SuperLineTerm::Kind::OneOf;
+  term.oneOf.texts = values;
+  term.oneOf.count = count;
+  return add(term);
+}
+
 bool SuperLineQuery::subscribe(SuperLineRowFn fn, SuperLineErrorFn onRefused) { return line.subscribeRows(*this, fn, onRefused); }
 
 void SuperLineQuery::unsubscribe() { line.unsubscribeRows(name); }
@@ -695,6 +721,49 @@ bool SuperLine::on(const char* name, SuperLineDataFn fn) {
 void SuperLine::off(const char* name) {
   Event* event = findEvent(name);
   if (event) *event = Event();
+}
+
+bool SuperLine::handle(const char* name, SuperLineCallFn fn) {
+  Handler* handler = nullptr;
+  for (Handler& slot : handlers) {
+    if (slot.name && strcmp(slot.name, name) == 0) handler = &slot;
+  }
+  for (Handler& slot : handlers) {
+    if (handler) break;
+    if (!slot.name) handler = &slot;
+  }
+  if (!handler) return false;
+  handler->name = name;
+  handler->fn = fn;
+  return true;
+}
+
+bool SuperLine::answer(uint32_t call, JsonDocument& frame) {
+  if (current != SuperLineState::Open || !socket.open() || call >> 24 != (opened & 0xFF)) return false;
+  frame["i"] = call & 0x00FFFFFFUL;
+  return sendFrame(frame);
+}
+
+bool SuperLine::reply(uint32_t call) {
+  JsonDocument frame;
+  frame["t"] = "sres";
+  frame["d"] = nullptr;
+  return answer(call, frame);
+}
+
+bool SuperLine::reply(uint32_t call, JsonVariantConst output) {
+  JsonDocument frame;
+  frame["t"] = "sres";
+  frame["d"] = output;
+  return answer(call, frame);
+}
+
+bool SuperLine::fail(uint32_t call, const char* code, const char* message) {
+  JsonDocument frame;
+  frame["t"] = "serr";
+  frame["code"] = code;
+  frame["m"] = message;
+  return answer(call, frame);
 }
 
 bool SuperLine::request(const char* method, SuperLineResultFn fn, uint32_t timeoutMs) {

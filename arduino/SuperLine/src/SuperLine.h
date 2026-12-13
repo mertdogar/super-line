@@ -34,6 +34,11 @@
 #define SUPERLINE_MAX_EVENTS 16
 #endif
 
+// How many requests from the server can have a handler.
+#ifndef SUPERLINE_MAX_HANDLERS
+#define SUPERLINE_MAX_HANDLERS 16
+#endif
+
 // How many row collections can be subscribed at once, and how many where() terms one subscription takes.
 #ifndef SUPERLINE_MAX_ROW_SUBS
 #define SUPERLINE_MAX_ROW_SUBS 4
@@ -74,6 +79,8 @@ typedef void (*SuperLineStateFn)(SuperLineState state);
 typedef void (*SuperLineResultFn)(const SuperLineResult& result);
 typedef void (*SuperLineDataFn)(JsonVariantConst data);  // data is valid only until the callback returns
 typedef void (*SuperLineErrorFn)(const SuperLineError& error);
+// A request from the server. `call` names it in reply() and fail(); input is valid only until the callback returns.
+typedef void (*SuperLineCallFn)(uint32_t call, JsonVariantConst input);
 
 enum class SuperLineRowEvent : uint8_t {
   Snapshot,  // one row of the snapshot
@@ -94,11 +101,15 @@ typedef void (*SuperLineRowFn)(const SuperLineRow& row);
 class SuperLine;
 
 struct SuperLineTerm {
-  enum class Kind : uint8_t { Text, Whole, Real, Flag };
+  enum class Kind : uint8_t { Text, Whole, Real, Flag, OneOf };
   const char* field;
   Kind kind;
   union {
     const char* text;
+    struct {
+      const char* const* texts;
+      uint8_t count;
+    } oneOf;
     long whole;
     double real;
     bool flag;
@@ -114,6 +125,10 @@ class SuperLineQuery {
   SuperLineQuery& where(const char* field, long value);
   SuperLineQuery& where(const char* field, double value);
   SuperLineQuery& where(const char* field, bool value);
+  // Rows whose field equals one of the strings. The array is kept by pointer.
+  SuperLineQuery& whereIn(const char* field, const char* const* values, uint8_t count);
+  template <size_t N>
+  SuperLineQuery& whereIn(const char* field, const char* const (&values)[N]) { return whereIn(field, values, (uint8_t)N); }
   // Bounds the snapshot only: live changes are not limited.
   SuperLineQuery& limit(uint32_t rows) { rowLimit = rows; return *this; }
   // The field that holds a row's key, "id" unless set.
@@ -151,6 +166,7 @@ class SuperLine {
   void role(const char* role) { roleName = role; }
   void apiKey(const char* key) { credentialName = "apiKey"; credential = key; }
   void token(const char* token) { credentialName = "token"; credential = token; }
+  void jwt(const char* jwt) { credentialName = "jwt"; credential = jwt; }
 
   // Speak MessagePack instead of JSON. Call before begin(). The server must list a MessagePack
   // serializer under this name in its `serializers` option; the sketch's code does not change.
@@ -165,6 +181,9 @@ class SuperLine {
   SuperLineState state() const { return current; }
   bool connected() const { return current == SuperLineState::Open; }
   void onState(SuperLineStateFn fn) { stateFn = fn; }
+  // The values the server keeps for this connection (its `env`). fn is called from loop() when the
+  // connection opens and whenever the server changes them; data is null when the role has none.
+  void onEnv(SuperLineDataFn fn) { envFn = fn; }
 
   // Requests. fn is called once, from loop(), with the answer or an error. Returns false (and never
   // calls fn) when the pending table is full. Made while not Open, a request waits and is sent on the
@@ -181,6 +200,16 @@ class SuperLine {
   void unsubscribe(const char* topic);
   bool on(const char* event, SuperLineDataFn fn);
   void off(const char* event);
+
+  // Requests the server makes to this board. One handler per name; false when the table is full. The
+  // handler answers with reply() or fail(), at once or from a later pass of loop(): keep `call` until
+  // then. The server stops waiting after its own timeout. A request with no handler is answered
+  // NOT_FOUND. reply() and fail() return false when the connection is not open or has reopened since
+  // the request arrived.
+  bool handle(const char* method, SuperLineCallFn fn);
+  bool reply(uint32_t call);  // answers null
+  bool reply(uint32_t call, JsonVariantConst output);
+  bool fail(uint32_t call, const char* code, const char* message = "");
 
   // Row collections, read-only: line.collection("readings").where("room", "a").limit(20).subscribe(fn).
   // The name and the where() fields and strings are kept by pointer.
@@ -225,6 +254,11 @@ class SuperLine {
     SuperLineDataFn fn = nullptr;
   };
 
+  struct Handler {
+    const char* name = nullptr;
+    SuperLineCallFn fn = nullptr;
+  };
+
   struct RowSub {
     const char* name = nullptr;
     const char* key = nullptr;
@@ -266,11 +300,13 @@ class SuperLine {
   void sendSub(Topic& topic);
   Topic* findTopic(const char* name);
   Event* findEvent(const char* name);
+  bool answer(uint32_t call, JsonDocument& frame);
 
   SuperLineSocket socket;
   SuperLineClock clock;
   SuperLineState current = SuperLineState::Idle;
   SuperLineStateFn stateFn = nullptr;
+  SuperLineDataFn envFn = nullptr;
 
   const char* host = nullptr;
   uint16_t port = 0;
@@ -290,6 +326,8 @@ class SuperLine {
   uint32_t nextId = 1;
   Topic topics[SUPERLINE_MAX_TOPICS];
   Event events[SUPERLINE_MAX_EVENTS];
+  Handler handlers[SUPERLINE_MAX_HANDLERS];
+  uint32_t opened = 0;  // how many times the connection opened; a call's number carries its low bits
   RowSub rows[SUPERLINE_MAX_ROW_SUBS];
   Raced raced[SUPERLINE_MAX_RACED];
   uint32_t nextRows = 1;

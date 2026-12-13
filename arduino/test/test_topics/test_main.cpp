@@ -147,10 +147,92 @@ TEST_CASE("sub and unsub frames, one sub per topic, and fresh ids after a reconn
   CHECK(peer.client.dials == 2);
 }
 
-TEST_CASE("a server request is answered with NOT_FOUND") {
+TEST_CASE("a server request with no handler is answered with NOT_FOUND") {
   Peer peer("/line/sreq");
   run(peer.line);
-  CHECK(peerGet("/log") == "{\"t\":\"serr\",\"i\":3,\"code\":\"NOT_FOUND\",\"m\":\"No handler\"}");
+  CHECK(peerGet("/log") == "{\"t\":\"serr\",\"code\":\"NOT_FOUND\",\"m\":\"No handler\",\"i\":3}");
+}
+
+static uint32_t asked = 0;
+static SuperLine* asker = nullptr;
+
+TEST_CASE("a handler answers a server request at once, with a value or with an error") {
+  SocketClient client;
+  SuperLine line(client, fakeClock);
+  asker = &line;
+  got.clear();
+  peerGet("/log");
+  REQUIRE(line.handle("confirm", [](uint32_t call, JsonVariantConst input) {
+    delivered(input);
+    JsonDocument output;
+    output["yes"] = true;
+    CHECK(asker->reply(call, output));
+  }));
+  line.begin("127.0.0.1", peerPort(), "/line/sreq");
+  REQUIRE(gotReach(line, 1));
+  CHECK(got[0] == "{\"question\":\"ok?\"}");
+  run(line);
+  CHECK(peerGet("/log") == "{\"t\":\"sres\",\"d\":{\"yes\":true},\"i\":3}");
+
+  REQUIRE(line.handle("confirm", [](uint32_t call, JsonVariantConst) {
+    got.push_back("again");
+    CHECK(asker->fail(call, "BUSY", "later"));
+  }));
+  line.begin("127.0.0.1", peerPort(), "/line/sreq");
+  REQUIRE(gotReach(line, 2));
+  run(line);
+  CHECK(peerGet("/log") == "{\"t\":\"serr\",\"code\":\"BUSY\",\"m\":\"later\",\"i\":3}");
+}
+
+TEST_CASE("a handler can answer later, and an answer kept across a reconnect is not sent") {
+  CountingClient client;
+  SuperLine line(client, fakeClock);
+  got.clear();
+  peerGet("/log");
+  asked = 0;
+  REQUIRE(line.handle("confirm", [](uint32_t call, JsonVariantConst) {
+    if (!asked) asked = call;
+  }));
+  line.begin("127.0.0.1", peerPort(), "/line/sreq");
+  REQUIRE(reaches(line, State::Open));
+  run(line);
+  REQUIRE(asked != 0);
+  CHECK(peerGet("/log") == "");
+  CHECK(line.reply(asked));
+  run(line);
+  CHECK(peerGet("/log") == "{\"t\":\"sres\",\"d\":null,\"i\":3}");
+
+  client.stop();
+  REQUIRE(reaches(line, State::Connecting));
+  CHECK_FALSE(line.reply(asked));
+  now += 500;
+  REQUIRE(reaches(line, State::Open));
+  run(line);
+  CHECK_FALSE(line.reply(asked));
+  CHECK_FALSE(line.fail(asked, "LATE"));
+  CHECK(peerGet("/log") == "");
+}
+
+TEST_CASE("the env arrives on open and again when the server changes it") {
+  SocketClient client;
+  SuperLine line(client, fakeClock);
+  got.clear();
+  line.onEnv(delivered);
+  line.begin("127.0.0.1", peerPort(), "/line/env");
+  REQUIRE(gotReach(line, 1));
+  CHECK(got[0] == "{\"base\":\"https://cdn.example\"}");
+  line.subscribe("anything", delivered);
+  REQUIRE(gotReach(line, 2));
+  CHECK(got[1] == "{\"base\":\"https://other.example\"}");
+
+  Guest guest;
+  got.clear();
+  guest.line.onEnv(delivered);
+  guest.client.stop();
+  REQUIRE(reaches(guest.line, State::Connecting));
+  now += 500;
+  REQUIRE(gotReach(guest.line, 1));
+  CHECK(got[0] == "null");
 }
 
 TEST_CASE("the topic and event tables are fixed, one slot per name") {

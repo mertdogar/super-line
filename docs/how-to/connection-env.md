@@ -74,10 +74,8 @@ const authKit = auth({
 await client.env.ready
 const { ommaApiKey, projectId } = client.env.current!   // typed EnvOf<C, R>
 
-// give an AI SDK agent hands whose tool implementations use the creds — the model never sees them:
-const tools = chatAgentTools(client, {
-  bookMeeting: (args) => callOmma({ apiKey: client.env.current!.ommaApiKey, ...args }),
-})
+// a tool implementation uses the creds; the model that calls the tool never sees them:
+const bookMeeting = (args: MeetingArgs) => callOmma({ apiKey: client.env.current!.ommaApiKey, ...args })
 
 client.env.subscribe((env) => refreshOutboundClients(env))   // react to rotation / re-scope, live
 ```

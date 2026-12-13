@@ -14,7 +14,6 @@ The host application owns four decisions:
 
 ```ts
 const user = await authKit.users.create({
-  email: "assistant@example.internal",
   displayName: "Assistant",
   metadata: { runtime: "support-assistant" },
 });

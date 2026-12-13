@@ -43,7 +43,7 @@ export const libHandlers = (deps: LibDeps) => ({
 
 Three more library-side rules:
 
-1. **Prefix room names too** — rooms are runtime strings no helper can collision-check. ``conn.join(`lib:thread:${id}`)``, never ``conn.join(`thread:${id}`)``.
+1. **Prefix room names too** — rooms are runtime strings no helper can collision-check. ``srv.room(`lib:thread:${id}`)``, never ``srv.room(`thread:${id}`)``.
 2. **Declare `@super-line/*` as `peerDependencies`** — host and library must share one core instance.
 3. **Keep your standalone entry point** — it just mounts the same fragments into a trivial contract of its own, so the library works with or without a host.
 

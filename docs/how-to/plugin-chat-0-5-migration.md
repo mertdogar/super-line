@@ -265,7 +265,6 @@ application runtime.
 
 ```ts
 const user = await authKit.users.create({
-  email: "assistant@example.internal",
   displayName: "Assistant",
   metadata: { runtime: "support-assistant" },
 });

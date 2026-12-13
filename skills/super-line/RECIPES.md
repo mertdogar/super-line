@@ -437,7 +437,7 @@ const srv = createSuperLineServer(contract, { transports, authenticate, serializ
 const client = createSuperLineClient(contract, { transport, role: 'user', params: { encoding: 'msgpack' }, serializer: msgpack })
 ```
 
-The server refuses an unknown `encoding` at the handshake (`BAD_REQUEST`); the client's calls then fail with `DISCONNECTED`.
+The server refuses an unknown `encoding` at the handshake (`BAD_REQUEST`); the client keeps redialing, so its calls reject with `TIMEOUT` (or `DISCONNECTED` with `reconnect: false`).
 
 ## Collections (typed rows)
 

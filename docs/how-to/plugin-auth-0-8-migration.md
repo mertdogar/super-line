@@ -3,6 +3,12 @@
 `@super-line/plugin-auth` 0.8 and `@super-line/react` 0.11 collapse the two React bindings into one and add
 a generic way to change identity without remounting your app.
 
+::: tip Snippets show the current module layout
+plugin-auth 0.10 moved `Register` and the data hooks to `@super-line/react`, and `plugin-auth/react` now exports
+only `SuperLineAuthProvider` and `useAuth`. The code below already uses that layout. Coming from 0.8 or 0.9, see
+[Migrate to the one React binding](/how-to/react-one-binding-migration).
+:::
+
 Two things drove it. First, super-line freezes a connection's role **and** its credential at connect, so every
 identity change is a *session replacement* — but the only triggers were boot, `signIn` and `signOut`. An app
 whose credential comes from somewhere else (a sealed token minted per account, say) had no way to switch
@@ -16,7 +22,7 @@ them, and some ended up reimplementing library hooks to work around it.
 | 0.7 | 0.8 |
 | --- | --- |
 | `createAuth(opts)` → `{ AuthProvider, useAuth, auth }` | `<SuperLineAuthProvider>` + module-level hooks, typed by `Register` |
-| `createSuperLineHooks()` + hand-written bridge | the same hooks, re-exported from `plugin-auth/react`, fed automatically |
+| `createSuperLineHooks()` + hand-written bridge | module-level hooks from `@super-line/react`, fed automatically by the provider |
 | `useAuth()` → a fresh `{ client, state, ready, … }` per render | `useAuth()` → the **`AuthClient` instance** (stable, live getters) |
 | `useAuth().ready: boolean` | `state.pending` (covers boot *and* later switches) |
 | `AuthState { status, error?, … }` | `AuthState { status, pending, error, … }` — `error` no longer optional |
@@ -36,7 +42,7 @@ The hooks are module-level, so they learn your contract by declaration merging i
 // src/superline.d.ts
 import type { contract } from '@omma/designer-contract'
 
-declare module '@super-line/plugin-auth/react' {
+declare module '@super-line/react' {
   interface Register {
     contract: typeof contract
     role: 'user'
@@ -77,9 +83,10 @@ function Bridge({ children }) {
 Then import hooks directly wherever you need them — no client threaded through props, no re-export hub:
 
 ```ts
+import { useAuth } from '@super-line/plugin-auth/react'
 import {
-  useAuth, useClient, useCollection, useDoc, useEvent, useSubscription, useRequest, useEnv,
-} from '@super-line/plugin-auth/react'
+  useMaybeClient, useCollection, useDoc, useEvent, useSubscription, useRequest, useEnv,
+} from '@super-line/react'
 ```
 
 **Options are captured at mount.** Changing `resolveToken`/`connect` on a mounted provider does not rebuild the
@@ -156,10 +163,10 @@ Everything below has a first-party replacement. Check your codebase for each:
 | --- | --- |
 | a hand-rolled `useSuperLineEvent` (handler-ref trick) | `useEvent` |
 | `whenClientReady()` passing through to `binding.auth.ready` | `useAuth().ready` |
-| `const client = state.status === 'authed' ? live : null` | `useClient()` — already null until authed |
+| `const client = state.status === 'authed' ? live : null` | `useMaybeClient()` — already null until authed |
 | `useEffect(() => () => binding.auth.client.close(), [binding])` | the provider closes what it built |
 | a keyed `<AuthedSession>` wrapper | `reauthenticate()` |
-| a `lib/superline.ts` hooks hub | import from `plugin-auth/react` |
+| a `lib/superline.ts` hooks hub | import from `@super-line/react` |
 
 ## 6 · Reads idle, writes shout
 
@@ -196,8 +203,8 @@ for `await`, useless for describing a later switch. Use `state.pending`.
 another is in flight. Disable the submit button on `state.pending` — which also closes a real bug: a slow boot
 resolver used to land *after* an interactive sign-in and silently overwrite it.
 
-**Let `useClient()` be null.** It is null exactly while there is no confirmed session. Inside a subtree you
-only render when authed, `useClient()!` is honest; anywhere else, handle the null rather than asserting.
+**Let `useMaybeClient()` be null.** It is null exactly while there is no confirmed session. Inside a subtree you
+only render when authed, `useClient()` (which throws without a client) is honest; anywhere else, handle the null.
 
 ## Verify
 

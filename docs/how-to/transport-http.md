@@ -25,7 +25,7 @@ createSuperLineServer(contract, {
 })
 ```
 
-**Options:** `basePath` (default `/superline`), `mode` (`'sse' | 'longpoll' | 'both'`, default `'both'`), `sessionTimeout`, `keepalive` (SSE comment interval), `pollTimeout`, `maxBodyBytes`, `cors`.
+**Options:** `basePath` (default `/superline`), `sessionTimeout`, `keepalive` (SSE comment interval), `pollTimeout`, `maxBodyBytes`, `cors`. The server answers both SSE and long-poll; the client picks one with `mode`.
 
 ## Client
 

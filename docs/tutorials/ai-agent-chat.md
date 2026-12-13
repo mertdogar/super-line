@@ -7,7 +7,6 @@ plugin supplies authorization and transcript persistence; the application suppli
 
 ```ts
 const runtimeUser = await authKit.users.create({
-  email: "assistant@example.internal",
   displayName: "Assistant",
   metadata: { runtime: "tutorial-assistant" },
 });

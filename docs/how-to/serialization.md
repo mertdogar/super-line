@@ -68,7 +68,7 @@ createSuperLineServer(api, { transports, authenticate, serializers: { msgpack } 
 createSuperLineClient(api, { transport, role: 'user', params: { encoding: 'msgpack' }, serializer: msgpack })
 ```
 
-A broadcast is encoded once and re-encoded only for connections on another serializer. The cluster bus between nodes always uses `serializer`. The server refuses an `encoding` it does not list at the handshake (`BAD_REQUEST`), and the client's calls fail with `DISCONNECTED`.
+A broadcast is encoded once and re-encoded only for connections on another serializer. The cluster bus between nodes always uses `serializer`. The server refuses an `encoding` it does not list at the handshake (`BAD_REQUEST`). The client treats that like any refused connect and keeps redialing, so a misspelled name looks like a server that never answers: calls reject with `TIMEOUT` (or `DISCONNECTED` with `reconnect: false`).
 
 ::: warning Validation still runs
 Validation happens **after** decode, against your schemas. So even with `superjson`, your schema must describe the decoded shape (a real `Date`, for `superjson`; a string/number, for JSON).

@@ -63,7 +63,6 @@ resource row is the channel-to-document registry.
 
 ```ts
 const editorUser = await authKit.users.create({
-  email: 'canvas-editor@example.internal',
   displayName: 'Canvas Editor',
   metadata: { runtime: 'canvas-editor' },
 })

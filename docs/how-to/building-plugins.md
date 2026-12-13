@@ -206,12 +206,12 @@ export const activityContract = () =>
     collections: { 'activity.daily': { schema: z.object({ id: z.string(), count: z.number() }), key: 'id' } },
   })
 
-// server-time half: own its access — deny-by-default, so the host can't accidentally expose it
+// server-time half: own its access — no `read`, so no client can subscribe (returning `undefined` would expose every row)
 export const activityPlugin: SuperLinePlugin = {
   name: 'activity',
-  policies: { 'activity.daily': { read: () => undefined, write: (principal) => principal === 'system' } },
+  policies: { 'activity.daily': { write: (principal) => principal === 'system' } },
   setup(ctx) {
-    // ctx.server.collection('activity.daily').insert(...) — roll the day's totals on a timer…
+    // ctx.collection('activity.daily').insert(...) — roll the day's totals on a timer…
   },
 }
 ```

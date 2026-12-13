@@ -38,7 +38,8 @@ export class LineNode extends createDurableNode((ctx, _env: Env, base) => {
     ...base,
     collections: cloudflareCollections(ctx.storage, contract.collections),
     serializers: { msgpack },
-    policies: { readings: { read: () => undefined }, frame: { read: () => undefined } },
+    // Everyone on the account's object reads its rows; a signed-in board or page writes `readings`.
+    policies: { readings: { read: () => undefined, write: (principal) => principal !== undefined }, frame: { read: () => undefined } },
     authenticate: (handshake) => {
       const origin = new URL((handshake.raw as Request).url).origin
       const userId = header(handshake.headers[USER_ID])

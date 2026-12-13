@@ -73,6 +73,8 @@ void onState(SuperLineState state) {
   line.request("me", onAnswer);
 }
 
+JsonDocument reading;
+
 void report() {
   JsonDocument input;
   input["heap"] = ESP.getFreeHeap();
@@ -80,12 +82,14 @@ void report() {
   input["rssi"] = WiFi.RSSI();
   line.request("report", input, onAnswer);
 
-  // A row of the board's own, written through a request: the change comes back to this board as an upsert.
-  JsonDocument reading;
+  // A row of the board's own, written straight to the collection: the change comes back to this board as an
+  // upsert. The first write finds no row to update, so it inserts.
   reading["id"] = "heap";
   reading["room"] = "lab";
   reading["value"] = ESP.getFreeHeap();
-  line.request("setReading", reading, [](const SuperLineResult&) {});
+  line.collection("readings").update(reading, [](const SuperLineResult& result) {
+    if (!result.ok && strcmp(result.error.code, "NOT_FOUND") == 0) line.collection("readings").insert(reading);
+  });
 }
 
 void setup() {

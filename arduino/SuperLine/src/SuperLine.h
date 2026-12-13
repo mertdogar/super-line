@@ -45,7 +45,11 @@
 #endif
 
 #ifndef SUPERLINE_MAX_TERMS
-#define SUPERLINE_MAX_TERMS 4
+#define SUPERLINE_MAX_TERMS 8
+#endif
+
+#ifndef SUPERLINE_MAX_ORDER
+#define SUPERLINE_MAX_ORDER 2
 #endif
 
 // How many changes are kept while a subscription waits for its snapshot. One more redials.
@@ -100,10 +104,15 @@ typedef void (*SuperLineRowFn)(const SuperLineRow& row);
 
 class SuperLine;
 
+enum class SuperLineOp : uint8_t { Eq, Neq, Lt, Lte, Gt, Gte, Like, Ilike, Has, In };
+
 struct SuperLineTerm {
-  enum class Kind : uint8_t { Text, Whole, Real, Flag, OneOf };
+  enum class Kind : uint8_t { Text, Whole, Real, Flag, Null, OneOf };
   const char* field;
   Kind kind;
+  SuperLineOp op = SuperLineOp::Eq;
+  bool negated = false;
+  uint8_t set = 0;  // terms of one set must all hold; a row matches when any set does
   union {
     const char* text;
     struct {
@@ -116,44 +125,111 @@ struct SuperLineTerm {
   };
 };
 
-// Built by SuperLine::collection(). Read-only: the library holds no rows, it hands each one to fn.
+struct SuperLineOrder {
+  const char* field;
+  bool descending;
+};
+
+// Built by SuperLine::collection(). The library holds no rows: a subscription hands each one to fn.
 class SuperLineQuery {
  public:
   // Rows whose field equals the value; several terms must all hold. A field may be a dot path ("a.b").
-  SuperLineQuery& where(const char* field, const char* value);
-  SuperLineQuery& where(const char* field, int value) { return where(field, (long)value); }
-  SuperLineQuery& where(const char* field, long value);
-  SuperLineQuery& where(const char* field, double value);
-  SuperLineQuery& where(const char* field, bool value);
+  SuperLineQuery& where(const char* field, const char* value) { return where(field, SuperLineOp::Eq, value); }
+  SuperLineQuery& where(const char* field, int value) { return where(field, SuperLineOp::Eq, (long)value); }
+  SuperLineQuery& where(const char* field, long value) { return where(field, SuperLineOp::Eq, value); }
+  SuperLineQuery& where(const char* field, double value) { return where(field, SuperLineOp::Eq, value); }
+  SuperLineQuery& where(const char* field, bool value) { return where(field, SuperLineOp::Eq, value); }
+  // The same with a comparison. Lt, Lte, Gt and Gte hold for a string against a string (by code point) and a
+  // number against a number. Like and Ilike take a string pattern: % is any run of characters, _ is one, and
+  // Ilike ignores the case of ASCII letters only. Has holds when the field is an array with that value in it.
+  // A term the operator cannot take (Like with a number, Lt with a bool) makes subscribe() return false.
+  SuperLineQuery& where(const char* field, SuperLineOp op, const char* value);
+  SuperLineQuery& where(const char* field, SuperLineOp op, int value) { return where(field, op, (long)value); }
+  SuperLineQuery& where(const char* field, SuperLineOp op, long value);
+  SuperLineQuery& where(const char* field, SuperLineOp op, double value);
+  SuperLineQuery& where(const char* field, SuperLineOp op, bool value);
+  // Rows whose field is null. A row without the field does not match.
+  SuperLineQuery& whereNull(const char* field);
   // Rows whose field equals one of the strings. The array is kept by pointer.
   SuperLineQuery& whereIn(const char* field, const char* const* values, uint8_t count);
   template <size_t N>
   SuperLineQuery& whereIn(const char* field, const char* const (&values)[N]) { return whereIn(field, values, (uint8_t)N); }
-  // Bounds the snapshot only: live changes are not limited.
+  // The opposite of where(), whereNull() and whereIn() with the same arguments.
+  template <typename... Args>
+  SuperLineQuery& whereNot(Args... args) { return where(args...).negate(); }
+  SuperLineQuery& whereNotNull(const char* field) { return whereNull(field).negate(); }
+  template <typename... Args>
+  SuperLineQuery& whereNotIn(Args&&... args) { return whereIn(args...).negate(); }
+  // Starts another set of terms. A row matches when every term of any one set holds:
+  // where("room", "a").where("value", SuperLineOp::Gt, 5).orElse().where("room", "b")
+  SuperLineQuery& orElse();
+  // The order of the snapshot, by up to SUPERLINE_MAX_ORDER fields. Live changes come as they happen.
+  SuperLineQuery& orderBy(const char* field, bool descending = false);
+  // limit() and offset() bound the snapshot only: live changes are not limited.
   SuperLineQuery& limit(uint32_t rows) { rowLimit = rows; return *this; }
+  SuperLineQuery& offset(uint32_t rows) { rowOffset = rows; return *this; }
   // The field that holds a row's key, "id" unless set.
   SuperLineQuery& key(const char* field) { keyField = field; return *this; }
 
   // One subscription per collection: a second call replaces the first. fn gets the snapshot row by
   // row, then Ready, then every live change; after a reconnect the snapshot comes again. Returns
-  // false when the table is full or there are too many terms. onRefused is called when the server
-  // refuses the collection or does not answer in 30 s; the collection is then no longer subscribed.
-  // The snapshot is read row by row, so it may be of any size; one row must fit in SUPERLINE_MAX_INBOUND.
+  // false when the table is full, there are too many terms or a term is not valid. onRefused is called
+  // when the server refuses the collection or does not answer in 30 s; the collection is then no longer
+  // subscribed. The snapshot is read row by row, so it may be of any size; one row must fit in
+  // SUPERLINE_MAX_INBOUND.
   bool subscribe(SuperLineRowFn fn, SuperLineErrorFn onRefused = nullptr);
   void unsubscribe();
+
+  // Writes. The row is the whole row and holds its key as a string; the server checks it against the
+  // collection's schema and write policy. fn, when given, is called once from loop() with ok or the
+  // error. They wait, time out and fail like request(), and return false when the pending table is full
+  // or the row has no string key.
+  bool insert(JsonVariantConst row, SuperLineResultFn fn = nullptr, uint32_t timeoutMs = 30000);
+  bool update(JsonVariantConst row, SuperLineResultFn fn = nullptr, uint32_t timeoutMs = 30000);
+  bool remove(const char* id, SuperLineResultFn fn = nullptr, uint32_t timeoutMs = 30000);
 
  private:
   friend class SuperLine;
   SuperLineQuery(SuperLine& line, const char* name) : line(line), name(name) {}
   SuperLineQuery& add(SuperLineTerm term);
+  SuperLineQuery& negate();
 
   SuperLine& line;
   const char* name;
   const char* keyField = "id";
   uint32_t rowLimit = 0;
+  uint32_t rowOffset = 0;
   SuperLineTerm terms[SUPERLINE_MAX_TERMS];
   uint8_t termCount = 0;
-  bool tooMany = false;
+  uint8_t set = 0;
+  SuperLineOrder order[SUPERLINE_MAX_ORDER];
+  uint8_t orderCount = 0;
+  bool invalid = false;
+};
+
+// Several writes the server applies together or not at all, across collections, in the order added:
+//   SuperLineBatch batch = line.batch();
+//   batch.insert("readings", row); batch.remove("alerts", "a1");
+//   batch.send(onDone);
+// Each row is copied into the batch. An add returns false when the row has no string key.
+class SuperLineBatch {
+ public:
+  bool insert(const char* collection, JsonVariantConst row, const char* key = "id") { return add("insert", collection, row, key); }
+  bool update(const char* collection, JsonVariantConst row, const char* key = "id") { return add("update", collection, row, key); }
+  bool remove(const char* collection, const char* id);
+  // Like request(): fn, when given, is called once with ok or the error. False when the pending table is
+  // full, the batch is empty or an add failed.
+  bool send(SuperLineResultFn fn = nullptr, uint32_t timeoutMs = 30000);
+
+ private:
+  friend class SuperLine;
+  friend class SuperLineQuery;
+  explicit SuperLineBatch(SuperLine& line) : line(line) {}
+  bool add(const char* op, const char* collection, JsonVariantConst row, const char* key);
+
+  SuperLine& line;
+  JsonDocument ops;
+  bool invalid = false;
 };
 
 class SuperLine {
@@ -211,12 +287,14 @@ class SuperLine {
   bool reply(uint32_t call, JsonVariantConst output);
   bool fail(uint32_t call, const char* code, const char* message = "");
 
-  // Row collections, read-only: line.collection("readings").where("room", "a").limit(20).subscribe(fn).
-  // The name and the where() fields and strings are kept by pointer.
+  // Row collections: line.collection("readings").where("room", "a").limit(20).subscribe(fn), and
+  // line.collection("readings").insert(row). The name and the where() fields and strings are kept by pointer.
   SuperLineQuery collection(const char* name) { return SuperLineQuery(*this, name); }
+  SuperLineBatch batch() { return SuperLineBatch(*this); }
 
  private:
   friend class SuperLineQuery;
+  friend class SuperLineBatch;
   void setState(SuperLineState next);
   void dial();
   void retryLater();
@@ -235,7 +313,7 @@ class SuperLine {
     const char* failure = nullptr;  // an error code the next loop() hands to fn
   };
 
-  bool enqueue(const char* method, const JsonVariantConst* input, SuperLineResultFn fn, uint32_t timeoutMs);
+  bool enqueue(const char* type, const char* method, const char* inputKey, const JsonVariantConst* input, SuperLineResultFn fn, uint32_t timeoutMs);
   void send(Pending& request);
   void sendWaiting();
   void failSent(const char* code);
@@ -266,7 +344,10 @@ class SuperLine {
     SuperLineErrorFn refused = nullptr;
     SuperLineTerm terms[SUPERLINE_MAX_TERMS];
     uint8_t termCount = 0;
+    SuperLineOrder order[SUPERLINE_MAX_ORDER];
+    uint8_t orderCount = 0;
     uint32_t limit = 0;
+    uint32_t offset = 0;
     uint32_t s = 0;             // the subscription id, the same across reconnects
     uint32_t id = 0;            // the id of the last csub frame
     bool waiting = false;       // csub sent, snapshot not here yet

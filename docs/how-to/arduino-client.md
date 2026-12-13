@@ -12,10 +12,10 @@ It covers what a device needs:
 - an [`@super-line/plugin-auth`](/how-to/plugin-auth) identity, by API key or token, or a JWT
 - the connection's [`env`](/how-to/connection-env)
 - reconnecting with backoff, and a keepalive
-- reading a row collection: the snapshot, then every live change
+- reading a row collection: the snapshot, then every live change, filtered and ordered by a query
+- writing rows: insert, update, remove, and several at once as one batch
 
-It does not cover writes to collections, CRDT documents, chat, game worlds or peer rooms. Call your own requests for
-those.
+It does not cover CRDT documents, chat, game worlds or peer rooms. Call your own requests for those.
 
 ::: warning Boards
 The library runs on ESP32 (arduino-esp32 core) over `ws://` and `wss://`. On ESP8266 the `Basic` example
@@ -208,7 +208,7 @@ The library holds no TLS code, so trust is whatever you set on the secure client
 
 On ESP32 the built-in bundle needs no clock.
 
-## Read a row collection
+## Read and write a row collection
 
 The board can subscribe to a [row collection](/collections/row-collections) the server lets it read. The
 library holds no rows: it hands each one to your callback.
@@ -226,11 +226,50 @@ line.collection("readings").where("room", "lab").limit(20).subscribe(onRow);
 ```
 
 The callback gets the snapshot row by row, then `Ready`, then an `Upsert` or a `Remove` for every live
-change. `where` takes equality terms, `whereIn` takes a field and an array of strings, and `limit` bounds the snapshot only. The snapshot is read one
-row at a time, so its size isn't limited; `limit` keeps it short. After a reconnect the snapshot arrives again.
+change. The snapshot is read one row at a time, so its size isn't limited; `limit` keeps it short. After a
+reconnect the snapshot arrives again.
+
+A query can do more than equality:
+
+```cpp
+line.collection("readings")
+    .where("room", "lab")
+    .where("value", SuperLineOp::Gt, 20)
+    .orElse()
+    .where("room", SuperLineOp::Like, "roof%")
+    .orderBy("value", true)
+    .limit(10)
+    .subscribe(onRow);
+```
+
+- `where(field, op, value)` compares with `Neq`, `Lt`, `Lte`, `Gt`, `Gte`, `Like`, `Ilike` or `Has`.
+- `whereIn` takes an array of strings, `whereNull` matches null, and `whereNot`, `whereNotIn` and
+  `whereNotNull` are their opposites.
+- `orElse()` starts another set of terms. A row matches when every term of any one set holds.
+- `orderBy`, `limit` and `offset` shape the snapshot only. Live changes aren't ordered or limited.
+
+The board writes rows too:
+
+```cpp
+JsonDocument reading;
+reading["id"] = "desk";
+reading["room"] = "lab";
+reading["value"] = 21.5;
+
+line.collection("readings").insert(reading, onWritten);  // also update(row) and remove(id)
+
+SuperLineBatch batch = line.batch();  // several writes, applied together or not at all
+batch.insert("readings", reading);
+batch.remove("alerts", "desk-offline");
+batch.send(onWritten);
+```
+
+`insert` and `update` send the whole row, with its key as a string. The callback gets `ok` or the server's
+error, and can be left out. A write made while the connection is down waits for the next open.
 
 On the server, the collection needs a [`read` policy](/collections/policies), or the subscription is
-refused with `FORBIDDEN`. The board can't write rows: give it a request that writes for it.
+refused with `FORBIDDEN`, and a `write` policy, or every write is. The server checks each written row
+against the collection's schema and answers `VALIDATION` when it doesn't fit.
 
 ## Handle the connection's states
 
@@ -280,10 +319,11 @@ Every limit is a compile-time setting. Define one as a build flag to change it, 
 | --- | --- | --- |
 | `SUPERLINE_MAX_INBOUND` | 16384 | Largest frame the library accepts, in bytes. |
 | `SUPERLINE_MAX_OUTBOUND` | 16384 | Largest request frame the library sends, in bytes. |
-| `SUPERLINE_MAX_PENDING` | 8 | Requests waiting for an answer. |
+| `SUPERLINE_MAX_PENDING` | 8 | Requests and writes waiting for an answer. |
 | `SUPERLINE_MAX_TOPICS` | 16 | Subscribed topics. |
 | `SUPERLINE_MAX_EVENTS` | 16 | Event names with a handler. |
 | `SUPERLINE_MAX_ROW_SUBS` | 4 | Subscribed row collections. |
+| `SUPERLINE_MAX_TERMS` | 8 | `where` terms of every kind in one row subscription. |
 
 A frame above the inbound limit is skipped and the connection stays open, so keep what you publish to a
 board small. If the skipped frame was the answer to a request, that request fails with `TIMEOUT`.

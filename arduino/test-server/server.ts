@@ -43,6 +43,10 @@ const contract = defineContract({
   },
   collections: {
     readings: { schema: z.object({ id: z.string(), room: z.string(), value: z.number() }), key: 'id' },
+    notes: {
+      schema: z.object({ id: z.string(), group: z.string(), text: z.string(), score: z.number().nullable(), tags: z.array(z.string()) }),
+      key: 'id',
+    },
   },
   plugins: [authContract()],
 })
@@ -74,8 +78,8 @@ const srv = createSuperLineServer(contract, {
   identify: authKit.identify,
   plugins: [authKit.plugin],
   serializers: { msgpack },
-  // Anyone reads `readings`; only the `setReading` and `removeReading` requests write it.
-  policies: { readings: { read: () => undefined } },
+  // Anyone reads `readings`; only the `setReading` and `removeReading` requests write it. Anyone reads and writes `notes`.
+  policies: { readings: { read: () => undefined }, notes: { read: () => undefined, write: () => true } },
 })
 
 const handlers = {
@@ -182,6 +186,21 @@ peer.on('upgrade', (req, socket, head) => {
         ws.send(change(2))
         ws.send(JSON.stringify({ t: 'cchg', n: 'other', k: 'delete', id: 'x' }))
         ws.send(JSON.stringify({ t: 'res', i: frame.i, d: [{ id: 'r1', room: 'a', value: 1 }, { id: 'r2', room: 'a', value: 5 }, { nokey: true }] }))
+      })
+    // `/line/notes` answers a `csub` with an empty snapshot and then a change for each of four rows, whatever the query:
+    // the board's own filter decides which it keeps.
+    if (path === '/line/notes')
+      ws.on('message', (data) => {
+        const frame = JSON.parse(data.toString()) as { t: string; i: number; n: string }
+        if (frame.t !== 'csub') return
+        ws.send(JSON.stringify({ t: 'res', i: frame.i, d: [] }))
+        const rows = [
+          { id: 'q1a', group: 'q1', text: 'Alpha', score: 1, tags: ['red'] },
+          { id: 'q1b', group: 'q1', text: 'beta', score: 5, tags: ['blue'] },
+          { id: 'q1c', group: 'q1', text: 'alto', score: 9, tags: [] },
+          { id: 'q1d', group: 'q1', text: 'gamma', score: null, tags: ['red'] },
+        ]
+        for (const d of rows) ws.send(JSON.stringify({ t: 'cchg', n: frame.n, k: 'update', id: d.id, d }))
       })
     // `/stall` starts a ten-byte text message and sends one byte of it.
     if (path === '/stall') socket.write(Buffer.from([0x81, 10, 0x7b]))

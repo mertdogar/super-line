@@ -10,13 +10,13 @@ deliveries, and reconnects by itself. Your server stays TypeScript and doesn't c
 - Connects as a [plugin-auth](https://super-line.dogar.biz/how-to/plugin-auth) identity with an API key
   or a token, or with a JWT.
 - Receives the connection's `env`.
-- Reads a row collection: the snapshot, then every live change. Read-only.
+- Reads a row collection: the snapshot, then every live change, filtered and ordered by a query.
+- Writes rows: insert, update, remove, and several at once as one batch.
 - Nothing runs in the background: the sketch calls `line.loop()`, which returns at once when nothing has
   arrived.
 - One dependency: [ArduinoJson](https://arduinojson.org) 7.
 
-It doesn't cover writes to collections, CRDT documents, chat, game worlds, or peer rooms. Call your own requests for
-those.
+It doesn't cover CRDT documents, chat, game worlds, or peer rooms. Call your own requests for those.
 
 ## Boards
 
@@ -327,8 +327,8 @@ MessagePack saves bytes on the wire and little memory. See [Memory](#memory).
 
 ## Row collections
 
-`collection(name)` builds a read-only subscription to a row collection. The library holds no rows: it
-hands each one to your callback, and a sketch that needs them stores them.
+`collection(name)` builds a subscription to a row collection. The library holds no rows: it hands each
+one to your callback, and a sketch that needs them stores them.
 
 ```cpp
 void onRow(const SuperLineRow& row) {
@@ -356,8 +356,8 @@ line.collection("readings").where("room", "lab").limit(20).subscribe(onRow, onRo
 - `where(field, value)` keeps rows whose field equals the value: a string, a number or a bool. Several
   terms must all hold. A field can be a dot path such as `"meta.on"`.
 - `whereIn(field, values)` keeps rows whose field equals one of the strings in an array. The array is
-  kept by pointer, so make it `static`. There are no other operators and no ordering.
-- `limit(n)` bounds the snapshot only. Live changes aren't limited.
+  kept by pointer, so make it `static`.
+- `limit(n)` and `offset(n)` bound the snapshot only. Live changes aren't limited.
 - `key(field)` names the field that holds a row's key. It's `"id"` unless you set it.
 - There's one subscription per collection. A second `subscribe` for the same collection replaces the
   first. `line.collection("readings").unsubscribe()` ends it.
@@ -372,7 +372,80 @@ line.collection("readings").where("room", "lab").limit(20).subscribe(onRow, onRo
 - `onRefused` is also called when the server refuses the collection (`NOT_FOUND`, `FORBIDDEN`). The
   server decides what a board can read with the collection's `read` policy.
 
-The collection name, the `where` fields and string values are kept by pointer, as topic names are.
+The collection name, the `where` and `orderBy` fields and string values are kept by pointer, as topic
+names are.
+
+### More query terms
+
+```cpp
+line.collection("readings")
+    .where("room", "lab")
+    .where("value", SuperLineOp::Gt, 20)
+    .orElse()
+    .where("room", SuperLineOp::Like, "roof%")
+    .whereNotNull("value")
+    .orderBy("value", true)
+    .limit(10)
+    .subscribe(onRow);
+```
+
+| Term | Keeps rows whose field |
+| --- | --- |
+| `where(field, SuperLineOp::Neq, value)` | doesn't equal the value. A row without the field matches. |
+| `where(field, SuperLineOp::Lt, value)`, `Lte`, `Gt`, `Gte` | is below or above the value. A string is compared with a string, by code point, and a number with a number. Any other pair doesn't match. |
+| `where(field, SuperLineOp::Like, pattern)` | is a string that matches the pattern: `%` is any run of characters and `_` is one. |
+| `where(field, SuperLineOp::Ilike, pattern)` | matches the pattern whatever the case of its ASCII letters. |
+| `where(field, SuperLineOp::Has, value)` | is an array that holds the value. |
+| `whereNull(field)` | is null. A row without the field doesn't match. |
+| `whereNot(...)`, `whereNotIn(...)`, `whereNotNull(field)` | fails the same term written without `Not`. |
+
+- `orElse()` starts another set of terms. A row matches when every term of any one set holds, so the
+  example reads "lab above 20, or a roof room with a value".
+- `orderBy(field, descending)` orders the snapshot. A second call orders rows the first leaves equal.
+  Live changes arrive as they happen, in no order.
+- A term its operator can't take, such as `Like` with a number, makes `subscribe` return `false`.
+- The server evaluates `Ilike` for every letter and the board only for ASCII letters. Use `Ilike`
+  patterns with ASCII letters, or a live change can be reported as a `Remove` when the row still matches.
+- The server counts a character outside the Basic Multilingual Plane, such as an emoji, as two for `_`.
+  The board does the same.
+
+### Write rows
+
+```cpp
+void onWritten(const SuperLineResult& result) {
+  if (!result.ok) Serial.printf("write failed: %s\n", result.error.code);
+}
+
+JsonDocument reading;
+reading["id"] = "desk";
+reading["room"] = "lab";
+reading["value"] = 21.5;
+
+line.collection("readings").insert(reading, onWritten);
+line.collection("readings").update(reading, onWritten);
+line.collection("readings").remove("desk", onWritten);
+```
+
+- `insert` and `update` take the whole row. Its key has to be a string, in the field named `"id"`
+  unless `key(field)` names another; without it the call returns `false` and nothing is sent.
+- The callback is optional. It's called once with `ok`, or with the error: `FORBIDDEN` when the
+  collection's `write` policy refuses, `VALIDATION` when the row doesn't fit the collection's schema.
+- A write behaves like a request: made while the connection is down it waits for the next open, it
+  times out after 30 seconds unless you pass another time, and it takes one place in the pending table.
+- A write you subscribed to comes back as an `Upsert` or a `Remove`, like anyone else's.
+
+A batch applies several writes together or not at all, across collections, in the order you add them:
+
+```cpp
+SuperLineBatch batch = line.batch();
+batch.insert("readings", reading);
+batch.remove("alerts", "desk-offline");
+batch.send(onWritten);
+```
+
+Each row is copied into the batch, so it can change afterwards. `insert` and `update` take the key field
+as a third argument when it isn't `"id"`. The whole batch has to fit in `SUPERLINE_MAX_OUTBOUND`, or it
+fails with `BAD_REQUEST`.
 
 ## Payloads
 
@@ -395,13 +468,14 @@ The limits are compile-time settings. Define a setting as a build flag to change
 | Setting | Default | Limit |
 | --- | --- | --- |
 | `SUPERLINE_MAX_INBOUND` | 16384 | Largest frame the library accepts, and largest row of a snapshot, in bytes. |
-| `SUPERLINE_MAX_OUTBOUND` | 16384 | Largest request frame the library sends, in bytes. |
-| `SUPERLINE_MAX_PENDING` | 8 | Requests waiting for an answer. |
+| `SUPERLINE_MAX_OUTBOUND` | 16384 | Largest request or write frame the library sends, in bytes. |
+| `SUPERLINE_MAX_PENDING` | 8 | Requests and writes waiting for an answer. |
 | `SUPERLINE_MAX_TOPICS` | 16 | Subscribed topics. |
 | `SUPERLINE_MAX_EVENTS` | 16 | Event names with a handler. |
 | `SUPERLINE_MAX_HANDLERS` | 16 | Server requests with a handler. |
 | `SUPERLINE_MAX_ROW_SUBS` | 4 | Subscribed row collections. |
-| `SUPERLINE_MAX_TERMS` | 4 | `where` and `whereIn` terms in one row subscription. |
+| `SUPERLINE_MAX_TERMS` | 8 | `where` terms of every kind in one row subscription. |
+| `SUPERLINE_MAX_ORDER` | 2 | `orderBy` fields in one row subscription. |
 | `SUPERLINE_MAX_RACED` | 8 | Changes kept while a row subscription waits for its snapshot. One more reconnects. |
 | `SUPERLINE_KEEPALIVE_MS` | 25000 | Time between keepalives, in milliseconds. |
 | `SUPERLINE_STALL_MS` | 5000 | How long a frame that has started may bring no byte before the connection is dropped. |

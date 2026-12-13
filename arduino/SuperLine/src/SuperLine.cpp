@@ -104,18 +104,95 @@ JsonVariantConst fieldOf(JsonVariantConst row, const char* path) {
   }
 }
 
-bool holds(const SuperLineTerm& term, JsonVariantConst row) {
-  JsonVariantConst value = fieldOf(row, term.field);
+bool isContinuation(char byte) { return ((uint8_t)byte & 0xC0) == 0x80; }
+
+// SQL LIKE as the server evaluates it. `half` is set when the text stands in the middle of a four-byte
+// character: the server counts such a character as two, so one _ takes half of it.
+bool likeMatch(const char* pattern, const char* text, bool half, bool fold) {
+  auto step = [&text, &half]() {
+    if (!half && (uint8_t)*text >= 0xF0) {
+      half = true;
+      return;
+    }
+    half = false;
+    text++;
+    while (isContinuation(*text)) text++;
+  };
+  for (;;) {
+    if (*pattern == '%') {
+      while (*pattern == '%') pattern++;
+      if (!*pattern) return true;
+      for (;;) {
+        if (likeMatch(pattern, text, half, fold)) return true;
+        if (!*text) return false;
+        step();
+      }
+    }
+    if (!*pattern) return !*text;
+    if (!*text) return false;
+    if (*pattern == '_') {
+      pattern++;
+      step();
+      continue;
+    }
+    if (half) return false;
+    do {
+      char a = *pattern++;
+      char b = *text++;
+      if (fold && a >= 'A' && a <= 'Z') a += 32;
+      if (fold && b >= 'A' && b <= 'Z') b += 32;
+      if (a != b) return false;
+    } while (isContinuation(*pattern));
+    if (isContinuation(*text)) return false;
+  }
+}
+
+bool same(const SuperLineTerm& term, JsonVariantConst value) {
   switch (term.kind) {
-    case SuperLineTerm::Kind::Text:
-      return value.is<const char*>() && strcmp(value.as<const char*>(), term.text) == 0;
-    case SuperLineTerm::Kind::Whole:
-      return value.is<double>() && value.as<double>() == (double)term.whole;
-    case SuperLineTerm::Kind::Real:
-      return value.is<double>() && value.as<double>() == term.real;
-    case SuperLineTerm::Kind::Flag:
-      return value.is<bool>() && value.as<bool>() == term.flag;
-    case SuperLineTerm::Kind::OneOf:
+    case SuperLineTerm::Kind::Text: return value.is<const char*>() && strcmp(value.as<const char*>(), term.text) == 0;
+    case SuperLineTerm::Kind::Whole: return value.is<double>() && value.as<double>() == (double)term.whole;
+    case SuperLineTerm::Kind::Real: return value.is<double>() && value.as<double>() == term.real;
+    case SuperLineTerm::Kind::Flag: return value.is<bool>() && value.as<bool>() == term.flag;
+    case SuperLineTerm::Kind::Null: return !value.isUnbound() && value.isNull();
+    case SuperLineTerm::Kind::OneOf: break;
+  }
+  return false;
+}
+
+// Below zero, zero or above; false when the two are not both strings or both numbers.
+bool compare(const SuperLineTerm& term, JsonVariantConst value, int& order) {
+  if (term.kind == SuperLineTerm::Kind::Text && value.is<const char*>()) {
+    order = strcmp(value.as<const char*>(), term.text);  // byte order of UTF-8 is code point order
+    return true;
+  }
+  bool whole = term.kind == SuperLineTerm::Kind::Whole;
+  if ((whole || term.kind == SuperLineTerm::Kind::Real) && value.is<double>()) {
+    double a = value.as<double>();
+    double b = whole ? (double)term.whole : term.real;
+    order = a < b ? -1 : a > b ? 1 : 0;
+    return true;
+  }
+  return false;
+}
+
+bool holdsPlain(const SuperLineTerm& term, JsonVariantConst value) {
+  int order = 0;
+  switch (term.op) {
+    case SuperLineOp::Eq: return same(term, value);
+    case SuperLineOp::Neq: return !same(term, value);
+    case SuperLineOp::Lt: return compare(term, value, order) && order < 0;
+    case SuperLineOp::Lte: return compare(term, value, order) && order <= 0;
+    case SuperLineOp::Gt: return compare(term, value, order) && order > 0;
+    case SuperLineOp::Gte: return compare(term, value, order) && order >= 0;
+    case SuperLineOp::Like:
+    case SuperLineOp::Ilike:
+      return value.is<const char*>() && likeMatch(term.text, value.as<const char*>(), false, term.op == SuperLineOp::Ilike);
+    case SuperLineOp::Has:
+      for (JsonVariantConst item : value.as<JsonArrayConst>()) {
+        if (same(term, item)) return true;
+      }
+      return false;
+    case SuperLineOp::In:
       for (uint8_t i = 0; value.is<const char*>() && i < term.oneOf.count; i++) {
         if (strcmp(value.as<const char*>(), term.oneOf.texts[i]) == 0) return true;
       }
@@ -124,20 +201,67 @@ bool holds(const SuperLineTerm& term, JsonVariantConst row) {
   return false;
 }
 
+bool holds(const SuperLineTerm& term, JsonVariantConst row) { return holdsPlain(term, fieldOf(row, term.field)) != term.negated; }
+
+// A row matches when every term of any one set holds; no terms at all match every row.
+bool matches(const SuperLineTerm* terms, uint8_t count, JsonVariantConst row) {
+  if (!count) return true;
+  for (uint8_t at = 0; at < count;) {
+    uint8_t set = terms[at].set;
+    bool all = true;
+    for (; at < count && terms[at].set == set; at++) all = all && holds(terms[at], row);
+    if (all) return true;
+  }
+  return false;
+}
+
 void writeTerm(JsonObject out, const SuperLineTerm& term) {
-  out["op"] = term.kind == SuperLineTerm::Kind::OneOf ? "in" : "eq";
+  static const char* const names[] = {"eq", "neq", "lt", "lte", "gt", "gte", "like", "ilike", "has", "in"};
+  if (term.negated) {
+    out["op"] = "not";
+    out = out["arg"].to<JsonObject>();
+  }
+  out["op"] = names[(uint8_t)term.op];
   out["field"] = term.field;
+  bool pattern = term.op == SuperLineOp::Like || term.op == SuperLineOp::Ilike;
   switch (term.kind) {
     case SuperLineTerm::Kind::OneOf: {
       JsonArray values = out["values"].to<JsonArray>();
       for (uint8_t i = 0; i < term.oneOf.count; i++) values.add(term.oneOf.texts[i]);
       break;
     }
-    case SuperLineTerm::Kind::Text: out["value"] = term.text; break;
+    case SuperLineTerm::Kind::Text: out[pattern ? "pattern" : "value"] = term.text; break;
     case SuperLineTerm::Kind::Whole: out["value"] = term.whole; break;
     case SuperLineTerm::Kind::Real: out["value"] = term.real; break;
     case SuperLineTerm::Kind::Flag: out["value"] = term.flag; break;
+    case SuperLineTerm::Kind::Null: out["value"] = nullptr; break;
   }
+}
+
+// The terms from `at` that share a set, as one term or an `and` of them. Returns the index after them.
+uint8_t writeSet(JsonObject out, const SuperLineTerm* terms, uint8_t count, uint8_t at) {
+  uint8_t end = at;
+  while (end < count && terms[end].set == terms[at].set) end++;
+  if (end - at == 1) {
+    writeTerm(out, terms[at]);
+    return end;
+  }
+  out["op"] = "and";
+  JsonArray args = out["args"].to<JsonArray>();
+  for (; at < end; at++) writeTerm(args.add<JsonObject>(), terms[at]);
+  return end;
+}
+
+void writeFilter(JsonObject query, const SuperLineTerm* terms, uint8_t count) {
+  if (!count) return;
+  JsonObject filter = query["filter"].to<JsonObject>();
+  if (terms[count - 1].set == terms[0].set) {
+    writeSet(filter, terms, count, 0);
+    return;
+  }
+  filter["op"] = "or";
+  JsonArray args = filter["args"].to<JsonArray>();
+  for (uint8_t at = 0; at < count;) at = writeSet(args.add<JsonObject>(), terms, count, at);
 }
 
 }  // namespace
@@ -472,13 +596,14 @@ void SuperLine::sendCsub(RowSub& sub) {
   frame["n"] = sub.name;
   frame["s"] = sub.s;
   JsonObject query = frame["q"].to<JsonObject>();
-  if (sub.termCount == 1) writeTerm(query["filter"].to<JsonObject>(), sub.terms[0]);
-  if (sub.termCount > 1) {
-    query["filter"]["op"] = "and";
-    JsonArray args = query["filter"]["args"].to<JsonArray>();
-    for (uint8_t i = 0; i < sub.termCount; i++) writeTerm(args.add<JsonObject>(), sub.terms[i]);
+  writeFilter(query, sub.terms, sub.termCount);
+  for (uint8_t i = 0; i < sub.orderCount; i++) {
+    JsonObject by = query["orderBy"].add<JsonObject>();
+    by["field"] = sub.order[i].field;
+    by["dir"] = sub.order[i].descending ? "desc" : "asc";
   }
   if (sub.limit) query["limit"] = sub.limit;
+  if (sub.offset) query["offset"] = sub.offset;
   sendFrame(frame);
 }
 
@@ -506,7 +631,7 @@ void SuperLine::forgetRows() {
 }
 
 bool SuperLine::subscribeRows(const SuperLineQuery& query, SuperLineRowFn fn, SuperLineErrorFn onRefused) {
-  if (query.tooMany) return false;
+  if (query.invalid) return false;
   unsubscribeRows(query.name);
   for (RowSub& sub : rows) {
     if (sub.name) continue;
@@ -516,7 +641,10 @@ bool SuperLine::subscribeRows(const SuperLineQuery& query, SuperLineRowFn fn, Su
     sub.refused = onRefused;
     memcpy(sub.terms, query.terms, sizeof sub.terms);
     sub.termCount = query.termCount;
+    memcpy(sub.order, query.order, sizeof sub.order);
+    sub.orderCount = query.orderCount;
     sub.limit = query.rowLimit;
+    sub.offset = query.rowOffset;
     sub.s = nextRows++;
     if (current == SuperLineState::Open && socket.open()) sendCsub(sub);
     return true;
@@ -544,10 +672,9 @@ void SuperLine::deliverChange(RowSub& sub, JsonVariantConst frame) {
   row.id = frame["id"];
   if (!row.id || !sub.fn) return;
   JsonVariantConst data = frame["d"];
-  bool matches = data.is<JsonObjectConst>();
-  for (uint8_t i = 0; matches && i < sub.termCount; i++) matches = holds(sub.terms[i], data);
-  row.event = matches ? SuperLineRowEvent::Upsert : SuperLineRowEvent::Remove;
-  if (matches) row.data = data;
+  bool kept = data.is<JsonObjectConst>() && matches(sub.terms, sub.termCount, data);
+  row.event = kept ? SuperLineRowEvent::Upsert : SuperLineRowEvent::Remove;
+  if (kept) row.data = data;
   sub.fn(row);
 }
 
@@ -613,43 +740,77 @@ void SuperLine::finishSnapshot(RowSub& sub) {
 }
 
 SuperLineQuery& SuperLineQuery::add(SuperLineTerm term) {
-  if (termCount == SUPERLINE_MAX_TERMS) {
-    tooMany = true;
+  bool text = term.kind == SuperLineTerm::Kind::Text;
+  bool number = term.kind == SuperLineTerm::Kind::Whole || term.kind == SuperLineTerm::Kind::Real;
+  bool ranged = term.op == SuperLineOp::Lt || term.op == SuperLineOp::Lte || term.op == SuperLineOp::Gt || term.op == SuperLineOp::Gte;
+  bool pattern = term.op == SuperLineOp::Like || term.op == SuperLineOp::Ilike;
+  bool listed = term.kind == SuperLineTerm::Kind::OneOf;
+  if (termCount == SUPERLINE_MAX_TERMS || (ranged && !text && !number) || (pattern && !text) || listed != (term.op == SuperLineOp::In)) {
+    invalid = true;
     return *this;
   }
+  term.set = set;
   terms[termCount++] = term;
   return *this;
 }
 
-SuperLineQuery& SuperLineQuery::where(const char* field, const char* value) {
+SuperLineQuery& SuperLineQuery::negate() {
+  if (!invalid) terms[termCount - 1].negated = true;
+  return *this;
+}
+
+SuperLineQuery& SuperLineQuery::orElse() {
+  if (termCount && terms[termCount - 1].set == set) set++;
+  return *this;
+}
+
+SuperLineQuery& SuperLineQuery::orderBy(const char* field, bool descending) {
+  if (orderCount == SUPERLINE_MAX_ORDER) invalid = true;
+  else order[orderCount++] = {field, descending};
+  return *this;
+}
+
+SuperLineQuery& SuperLineQuery::where(const char* field, SuperLineOp op, const char* value) {
   SuperLineTerm term;
   term.field = field;
   term.kind = SuperLineTerm::Kind::Text;
+  term.op = op;
   term.text = value;
   return add(term);
 }
 
-SuperLineQuery& SuperLineQuery::where(const char* field, long value) {
+SuperLineQuery& SuperLineQuery::where(const char* field, SuperLineOp op, long value) {
   SuperLineTerm term;
   term.field = field;
   term.kind = SuperLineTerm::Kind::Whole;
+  term.op = op;
   term.whole = value;
   return add(term);
 }
 
-SuperLineQuery& SuperLineQuery::where(const char* field, double value) {
+SuperLineQuery& SuperLineQuery::where(const char* field, SuperLineOp op, double value) {
   SuperLineTerm term;
   term.field = field;
   term.kind = SuperLineTerm::Kind::Real;
+  term.op = op;
   term.real = value;
   return add(term);
 }
 
-SuperLineQuery& SuperLineQuery::where(const char* field, bool value) {
+SuperLineQuery& SuperLineQuery::where(const char* field, SuperLineOp op, bool value) {
   SuperLineTerm term;
   term.field = field;
   term.kind = SuperLineTerm::Kind::Flag;
+  term.op = op;
   term.flag = value;
+  return add(term);
+}
+
+SuperLineQuery& SuperLineQuery::whereNull(const char* field) {
+  SuperLineTerm term;
+  term.field = field;
+  term.kind = SuperLineTerm::Kind::Null;
+  term.text = nullptr;
   return add(term);
 }
 
@@ -657,9 +818,53 @@ SuperLineQuery& SuperLineQuery::whereIn(const char* field, const char* const* va
   SuperLineTerm term;
   term.field = field;
   term.kind = SuperLineTerm::Kind::OneOf;
+  term.op = SuperLineOp::In;
   term.oneOf.texts = values;
   term.oneOf.count = count;
   return add(term);
+}
+
+bool SuperLineQuery::insert(JsonVariantConst row, SuperLineResultFn fn, uint32_t timeoutMs) {
+  SuperLineBatch batch(line);
+  return batch.insert(name, row, keyField) && batch.send(fn, timeoutMs);
+}
+
+bool SuperLineQuery::update(JsonVariantConst row, SuperLineResultFn fn, uint32_t timeoutMs) {
+  SuperLineBatch batch(line);
+  return batch.update(name, row, keyField) && batch.send(fn, timeoutMs);
+}
+
+bool SuperLineQuery::remove(const char* id, SuperLineResultFn fn, uint32_t timeoutMs) {
+  SuperLineBatch batch(line);
+  return batch.remove(name, id) && batch.send(fn, timeoutMs);
+}
+
+bool SuperLineBatch::add(const char* op, const char* collection, JsonVariantConst row, const char* key) {
+  const char* id = row[key];
+  if (!id) {
+    invalid = true;
+    return false;
+  }
+  JsonObject entry = ops.add<JsonObject>();
+  entry["op"] = op;
+  entry["n"] = collection;
+  entry["id"] = id;
+  entry["d"] = row;
+  return true;
+}
+
+bool SuperLineBatch::remove(const char* collection, const char* id) {
+  JsonObject entry = ops.add<JsonObject>();
+  entry["op"] = "delete";
+  entry["n"] = collection;
+  entry["id"] = id;
+  return true;
+}
+
+bool SuperLineBatch::send(SuperLineResultFn fn, uint32_t timeoutMs) {
+  if (invalid || ops.size() == 0 || ops.overflowed()) return false;
+  JsonVariantConst list = ops.as<JsonVariantConst>();
+  return line.enqueue("cbat", nullptr, "ops", &list, fn, timeoutMs);
 }
 
 bool SuperLineQuery::subscribe(SuperLineRowFn fn, SuperLineErrorFn onRefused) { return line.subscribeRows(*this, fn, onRefused); }
@@ -767,14 +972,14 @@ bool SuperLine::fail(uint32_t call, const char* code, const char* message) {
 }
 
 bool SuperLine::request(const char* method, SuperLineResultFn fn, uint32_t timeoutMs) {
-  return enqueue(method, nullptr, fn, timeoutMs);
+  return enqueue("req", method, "d", nullptr, fn, timeoutMs);
 }
 
 bool SuperLine::request(const char* method, JsonVariantConst input, SuperLineResultFn fn, uint32_t timeoutMs) {
-  return enqueue(method, &input, fn, timeoutMs);
+  return enqueue("req", method, "d", &input, fn, timeoutMs);
 }
 
-bool SuperLine::enqueue(const char* method, const JsonVariantConst* input, SuperLineResultFn fn, uint32_t timeoutMs) {
+bool SuperLine::enqueue(const char* type, const char* method, const char* inputKey, const JsonVariantConst* input, SuperLineResultFn fn, uint32_t timeoutMs) {
   Pending* slot = nullptr;
   for (Pending& request : pending) {
     if (!request.used) {
@@ -784,41 +989,55 @@ bool SuperLine::enqueue(const char* method, const JsonVariantConst* input, Super
   }
   if (!slot) return false;
 
-  // The frame is put together around the input, which is serialized once and never copied into a document.
-  // MessagePack: a map of three or four entries, each key a one-letter string.
+  // The frame is put together around the input, which is serialized once and never copied into a document:
+  // t, i, then m when there is a method, then the input under its key.
   bool packed = encodingName != nullptr;
-  const char* open = packed ? (input ? "\x84\xA1t\xA3req\xA1i" : "\x83\xA1t\xA3req\xA1i") : "{\"t\":\"req\",\"i\":";
-  const char* beforeName = packed ? "\xA1m" : ",\"m\":";
-  const char* beforeInput = packed ? "\xA1" "d" : ",\"d\":";
-  const char* close = packed ? "" : "}";
-  JsonDocument id;
-  id.set(nextId);
-  JsonDocument name;
-  name.set(method);
-  size_t idLength = measure(id.as<JsonVariantConst>());
-  size_t nameLength = measure(name.as<JsonVariantConst>());
-  size_t inputLength = input ? measure(*input) : 0;
-  size_t length = strlen(open) + idLength + strlen(beforeName) + nameLength + (input ? strlen(beforeInput) + inputLength : 0) + strlen(close);
+  JsonDocument head;
+  head.add(type);
+  head.add(nextId);
+  head.add(method);
+  head.add(inputKey);
+  const char* keys[] = {"t", "i", "m", inputKey};
+  bool present[] = {true, true, method != nullptr, input != nullptr};
+  uint8_t entries = 2 + present[2] + present[3];
+  auto build = [&](char* to, size_t room) {
+    size_t at = 0;
+    auto put = [&](char byte) {
+      if (to && at < room) to[at] = byte;
+      at++;
+    };
+    auto value = [&](JsonVariantConst v) {
+      size_t n = measure(v);
+      if (to && at + n <= room) write(v, to + at, n + 1);
+      at += n;
+    };
+    put(packed ? (char)(0x80 | entries) : '{');
+    bool first = true;
+    for (uint8_t i = 0; i < 4; i++) {
+      if (!present[i]) continue;
+      if (packed) {
+        put((char)(0xA0 | strlen(keys[i])));
+        for (const char* c = keys[i]; *c; c++) put(*c);
+      } else {
+        if (!first) put(',');
+        put('"');
+        for (const char* c = keys[i]; *c; c++) put(*c);
+        put('"');
+        put(':');
+      }
+      first = false;
+      value(i == 3 ? *input : head[i].as<JsonVariantConst>());
+    }
+    if (!packed) put('}');
+    return at;
+  };
+  size_t length = build(nullptr, 0);
 
   char* frame = nullptr;
   if (length <= SUPERLINE_MAX_OUTBOUND) {
     frame = (char*)malloc(length + 1);
     if (!frame) return false;
-    char* at = frame;
-    auto text = [&at](const char* piece) {
-      size_t n = strlen(piece);
-      memcpy(at, piece, n);
-      at += n;
-    };
-    text(open);
-    at += write(id.as<JsonVariantConst>(), at, idLength + 1);
-    text(beforeName);
-    at += write(name.as<JsonVariantConst>(), at, nameLength + 1);
-    if (input) {
-      text(beforeInput);
-      at += write(*input, at, inputLength + 1);
-    }
-    text(close);
+    build(frame, length);
   }
 
   slot->used = true;

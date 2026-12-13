@@ -99,6 +99,27 @@ TEST_CASE("events, topics and rows arrive over MessagePack") {
   CHECK(got[2] == "remove p1");
 }
 
+TEST_CASE("writes and a richer query work over MessagePack") {
+  Packed packed;
+  REQUIRE(packed.line.collection("notes").where("group", "packed").where("score", SuperLineOp::Gt, 2).orElse().where("group", "packed").whereNull("score").subscribe(row));
+  REQUIRE(gotReach(packed.line, 1));
+  CHECK(got[0] == "ready");
+  JsonDocument note;
+  note["id"] = "pn1";
+  note["group"] = "packed";
+  note["text"] = "hi";
+  note["score"] = 3;
+  note["tags"].to<JsonArray>();
+  REQUIRE(packed.line.collection("notes").insert(note.as<JsonVariantConst>(), answered));
+  REQUIRE(gotReach(packed.line, 3));
+  std::sort(got.begin() + 1, got.end());
+  CHECK(got[1] == "ok null");
+  CHECK(got[2] == "upsert pn1 {\"id\":\"pn1\",\"group\":\"packed\",\"text\":\"hi\",\"score\":3,\"tags\":[]}");
+  REQUIRE(packed.line.collection("notes").remove("pn1"));
+  REQUIRE(gotReach(packed.line, 4));
+  CHECK(got[3] == "remove pn1");
+}
+
 TEST_CASE("the keepalive and a reconnect work over MessagePack") {
   Packed packed;
   for (int i = 0; i < 3; i++) {

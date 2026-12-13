@@ -1,5 +1,6 @@
 #include "SuperLine.h"
 
+#include <new>
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
@@ -34,6 +35,64 @@ char* param(char* out, char separator, const char* name, const char* value) {
   out += n;
   *out++ = '=';
   return encode(out, value);
+}
+
+// What ArduinoJson parses from: first the bytes already taken from the message, then the socket. It
+// stops after `budget` bytes, which is how a frame or a row above the limit fails to parse.
+struct FrameReader {
+  SuperLineSocket& socket;
+  const char* replay;
+  size_t replayLeft;
+  size_t budget;
+
+  int read() {
+    char c;
+    return readBytes(&c, 1) == 1 ? (uint8_t)c : -1;
+  }
+
+  size_t readBytes(char* to, size_t length) {
+    if (length > budget) length = budget;
+    size_t at = 0;
+    for (; at < length && replayLeft; replayLeft--) to[at++] = *replay++;
+    if (at < length) at += socket.readBytes(to + at, length - at);
+    budget -= at;
+    return at;
+  }
+};
+
+// The start of a row snapshot as the server writes it: {"t":"res","i":N,"d":[ in JSON, the same map in
+// MessagePack. Returns how many bytes it takes, 0 for anything else. `count` is the number of rows in
+// MessagePack; JSON does not say.
+size_t snapshotStart(const char* data, size_t length, bool packed, uint32_t& id, uint32_t& count) {
+  const uint8_t* p = (const uint8_t*)data;
+  size_t at = 0;
+  auto literal = [&](const char* text) {
+    size_t n = strlen(text);
+    if (at + n > length || memcmp(p + at, text, n) != 0) return false;
+    at += n;
+    return true;
+  };
+  auto bigEndian = [&](size_t bytes, uint32_t& out) {
+    if (at + bytes > length) return false;
+    out = 0;
+    while (bytes--) out = (out << 8) | p[at++];
+    return true;
+  };
+  if (!packed) {
+    if (!literal("{\"t\":\"res\",\"i\":")) return 0;
+    size_t digits = at;
+    for (id = 0; at < length && p[at] >= '0' && p[at] <= '9' && at - digits < 10; at++) id = id * 10 + (p[at] - '0');
+    return at > digits && literal(",\"d\":[") ? at : 0;
+  }
+  if (!literal("\x83\xA1t\xA3res\xA1i") || at >= length) return 0;
+  uint8_t tag = p[at++];
+  if (tag < 0x80) id = tag;
+  else if (tag < 0xCC || tag > 0xCE || !bigEndian((size_t)1 << (tag - 0xCC), id)) return 0;
+  if (!literal("\xA1" "d") || at >= length) return 0;
+  tag = p[at++];
+  if ((tag & 0xF0) == 0x90) count = tag & 0x0F;
+  else if ((tag != 0xDC && tag != 0xDD) || !bigEndian(tag == 0xDC ? 2 : 4, count)) return 0;
+  return at;
 }
 
 JsonVariantConst fieldOf(JsonVariantConst row, const char* path) {
@@ -123,6 +182,7 @@ void SuperLine::dial() {
   size_t length = strlen(path) + 1;
   if (roleName) length += 6 + encodedLength(roleName);
   if (credential) length += 2 + strlen(credentialName) + encodedLength(credential);
+  if (encodingName) length += 10 + encodedLength(encodingName);
   char* target = (char*)malloc(length);
   if (!target) return retryLater();
 
@@ -133,7 +193,11 @@ void SuperLine::dial() {
     at = param(at, separator, "role", roleName);
     separator = '&';
   }
-  if (credential) at = param(at, separator, credentialName, credential);
+  if (credential) {
+    at = param(at, separator, credentialName, credential);
+    separator = '&';
+  }
+  if (encodingName) at = param(at, separator, "encoding", encodingName);
   *at = 0;
 
   bool reached = socket.connect(host, port, target);
@@ -172,7 +236,8 @@ void SuperLine::pump() {
       }
       return retryLater();
     }
-    if (event == SuperLineSocketEvent::Text) {
+    // A message of the other kind than the encoding's is not a frame.
+    if (event == (encodingName ? SuperLineSocketEvent::Binary : SuperLineSocketEvent::Text)) {
       heard = true;
       // Open only once the server has spoken: a refused credential is an accepted upgrade followed by a close.
       if (current != SuperLineState::Open) {
@@ -202,7 +267,7 @@ void SuperLine::pump() {
   }
 
   if (clock() - since >= SUPERLINE_KEEPALIVE_MS) {
-    if (!heard || !socket.send("{\"t\":\"ping\"}", 12)) {
+    if (!heard || !sendType("ping")) {
       socket.close();
       return retryLater();
     }
@@ -212,12 +277,22 @@ void SuperLine::pump() {
 }
 
 void SuperLine::handleFrame() {
+  // A row snapshot is recognized by its first bytes and handed over row by row, never held whole.
+  char prefix[32];
+  size_t have = socket.readBytes(prefix, sizeof prefix);
+  uint32_t snapshotId = 0, count = 0;
+  size_t start = snapshotStart(prefix, have, encodingName != nullptr, snapshotId, count);
+  for (RowSub& sub : rows) {
+    if (start && sub.name && sub.waiting && sub.id == snapshotId) return streamSnapshot(sub, prefix + start, have - start, count);
+  }
+
+  FrameReader reader{socket, prefix, have, SUPERLINE_MAX_INBOUND};
   JsonDocument frame;
-  if (deserializeJson(frame, socket.text(), socket.length())) return;
+  if (encodingName ? deserializeMsgPack(frame, reader) : deserializeJson(frame, reader)) return;
   const char* type = frame["t"];
   if (!type) return;
   if (strcmp(type, "ping") == 0) {
-    socket.send("{\"t\":\"pong\"}", 12);
+    sendType("pong");
     return;
   }
 
@@ -240,11 +315,9 @@ void SuperLine::handleFrame() {
     if (!sub->waiting) return deliverChange(*sub, frame);
     // The snapshot is not here yet: keep the change and deliver it after the snapshot.
     for (Raced& slot : raced) {
-      if (slot.text) continue;
-      slot.text = (char*)malloc(socket.length());
-      if (!slot.text) break;
-      memcpy(slot.text, socket.text(), socket.length());
-      slot.length = socket.length();
+      if (slot.change) continue;
+      slot.change = new (std::nothrow) JsonDocument(std::move(frame));
+      if (!slot.change) break;
       slot.s = sub->s;
       return;
     }
@@ -254,10 +327,12 @@ void SuperLine::handleFrame() {
   // The library answers no server requests; without this answer the server's call would wait for its timeout.
   if (strcmp(type, "sreq") == 0) {
     if (!frame["i"].is<uint32_t>()) return;
-    char reply[64];
-    int length = snprintf(reply, sizeof reply, "{\"t\":\"serr\",\"i\":%lu,\"code\":\"NOT_FOUND\",\"m\":\"No handler\"}",
-                          (unsigned long)frame["i"].as<uint32_t>());
-    socket.send(reply, (size_t)length);
+    JsonDocument reply;
+    reply["t"] = "serr";
+    reply["i"] = frame["i"].as<uint32_t>();
+    reply["code"] = "NOT_FOUND";
+    reply["m"] = "No handler";
+    sendFrame(reply);
     return;
   }
 
@@ -288,7 +363,16 @@ void SuperLine::handleFrame() {
   // Not a request's answer: a row subscription's or a topic's.
   for (RowSub& sub : rows) {
     if (!sub.name || !sub.waiting || sub.id != id) continue;
-    if (answer) return deliverSnapshot(sub, frame["d"]);
+    if (answer) {
+      // A snapshot that did not start the way the server writes it: taken from the parsed frame.
+      uint32_t s = sub.s;
+      sub.waiting = false;
+      for (JsonVariantConst item : frame["d"].as<JsonArrayConst>()) {
+        deliverRow(sub, item);
+        if (sub.s != s) return;
+      }
+      return finishSnapshot(sub);
+    }
     SuperLineError error;
     error.code = frame["code"] | "INTERNAL";
     error.message = frame["m"] | "";
@@ -317,17 +401,32 @@ uint32_t SuperLine::takeId() {
   return id;
 }
 
-bool SuperLine::sendJson(const JsonDocument& frame) {
-  size_t length = measureJson(frame);
-  char* text = (char*)malloc(length + 1);
-  if (!text) {
+size_t SuperLine::measure(JsonVariantConst value) const {
+  return encodingName ? measureMsgPack(value) : measureJson(value);
+}
+
+// `room` has one byte more than measure() said: JSON ends its output with a NUL.
+size_t SuperLine::write(JsonVariantConst value, char* to, size_t room) const {
+  return encodingName ? serializeMsgPack(value, to, room) : serializeJson(value, to, room);
+}
+
+bool SuperLine::sendFrame(const JsonDocument& frame) {
+  size_t length = measure(frame.as<JsonVariantConst>());
+  char* data = (char*)malloc(length + 1);
+  if (!data) {
     socket.close();  // out of memory: redial, which subscribes again
     return false;
   }
-  serializeJson(frame, text, length + 1);
-  bool sent = socket.send(text, length);
-  free(text);
+  write(frame.as<JsonVariantConst>(), data, length + 1);
+  bool sent = socket.send(data, length, encodingName != nullptr);
+  free(data);
   return sent;
+}
+
+bool SuperLine::sendType(const char* type) {
+  JsonDocument frame;
+  frame["t"] = type;
+  return sendFrame(frame);
 }
 
 void SuperLine::sendSub(Topic& topic) {
@@ -336,7 +435,7 @@ void SuperLine::sendSub(Topic& topic) {
   frame["t"] = "sub";
   frame["i"] = topic.id;
   frame["c"] = topic.name;
-  sendJson(frame);
+  sendFrame(frame);
 }
 
 SuperLine::RowSub* SuperLine::findRows(const char* name) {
@@ -363,7 +462,7 @@ void SuperLine::sendCsub(RowSub& sub) {
     for (uint8_t i = 0; i < sub.termCount; i++) writeTerm(args.add<JsonObject>(), sub.terms[i]);
   }
   if (sub.limit) query["limit"] = sub.limit;
-  sendJson(frame);
+  sendFrame(frame);
 }
 
 void SuperLine::sendCuns(const RowSub& sub) {
@@ -372,13 +471,13 @@ void SuperLine::sendCuns(const RowSub& sub) {
   frame["t"] = "cuns";
   frame["n"] = sub.name;
   frame["s"] = sub.s;
-  sendJson(frame);
+  sendFrame(frame);
 }
 
 void SuperLine::dropRaced(uint32_t s) {
   for (Raced& slot : raced) {
-    if (!slot.text || (s && slot.s != s)) continue;
-    free(slot.text);
+    if (!slot.change || (s && slot.s != s)) continue;
+    delete slot.change;
     slot = Raced();
   }
 }
@@ -435,30 +534,64 @@ void SuperLine::deliverChange(RowSub& sub, JsonVariantConst frame) {
   sub.fn(row);
 }
 
-void SuperLine::deliverSnapshot(RowSub& sub, JsonVariantConst data) {
-  // A callback may unsubscribe or subscribe again; the slot then holds another s and delivery stops.
+void SuperLine::deliverRow(RowSub& sub, JsonVariantConst item) {
+  SuperLineRow row;
+  row.event = SuperLineRowEvent::Snapshot;
+  row.id = item[sub.key];
+  row.data = item;
+  if (row.id && sub.fn) sub.fn(row);
+}
+
+// Reads the rows of a snapshot from the socket one at a time. `rest` is what was already taken from the
+// message after the start of the array. A callback may unsubscribe or subscribe again; the slot then
+// holds another s and delivery stops.
+void SuperLine::streamSnapshot(RowSub& sub, const char* rest, size_t restLength, uint32_t count) {
+  FrameReader reader{socket, rest, restLength, 0};
+  bool packed = encodingName != nullptr;
   uint32_t s = sub.s;
   sub.waiting = false;
-  for (JsonVariantConst item : data.as<JsonArrayConst>()) {
-    SuperLineRow row;
-    row.event = SuperLineRowEvent::Snapshot;
-    row.id = item[sub.key];
-    row.data = item;
-    if (row.id && sub.fn) sub.fn(row);
+  bool failed = !packed && restLength == 0;
+  bool more = packed ? count > 0 : !failed && rest[0] != ']';
+  for (uint32_t n = 0; more && !failed; n++) {
+    reader.budget = SUPERLINE_MAX_INBOUND;
+    JsonDocument row;
+    failed = packed ? (bool)deserializeMsgPack(row, reader) : (bool)deserializeJson(row, reader);
+    if (failed) break;
+    deliverRow(sub, row.as<JsonVariantConst>());
     if (sub.s != s) return;
+    if (packed) {
+      more = n + 1 < count;
+    } else {
+      reader.budget = 1;
+      int separator = reader.read();
+      more = separator == ',';
+      failed = !more && separator != ']';
+    }
   }
+  if (failed) {
+    if (!socket.open()) return;  // the connection dropped mid-snapshot: the next open subscribes again
+    sendCuns(sub);
+    SuperLineError error;
+    error.code = "BAD_RESPONSE";
+    error.message = "A row could not be read";
+    return refuseRows(sub, error);
+  }
+  finishSnapshot(sub);
+}
+
+void SuperLine::finishSnapshot(RowSub& sub) {
+  uint32_t s = sub.s;
   SuperLineRow ready;
   ready.event = SuperLineRowEvent::Ready;
   ready.id = nullptr;
   if (sub.fn) sub.fn(ready);
 
   for (Raced& slot : raced) {
-    if (!slot.text || slot.s != s) continue;
-    JsonDocument change;
-    bool parsed = !deserializeJson(change, slot.text, slot.length);
-    free(slot.text);
+    if (!slot.change || slot.s != s) continue;
+    JsonDocument* change = slot.change;
     slot = Raced();
-    if (parsed && sub.s == s) deliverChange(sub, change.as<JsonVariantConst>());
+    if (sub.s == s) deliverChange(sub, change->as<JsonVariantConst>());
+    delete change;
   }
 }
 
@@ -544,7 +677,7 @@ void SuperLine::unsubscribe(const char* name) {
   JsonDocument frame;
   frame["t"] = "unsub";
   frame["c"] = name;
-  sendJson(frame);
+  sendFrame(frame);
 }
 
 bool SuperLine::on(const char* name, SuperLineDataFn fn) {
@@ -582,29 +715,41 @@ bool SuperLine::enqueue(const char* method, const JsonVariantConst* input, Super
   }
   if (!slot) return false;
 
+  // The frame is put together around the input, which is serialized once and never copied into a document.
+  // MessagePack: a map of three or four entries, each key a one-letter string.
+  bool packed = encodingName != nullptr;
+  const char* open = packed ? (input ? "\x84\xA1t\xA3req\xA1i" : "\x83\xA1t\xA3req\xA1i") : "{\"t\":\"req\",\"i\":";
+  const char* beforeName = packed ? "\xA1m" : ",\"m\":";
+  const char* beforeInput = packed ? "\xA1" "d" : ",\"d\":";
+  const char* close = packed ? "" : "}";
+  JsonDocument id;
+  id.set(nextId);
   JsonDocument name;
   name.set(method);
-  char head[40];
-  size_t headLength = (size_t)snprintf(head, sizeof head, "{\"t\":\"req\",\"i\":%lu,\"m\":", (unsigned long)nextId);
-  size_t nameLength = measureJson(name);
-  size_t inputLength = input ? measureJson(*input) : 0;
-  size_t length = headLength + nameLength + (input ? 5 + inputLength : 0) + 1;
+  size_t idLength = measure(id.as<JsonVariantConst>());
+  size_t nameLength = measure(name.as<JsonVariantConst>());
+  size_t inputLength = input ? measure(*input) : 0;
+  size_t length = strlen(open) + idLength + strlen(beforeName) + nameLength + (input ? strlen(beforeInput) + inputLength : 0) + strlen(close);
 
   char* frame = nullptr;
   if (length <= SUPERLINE_MAX_OUTBOUND) {
     frame = (char*)malloc(length + 1);
     if (!frame) return false;
     char* at = frame;
-    memcpy(at, head, headLength);
-    at += headLength;
-    at += serializeJson(name, at, nameLength + 1);
+    auto text = [&at](const char* piece) {
+      size_t n = strlen(piece);
+      memcpy(at, piece, n);
+      at += n;
+    };
+    text(open);
+    at += write(id.as<JsonVariantConst>(), at, idLength + 1);
+    text(beforeName);
+    at += write(name.as<JsonVariantConst>(), at, nameLength + 1);
     if (input) {
-      memcpy(at, ",\"d\":", 5);
-      at += 5;
-      at += serializeJson(*input, at, inputLength + 1);
+      text(beforeInput);
+      at += write(*input, at, inputLength + 1);
     }
-    *at++ = '}';
-    *at = 0;
+    text(close);
   }
 
   slot->used = true;
@@ -623,7 +768,7 @@ bool SuperLine::enqueue(const char* method, const JsonVariantConst* input, Super
 }
 
 void SuperLine::send(Pending& request) {
-  socket.send(request.frame, request.length);
+  socket.send(request.frame, request.length, encodingName != nullptr);
   free(request.frame);
   request.frame = nullptr;
   request.sent = true;

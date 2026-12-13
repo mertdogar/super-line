@@ -11,32 +11,40 @@
 
 #define SUPERLINE_HANDSHAKE_MS 10000UL
 
+// How long a message that has started may bring no byte before the connection counts as dropped.
+#ifndef SUPERLINE_STALL_MS
+#define SUPERLINE_STALL_MS 5000UL
+#endif
+
 typedef unsigned long (*SuperLineClock)();
 
 enum class SuperLineSocketEvent : uint8_t {
   None,
   Open,    // the upgrade was accepted
-  Text,    // a whole text message is in text()
+  Text,    // a text message has started; read() and readBytes() hand out its payload
+  Binary,  // the same for a binary message
   Closed   // the connection ended; see closeCode()
 };
 
 class SuperLineSocket {
  public:
   explicit SuperLineSocket(Client& client, SuperLineClock clock = millis);
-  ~SuperLineSocket();
 
   // Blocks for as long as the Client's own connect() does, then sends the upgrade request.
   // target is the path with its query. False when the Client could not connect.
   bool connect(const char* host, uint16_t port, const char* target);
 
-  // Never blocks. Returns at most one event; call again for the next.
+  // Returns at most one event; call again for the next. Blocks only to pass over what the caller
+  // left unread of the last message.
   SuperLineSocketEvent poll();
 
-  // The message of the last Text event, NUL-terminated. Valid until the next poll().
-  const char* text() const { return message; }
-  size_t length() const { return messageLength; }
+  // The payload of the message the last Text or Binary event announced. Both block until the bytes
+  // arrive, for SUPERLINE_STALL_MS without a byte at most, after which the connection is dropped.
+  // read() returns -1, and readBytes() fewer bytes than asked, at the end of the message.
+  int read();
+  size_t readBytes(char* to, size_t length);
 
-  bool send(const char* text, size_t length);
+  bool send(const char* data, size_t length, bool binary = false);
   void close();
 
   bool open() const { return phase == Phase::Open; }
@@ -49,12 +57,16 @@ class SuperLineSocket {
  private:
   enum class Phase : uint8_t { Closed, Handshake, Open };
 
+  SuperLineSocketEvent step();
   SuperLineSocketEvent readHandshake();
   SuperLineSocketEvent readFrames();
   SuperLineSocketEvent end(uint16_t closeCode);
   bool beginFrame();
+  bool handleControl();
+  bool nextFragment();
+  size_t some(uint8_t* to, size_t most);
+  bool fill(uint8_t* to, size_t length);
   bool sendFrame(uint8_t opcode, const uint8_t* payload, size_t length);
-  void release();
 
   Client& client;
   SuperLineClock clock;
@@ -78,9 +90,7 @@ class SuperLineSocket {
   uint8_t control[125];
   uint8_t controlLength = 0;
 
-  char* message = nullptr;
-  size_t messageLength = 0;
-  bool inMessage = false;
-  bool skipping = false;
-  bool delivered = false;
+  bool inMessage = false;      // a message has started and is not read to its end
+  bool binaryMessage = false;
+  bool ended = false;          // the connection ended and poll() has not said so yet
 };

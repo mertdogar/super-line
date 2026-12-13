@@ -158,8 +158,9 @@ void loop() {
 
 - **Everything happens in `line.loop()`.** The library starts no task and no timer, and every callback
   runs from that call. Keep your own `loop()` free of long `delay()` calls.
-- **One call blocks:** the `Client`'s own `connect()`, for DNS, TCP and the TLS handshake.
-  `net.setTimeout(10000)` bounds it.
+- **Two things block.** The `Client`'s own `connect()` blocks for DNS, TCP and the TLS handshake;
+  `net.setTimeout(10000)` bounds it. And once a frame has started to arrive, `line.loop()` reads it to its
+  end, usually within a few milliseconds. A frame that stops arriving for 5 seconds drops the connection.
 - **Strings are kept by pointer.** The role, the key, the host, the path and every method, topic and event
   name must outlive the `SuperLine` object. String literals do.
 - **`begin(host, port, path)` takes no URL.** `path` defaults to `/`; pass the path your WebSocket
@@ -223,8 +224,8 @@ line.collection("readings").where("room", "lab").limit(20).subscribe(onRow);
 ```
 
 The callback gets the snapshot row by row, then `Ready`, then an `Upsert` or a `Remove` for every live
-change. `where` takes equality terms only, and `limit` bounds the snapshot only. The whole snapshot is one
-frame, so keep it under the inbound limit with `limit`. After a reconnect the snapshot arrives again.
+change. `where` takes equality terms only, and `limit` bounds the snapshot only. The snapshot is read one
+row at a time, so its size isn't limited; `limit` keeps it short. After a reconnect the snapshot arrives again.
 
 On the server, the collection needs a [`read` policy](/collections/policies), or the subscription is
 refused with `FORBIDDEN`. The board can't write rows: give it a request that writes for it.
@@ -294,6 +295,11 @@ These figures were measured on an ESP32-WROOM-32 with 4 MB of flash and no PSRAM
 | An open `wss://` connection | About 37 KB of heap, and about 55 KB at the peak of the TLS handshake. |
 | A small sketch over `ws://` | 74% of the default 1.31 MB app partition. |
 | A small sketch over `wss://` | 86% of the default 1.31 MB app partition. |
+
+`line.msgpack()`, called before `begin`, switches the connection to MessagePack, for a server that lists a
+MessagePack serializer named `msgpack` in its `serializers` option. It makes frames 15% to 45% smaller on
+the wire. Frames are parsed as they are read and never held whole, so the heap in use is the parsed
+ArduinoJson document, which is the same size in both encodings.
 
 A sketch that links a display driver beside TLS can outgrow the default partition. Choose a larger app
 partition for it.

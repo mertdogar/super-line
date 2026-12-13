@@ -6,6 +6,7 @@
     "start": "tsx server.ts"
   },
   "dependencies": {
+    "@msgpack/msgpack": "^3.1.3",
     "@super-line/collections-memory": "workspace:*",
     "@super-line/core": "workspace:*",
     "@super-line/plugin-auth": "workspace:*",

@@ -12,6 +12,9 @@
 #define SUPERLINE_KEEPALIVE_MS 25000UL
 #endif
 
+// SUPERLINE_MAX_INBOUND (SuperLineSocket.h) is the largest frame the library reads, and the largest row
+// of a snapshot. A larger one is passed over and the connection is kept.
+
 // The largest frame the library sends. A request above it fails with BAD_REQUEST and is never sent.
 #ifndef SUPERLINE_MAX_OUTBOUND
 #define SUPERLINE_MAX_OUTBOUND 16384
@@ -120,7 +123,7 @@ class SuperLineQuery {
   // row, then Ready, then every live change; after a reconnect the snapshot comes again. Returns
   // false when the table is full or there are too many terms. onRefused is called when the server
   // refuses the collection or does not answer in 30 s; the collection is then no longer subscribed.
-  // The whole snapshot is one frame, so it must fit in SUPERLINE_MAX_INBOUND: use limit().
+  // The snapshot is read row by row, so it may be of any size; one row must fit in SUPERLINE_MAX_INBOUND.
   bool subscribe(SuperLineRowFn fn, SuperLineErrorFn onRefused = nullptr);
   void unsubscribe();
 
@@ -149,9 +152,15 @@ class SuperLine {
   void apiKey(const char* key) { credentialName = "apiKey"; credential = key; }
   void token(const char* token) { credentialName = "token"; credential = token; }
 
+  // Speak MessagePack instead of JSON. Call before begin(). The server must list a MessagePack
+  // serializer under this name in its `serializers` option; the sketch's code does not change.
+  void msgpack(const char* name = "msgpack") { encodingName = name; }
+
   void begin(const char* host, uint16_t port, const char* path = "/");
   void end();
-  void loop();  // call every pass of loop(); everything happens in here
+  // Call every pass of loop(); everything happens in here. It returns at once when nothing has arrived.
+  // A frame that has started is read to its end here, for as long as its bytes take to arrive.
+  void loop();
 
   SuperLineState state() const { return current; }
   bool connected() const { return current == SuperLineState::Open; }
@@ -232,8 +241,7 @@ class SuperLine {
 
   // A change that arrived before its subscription's snapshot.
   struct Raced {
-    char* text = nullptr;
-    size_t length = 0;
+    JsonDocument* change = nullptr;
     uint32_t s = 0;
   };
 
@@ -243,13 +251,18 @@ class SuperLine {
   void sendCsub(RowSub& sub);
   void sendCuns(const RowSub& sub);
   void deliverChange(RowSub& sub, JsonVariantConst frame);
-  void deliverSnapshot(RowSub& sub, JsonVariantConst rows);
+  void streamSnapshot(RowSub& sub, const char* rest, size_t restLength, uint32_t count);
+  void deliverRow(RowSub& sub, JsonVariantConst row);
+  void finishSnapshot(RowSub& sub);
   void refuseRows(RowSub& sub, const SuperLineError& error);
   void dropRaced(uint32_t s);
   void forgetRows();
 
   uint32_t takeId();
-  bool sendJson(const JsonDocument& frame);
+  bool sendFrame(const JsonDocument& frame);
+  bool sendType(const char* type);
+  size_t measure(JsonVariantConst value) const;
+  size_t write(JsonVariantConst value, char* to, size_t room) const;
   void sendSub(Topic& topic);
   Topic* findTopic(const char* name);
   Event* findEvent(const char* name);
@@ -265,6 +278,7 @@ class SuperLine {
   const char* roleName = nullptr;
   const char* credentialName = nullptr;
   const char* credential = nullptr;
+  const char* encodingName = nullptr;  // set: frames are MessagePack in binary messages
 
   bool dialing = false;      // a socket exists; false while waiting before the next dial
   uint8_t attempt = 0;

@@ -17,7 +17,14 @@ static Event next(SuperLineSocket& socket, unsigned long waitMs = 3000) {
   return Event::None;
 }
 
-static bool has(SuperLineSocket& socket, const char* part) { return strstr(socket.text(), part) != nullptr; }
+static std::string body(SuperLineSocket& socket) {
+  std::string out;
+  char piece[100];
+  for (size_t got; (got = socket.readBytes(piece, sizeof piece)) > 0;) out.append(piece, got);
+  return out;
+}
+
+static bool has(SuperLineSocket& socket, const char* part) { return body(socket).find(part) != std::string::npos; }
 
 static bool send(SuperLineSocket& socket, const std::string& text) { return socket.send(text.c_str(), text.size()); }
 
@@ -32,7 +39,7 @@ TEST_CASE("the upgrade is accepted and the server's first frame arrives") {
   CHECK(socket.open());
   REQUIRE(next(socket) == Event::Text);
   CHECK(has(socket, "\"t\":\"env\""));
-  CHECK(socket.length() == strlen(socket.text()));
+  CHECK(socket.read() == -1);
 }
 
 TEST_CASE("a text frame sent is answered") {
@@ -44,9 +51,7 @@ TEST_CASE("a text frame sent is answered") {
 
   REQUIRE(send(socket, "{\"t\":\"req\",\"i\":1,\"m\":\"echo\",\"d\":{\"hello\":\"board\"}}"));
   REQUIRE(next(socket) == Event::Text);
-  CHECK(has(socket, "\"t\":\"res\""));
-  CHECK(has(socket, "\"i\":1"));
-  CHECK(has(socket, "\"hello\":\"board\""));
+  CHECK(body(socket) == "{\"t\":\"res\",\"i\":1,\"d\":{\"hello\":\"board\"}}");
 
   REQUIRE(send(socket, "{\"t\":\"req\",\"i\":2,\"m\":\"me\"}"));
   REQUIRE(next(socket) == Event::Text);
@@ -63,14 +68,15 @@ TEST_CASE("frames of every length form go out and come in") {
     std::string text(size, 'a');
     REQUIRE(send(socket, text));
     REQUIRE(next(socket) == Event::Text);
-    CHECK(socket.length() == size);
-    CHECK(text == socket.text());
+    CHECK(text == body(socket));
   }
 
   REQUIRE(send(socket, std::string(70000, 'b')));
   REQUIRE(send(socket, "still framed"));
   REQUIRE(next(socket) == Event::Text);
-  CHECK(std::string("still framed") == socket.text());
+  CHECK(body(socket).size() == 70000);
+  REQUIRE(next(socket) == Event::Text);
+  CHECK(body(socket) == "still framed");
 }
 
 TEST_CASE("a refused credential shows as close code 4401") {
@@ -84,24 +90,34 @@ TEST_CASE("a refused credential shows as close code 4401") {
   CHECK_FALSE(client.connected());
 }
 
-TEST_CASE("an inbound message above the limit is skipped and the connection is kept") {
+TEST_CASE("a message left unread, or read in part, is passed over by the next poll") {
   SocketClient client;
   SuperLineSocket socket(client);
-  REQUIRE(socket.connect("127.0.0.1", serverPort(), "/?role=guest"));
+  REQUIRE(socket.connect("127.0.0.1", peerPort(), "/echo"));
+  REQUIRE(next(socket) == Event::Open);
+  REQUIRE(send(socket, std::string(30000, 'a')));
+  REQUIRE(send(socket, "second"));
+  REQUIRE(send(socket, "third"));
+  REQUIRE(next(socket) == Event::Text);
+  REQUIRE(next(socket) == Event::Text);
+  CHECK(socket.read() == 's');
+  REQUIRE(next(socket) == Event::Text);
+  CHECK(body(socket) == "third");
+}
+
+TEST_CASE("a message that stops arriving drops the connection") {
+  SocketClient client;
+  SuperLineSocket socket(client);
+  REQUIRE(socket.connect("127.0.0.1", peerPort(), "/stall"));
   REQUIRE(next(socket) == Event::Open);
   REQUIRE(next(socket) == Event::Text);
-
-  REQUIRE(send(socket, "{\"t\":\"req\",\"i\":1,\"m\":\"blob\",\"d\":{\"bytes\":20000}}"));
-  REQUIRE(send(socket, "{\"t\":\"req\",\"i\":2,\"m\":\"echo\",\"d\":\"after\"}"));
-  REQUIRE(next(socket) == Event::Text);
-  CHECK(has(socket, "\"i\":2"));
-  CHECK(socket.open());
-
-  REQUIRE(send(socket, "{\"t\":\"req\",\"i\":3,\"m\":\"blob\",\"d\":{\"bytes\":16000}}"));
-  REQUIRE(next(socket) == Event::Text);
-  CHECK(has(socket, "\"i\":3"));
-  CHECK(socket.length() > 16000);
-  CHECK(socket.length() <= SUPERLINE_MAX_INBOUND);
+  unsigned long start = millis();
+  CHECK(body(socket) == "{");
+  CHECK(millis() - start >= SUPERLINE_STALL_MS);
+  CHECK_FALSE(socket.open());
+  CHECK(socket.poll() == Event::Closed);
+  CHECK(socket.closeCode() == 1006);
+  CHECK(socket.poll() == Event::None);
 }
 
 TEST_CASE("continuation frames are joined and a ping between them is answered") {
@@ -110,18 +126,20 @@ TEST_CASE("continuation frames are joined and a ping between them is answered") 
   REQUIRE(socket.connect("127.0.0.1", peerPort(), "/fragments"));
   REQUIRE(next(socket) == Event::Open);
   REQUIRE(next(socket) == Event::Text);
-  CHECK(std::string("one two three") == socket.text());
+  CHECK(body(socket) == "one two three");
   REQUIRE(next(socket) == Event::Text);
-  CHECK(std::string("pong:between") == socket.text());
+  CHECK(body(socket) == "pong:between");
 }
 
-TEST_CASE("a binary message is skipped") {
+TEST_CASE("a binary message is delivered as Binary") {
   SocketClient client;
   SuperLineSocket socket(client);
   REQUIRE(socket.connect("127.0.0.1", peerPort(), "/binary"));
   REQUIRE(next(socket) == Event::Open);
+  REQUIRE(next(socket) == Event::Binary);
+  CHECK(body(socket) == std::string("\x01\x02\x03"));
   REQUIRE(next(socket) == Event::Text);
-  CHECK(std::string("after") == socket.text());
+  CHECK(body(socket) == "after");
 }
 
 TEST_CASE("a close without a code reads as 1005, a dropped connection as 1006") {

@@ -126,7 +126,7 @@ Written in the library, over `Client&` (RFC 6455, client side only):
   `Sec-WebSocket-Accept` are checked. The handshake is read without blocking and abandoned after 10 s.
 - Outgoing frames are masked text frames, never fragmented.
 - Incoming: text frames, continuation frames reassembled, ping answered, close read for its code.
-  Binary frames are skipped.
+  Binary frames are skipped (As built: delivered, for MessagePack).
 - Reads and writes use only `available()`, `read()`, `write()`, `connected()` and `stop()`.
 
 `connect(host, port)` blocks for DNS, TCP and, on a secure client, the TLS handshake. The library
@@ -245,7 +245,7 @@ build differs from the plan above, this section is right.
 - **Test server**: no-input requests take `z.void()` (a request with no input sends no `d`, which
   `z.null()` refuses). It prints `READY <port> <apiKey> <peerPort>`; the peer port is a bare WebSocket
   peer that misbehaves, one behaviour per path. The `device` role has `me` and `report`.
-- **Tests**: `pnpm test:arduino` runs 60 host cases in six suites, then builds `Basic` and `Rows` for ESP32 and
+- **Tests**: `pnpm test:arduino` runs 68 host cases in seven suites, then builds `Basic` and `Rows` for ESP32 and
   ESP8266 and `ApiKey` and `EPaper` for ESP32 (`-f <suite>` runs one suite and skips the builds). `native` needs
   `lib_compat_mode = off`. `python3 arduino/scripts/device_check.py [ws|wss]` passes both runs on the board.
 - **Examples** take their settings from macros with placeholder defaults, which
@@ -268,6 +268,29 @@ build differs from the plan above, this section is right.
   as for topics. Test server: collection `readings` (`id`, `room`, `value`), read by anyone, written by
   the `setReading` and `removeReading` requests; peer paths `/line/rows` and `/line/flood`. Example
   `Rows` ran on the board: 74.5% of the app partition, 232 KB free heap when open.
+- **MessagePack** (after the plan, for the server's `serializers` option): `line.msgpack(name = "msgpack")`
+  adds `encoding=<name>` to the dial and speaks MessagePack in binary messages through ArduinoJson's
+  `serializeMsgPack` / `deserializeMsgPack`. The socket delivers binary messages as a `Binary` event and
+  sends either kind; a message of the other kind than the encoding's is not a frame. A request frame is
+  still put together around the input without copying it. An unlisted name never opens (the server
+  refuses the upgrade) and the library retries. Test server: `serializers: { msgpack }` with
+  `@msgpack/msgpack`. Suite `test_msgpack`, 6 cases, one of which compares bytes with JSON. Measured:
+  wire bytes down 16% to 47%; with the frame buffered whole (before the next entry) heap in use was the
+  same in both (100-row snapshot 10.4 KB; an 8000-byte string answer 16.2 KB against 16.8 KB).
+- **Frames are parsed from the socket** (after the plan; the user chose blocking over buffering). The
+  socket's `Text` / `Binary` event now means a message has started; `read()` / `readBytes()` hand out its
+  payload and block until it arrives, joining continuation frames and answering control frames in
+  between. No byte for `SUPERLINE_STALL_MS` (5 s, real `millis()`, not the injected clock) drops the
+  connection with 1006. The next `poll()` passes over whatever was left unread. `SuperLine` reads 32
+  bytes; if they are the start of a row snapshot as the server writes it (`{"t":"res","i":N,"d":[` or
+  the same MessagePack map) for a waiting subscription, rows are parsed and delivered one at a time;
+  anything else is parsed whole through a reader capped at `SUPERLINE_MAX_INBOUND`, which is how an
+  oversized frame is still passed over. A row above the cap refuses the subscription with
+  `BAD_RESPONSE`. Early changes are kept as parsed documents. Measured on the board: 100-row snapshot
+  4.2 KB (JSON) and 2.9 KB (MessagePack), down from 10.4 KB; 8000-byte answer 7.0 KB and 7.4 KB, down
+  from 16.2 KB and 16.8 KB; those figures include bytes waiting in the network stack. Host: a 700-row
+  snapshot above the cap arrives in both encodings; a stalled message drops the connection. Not
+  covered: a row above the cap, a stall under TLS, how long a large frame blocks on a slow link.
 - **Measured on the board**: Wi-Fi about 53 KB of heap; an open `ws://` connection about 2.4 KB; an open
   `wss://` connection about 37 KB, about 55 KB at the handshake peak; largest free block 110,580 B
   throughout. `Basic` is 74% of the default 1.31 MB app partition over `ws://` and 86% over `wss://`.

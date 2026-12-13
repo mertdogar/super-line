@@ -89,20 +89,10 @@ size_t put(Client& client, const char* text) { return client.write((const uint8_
 
 SuperLineSocket::SuperLineSocket(Client& client, SuperLineClock clock) : client(client), clock(clock) {}
 
-SuperLineSocket::~SuperLineSocket() { release(); }
-
-void SuperLineSocket::release() {
-  free(message);
-  message = nullptr;
-  messageLength = 0;
-  inMessage = false;
-  skipping = false;
-  delivered = false;
-}
-
 bool SuperLineSocket::connect(const char* host, uint16_t port, const char* target) {
   client.stop();
-  release();
+  inMessage = false;
+  ended = false;
   phase = Phase::Closed;
   code = 0;
   status = 0;
@@ -147,14 +137,26 @@ bool SuperLineSocket::connect(const char* host, uint16_t port, const char* targe
 
 SuperLineSocketEvent SuperLineSocket::end(uint16_t closeCode) {
   client.stop();
-  release();
+  inMessage = false;
+  ended = true;
   phase = Phase::Closed;
   code = closeCode;
   return SuperLineSocketEvent::Closed;
 }
 
+// An end that happened inside read() or while passing over an unread message is reported here.
 SuperLineSocketEvent SuperLineSocket::poll() {
-  if (delivered) release();
+  SuperLineSocketEvent event = step();
+  if (!ended) return event;
+  ended = false;
+  return SuperLineSocketEvent::Closed;
+}
+
+SuperLineSocketEvent SuperLineSocket::step() {
+  while (inMessage) {
+    char unread[64];
+    readBytes(unread, sizeof unread);
+  }
   if (phase == Phase::Handshake) return readHandshake();
   if (phase == Phase::Open) return readFrames();
   return SuperLineSocketEvent::None;
@@ -188,9 +190,10 @@ SuperLineSocketEvent SuperLineSocket::readHandshake() {
   return SuperLineSocketEvent::None;
 }
 
+// Reads the frame header in head[]. False on a protocol error.
 bool SuperLineSocket::beginFrame() {
   opcode = head[0] & 0x0F;
-  fin = head[0] & 0x80;
+  bool final = head[0] & 0x80;
   uint8_t short7 = head[1] & 0x7F;
   uint64_t length = short7;
   if (short7 == 126) length = ((uint16_t)head[2] << 8) | head[3];
@@ -201,47 +204,49 @@ bool SuperLineSocket::beginFrame() {
   if (head[1] & 0x80) return false;
   if (length > 0x7FFFFFFF) return false;
   remaining = (size_t)length;
-  inPayload = true;
 
   if (opcode >= 8) {
     controlLength = 0;
-    return fin && remaining <= sizeof control;
+    return final && remaining <= sizeof control;
   }
+  fin = final;
   if (opcode == 1 || opcode == 2) {
     if (inMessage) return false;
     inMessage = true;
-    skipping = opcode == 2;
-    messageLength = 0;
-  } else if (opcode != 0 || !inMessage) {
+    binaryMessage = opcode == 2;
+    return true;
+  }
+  return opcode == 0 && inMessage;
+}
+
+// Acts on the control frame in control[]. False when it ended the connection.
+bool SuperLineSocket::handleControl() {
+  if (opcode == 8) {
+    uint16_t closeCode = controlLength >= 2 ? (uint16_t)((control[0] << 8) | control[1]) : 1005;
+    sendFrame(8, control, controlLength >= 2 ? 2 : 0);
+    end(closeCode);
     return false;
   }
-  if (skipping) return true;
-  char* grown = messageLength + remaining <= SUPERLINE_MAX_INBOUND ? (char*)realloc(message, messageLength + remaining + 1) : nullptr;
-  if (grown) {
-    message = grown;
-  } else {
-    free(message);
-    message = nullptr;
-    skipping = true;
+  if (opcode == 9 && !sendFrame(10, control, controlLength)) {
+    end(1006);
+    return false;
   }
   return true;
 }
 
+// Between messages nothing blocks: a header and a control frame are taken as their bytes arrive.
 SuperLineSocketEvent SuperLineSocket::readFrames() {
   for (;;) {
-    if (!inPayload && headLength >= 2) {
+    if (!inPayload) {
       uint8_t short7 = head[1] & 0x7F;
-      if (headLength == 2 + (short7 == 126 ? 2 : short7 == 127 ? 8 : 0)) {
+      if (headLength >= 2 && headLength == 2 + (short7 == 126 ? 2 : short7 == 127 ? 8 : 0)) {
         headLength = 0;
         if (!beginFrame()) return end(1002);
+        if (opcode < 8) return binaryMessage ? SuperLineSocketEvent::Binary : SuperLineSocketEvent::Text;
+        inPayload = true;
         continue;
       }
-    }
-
-    int available = client.available();
-    if (available <= 0 && (!inPayload || remaining > 0)) return client.connected() ? SuperLineSocketEvent::None : end(1006);
-
-    if (!inPayload) {
+      if (client.available() <= 0) return client.connected() ? SuperLineSocketEvent::None : end(1006);
       int c = client.read();
       if (c < 0) return SuperLineSocketEvent::None;
       head[headLength++] = (uint8_t)c;
@@ -249,41 +254,89 @@ SuperLineSocketEvent SuperLineSocket::readFrames() {
     }
 
     if (remaining > 0) {
-      uint8_t discard[64];
-      uint8_t* to = opcode >= 8 ? control + controlLength : skipping ? discard : (uint8_t*)message + messageLength;
-      size_t most = skipping && opcode < 8 ? sizeof discard : remaining;
-      if (most > remaining) most = remaining;
-      if (most > (size_t)available) most = (size_t)available;
-      int got = client.read(to, most);
+      int available = client.available();
+      if (available <= 0) return client.connected() ? SuperLineSocketEvent::None : end(1006);
+      size_t most = remaining < (size_t)available ? remaining : (size_t)available;
+      int got = client.read(control + controlLength, most);
       if (got <= 0) return SuperLineSocketEvent::None;
       remaining -= (size_t)got;
-      if (opcode >= 8) controlLength = (uint8_t)(controlLength + got);
-      else if (!skipping) messageLength += (size_t)got;
+      controlLength = (uint8_t)(controlLength + got);
       if (remaining > 0) continue;
     }
-
     inPayload = false;
-    if (opcode == 8) {
-      uint16_t closeCode = controlLength >= 2 ? (uint16_t)((control[0] << 8) | control[1]) : 1005;
-      sendFrame(8, control, controlLength >= 2 ? 2 : 0);
-      return end(closeCode);
-    }
-    if (opcode == 9) {
-      if (!sendFrame(10, control, controlLength)) return end(1006);
-      continue;
-    }
-    if (opcode == 10 || !fin) continue;
-    inMessage = false;
-    if (skipping) {
-      skipping = false;
-      continue;
-    }
-    if (!message) message = (char*)malloc(1);
-    if (!message) continue;
-    message[messageLength] = 0;
-    delivered = true;
-    return SuperLineSocketEvent::Text;
+    if (!handleControl()) return SuperLineSocketEvent::Closed;
   }
+}
+
+// Blocks until at least one byte is here, then reads up to `most`; a null `to` discards. 0 when the connection ended.
+size_t SuperLineSocket::some(uint8_t* to, size_t most) {
+  unsigned long waited = millis();
+  for (;;) {
+    int available = client.available();
+    if (available > 0) {
+      uint8_t discard[64];
+      if (!to && most > sizeof discard) most = sizeof discard;
+      if (most > (size_t)available) most = (size_t)available;
+      int got = client.read(to ? to : discard, most);
+      if (got > 0) return (size_t)got;
+    }
+    if (!client.connected() || millis() - waited >= SUPERLINE_STALL_MS) {
+      end(1006);
+      return 0;
+    }
+    delay(1);
+  }
+}
+
+bool SuperLineSocket::fill(uint8_t* to, size_t length) {
+  for (size_t at = 0; at < length;) {
+    size_t got = some(to + at, length - at);
+    if (!got) return false;
+    at += got;
+  }
+  return true;
+}
+
+// Inside a message: reads on to its next data frame, answering the control frames in between.
+bool SuperLineSocket::nextFragment() {
+  for (;;) {
+    if (!fill(head, 2)) return false;
+    uint8_t short7 = head[1] & 0x7F;
+    size_t more = short7 == 126 ? 2 : short7 == 127 ? 8 : 0;
+    if (more && !fill(head + 2, more)) return false;
+    if (!beginFrame() || opcode == 1 || opcode == 2) {
+      end(1002);
+      return false;
+    }
+    if (opcode == 0) return true;
+    if (remaining && !fill(control, remaining)) return false;
+    controlLength = (uint8_t)remaining;
+    remaining = 0;
+    if (!handleControl()) return false;
+  }
+}
+
+int SuperLineSocket::read() {
+  char c;
+  return readBytes(&c, 1) == 1 ? (uint8_t)c : -1;
+}
+
+size_t SuperLineSocket::readBytes(char* to, size_t length) {
+  size_t at = 0;
+  while (at < length && inMessage) {
+    if (remaining == 0) {
+      if (fin) inMessage = false;
+      else nextFragment();
+      continue;
+    }
+    size_t most = length - at < remaining ? length - at : remaining;
+    size_t got = some((uint8_t*)to + at, most);
+    if (!got) break;
+    at += got;
+    remaining -= got;
+  }
+  if (inMessage && remaining == 0 && fin) inMessage = false;
+  return at;
 }
 
 bool SuperLineSocket::sendFrame(uint8_t frameOpcode, const uint8_t* payload, size_t length) {
@@ -318,9 +371,9 @@ bool SuperLineSocket::sendFrame(uint8_t frameOpcode, const uint8_t* payload, siz
   return true;
 }
 
-bool SuperLineSocket::send(const char* text, size_t length) {
+bool SuperLineSocket::send(const char* data, size_t length, bool binary) {
   if (phase != Phase::Open) return false;
-  if (sendFrame(1, (const uint8_t*)text, length)) return true;
+  if (sendFrame(binary ? 2 : 1, (const uint8_t*)data, length)) return true;
   end(1006);
   return false;
 }
@@ -331,4 +384,5 @@ void SuperLineSocket::close() {
     sendFrame(8, normal, 2);
   }
   if (phase != Phase::Closed) end(1000);
+  ended = false;
 }

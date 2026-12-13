@@ -4,8 +4,9 @@
 
 import { createServer } from 'node:http'
 import { WebSocketServer } from 'ws'
+import { decode, encode } from '@msgpack/msgpack'
 import * as z from 'zod'
-import { defineContract } from '@super-line/core'
+import { defineContract, type Serializer } from '@super-line/core'
 import { createSuperLineServer } from '@super-line/server'
 import { webSocketServerTransport } from '@super-line/transport-websocket'
 import { memoryCollections } from '@super-line/collections-memory'
@@ -46,6 +47,12 @@ const contract = defineContract({
   plugins: [authContract()],
 })
 
+// A connection that dials with `?encoding=msgpack` speaks MessagePack; every other one speaks JSON.
+const msgpack: Serializer = {
+  encode: (value) => encode(value, { ignoreUndefined: true }),
+  decode: (data) => decode(typeof data === 'string' ? new TextEncoder().encode(data) : data),
+}
+
 const collections = memoryCollections()
 const authKit = auth({ contract, collections, defaultRoles: ['device'], rejectUnauthenticated: true })
 
@@ -66,6 +73,7 @@ const srv = createSuperLineServer(contract, {
   authenticate: authKit.authenticate,
   identify: authKit.identify,
   plugins: [authKit.plugin],
+  serializers: { msgpack },
   // Anyone reads `readings`; only the `setReading` and `removeReading` requests write it.
   policies: { readings: { read: () => undefined } },
 })
@@ -172,6 +180,8 @@ peer.on('upgrade', (req, socket, head) => {
         ws.send(JSON.stringify({ t: 'cchg', n: 'other', k: 'delete', id: 'x' }))
         ws.send(JSON.stringify({ t: 'res', i: frame.i, d: [{ id: 'r1', room: 'a', value: 1 }, { id: 'r2', room: 'a', value: 5 }, { nokey: true }] }))
       })
+    // `/stall` starts a ten-byte text message and sends one byte of it.
+    if (path === '/stall') socket.write(Buffer.from([0x81, 10, 0x7b]))
     if (path === '/line/vanish') setTimeout(() => ws.terminate(), 50)
     if (path === '/fragments') {
       ws.send('one ', { fin: false })

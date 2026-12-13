@@ -9,7 +9,8 @@ deliveries, and reconnects by itself. Your server stays TypeScript and doesn't c
 - Connects as a [plugin-auth](https://super-line.dogar.biz/how-to/plugin-auth) identity with an API key
   or a token.
 - Reads a row collection: the snapshot, then every live change. Read-only.
-- Nothing blocks and nothing runs in the background: the sketch calls `line.loop()`.
+- Nothing runs in the background: the sketch calls `line.loop()`, which returns at once when nothing has
+  arrived.
 - One dependency: [ArduinoJson](https://arduinojson.org) 7.
 
 It doesn't cover writes to collections, CRDT documents, chat, game worlds, or peer rooms. Call your own requests for
@@ -100,8 +101,10 @@ void loop() {
 
 - `begin(host, port, path)` takes no URL. `path` defaults to `/`.
 - `begin()` only records the address. The first dial happens on the next `line.loop()`.
-- The `Client`'s own `connect()` is the one call that blocks: for DNS, TCP, and the TLS handshake.
-  `net.setTimeout(10000)` bounds it.
+- Two things block. The `Client`'s own `connect()` blocks for DNS, TCP, and the TLS handshake;
+  `net.setTimeout(10000)` bounds it. And once a frame has started to arrive, `line.loop()` reads it to
+  its end, which takes as long as its bytes take to arrive: usually a few milliseconds. If no byte comes
+  for 5 seconds, the connection counts as dropped and the library reconnects.
 - The role, credential, host, path, and every method, topic, and event name are kept by pointer. They must
   outlive the `SuperLine` object. String literals do.
 
@@ -255,6 +258,38 @@ void listen() {
 - `subscribe` and `on` return `false` when their table is full.
 - The library answers every request the server sends to the client with `NOT_FOUND`.
 
+## MessagePack
+
+The library speaks JSON unless you call `line.msgpack()` before `begin`. It then sends and expects
+MessagePack in binary messages. Nothing else in the sketch changes: payloads are still ArduinoJson
+values.
+
+```cpp
+line.role("device");
+line.msgpack();
+line.begin("example.com", 443);
+```
+
+The server has to list a MessagePack serializer under the same name. Its default stays JSON for every
+other client:
+
+```ts
+import { decode, encode } from '@msgpack/msgpack'
+import type { Serializer } from '@super-line/core'
+
+const msgpack: Serializer = {
+  encode: (value) => encode(value, { ignoreUndefined: true }),
+  decode: (data) => decode(typeof data === 'string' ? new TextEncoder().encode(data) : data),
+}
+
+const srv = createSuperLineServer(contract, { serializers: { msgpack } /* ... */ })
+```
+
+`line.msgpack("name")` asks for a serializer listed under another name. If the server doesn't list the
+name, the connection never opens and the library keeps retrying.
+
+MessagePack saves bytes on the wire and little memory. See [Memory](#memory).
+
 ## Row collections
 
 `collection(name)` builds a read-only subscription to a row collection. The library holds no rows: it
@@ -294,8 +329,10 @@ line.collection("readings").where("room", "lab").limit(20).subscribe(onRow, onRo
   Ignore the ones you don't know.
 - After a reconnect the snapshot arrives again, followed by `Ready`. Clear what you hold when the state
   becomes `Open`.
-- The whole snapshot is one frame, so it has to fit in `SUPERLINE_MAX_INBOUND`. Use `limit`. A
-  subscription with no answer in 30 seconds calls `onRefused` with `TIMEOUT` and ends.
+- The snapshot is read from the connection one row at a time, so it can be of any size. `line.loop()`
+  doesn't return until the whole snapshot has been handed over. One row has to fit in
+  `SUPERLINE_MAX_INBOUND`; a larger one ends the subscription with `BAD_RESPONSE`.
+- A subscription with no answer in 30 seconds calls `onRefused` with `TIMEOUT` and ends.
 - `onRefused` is also called when the server refuses the collection (`NOT_FOUND`, `FORBIDDEN`). The
   server decides what a board can read with the collection's `read` policy.
 
@@ -321,7 +358,7 @@ The limits are compile-time settings. Define a setting as a build flag to change
 
 | Setting | Default | Limit |
 | --- | --- | --- |
-| `SUPERLINE_MAX_INBOUND` | 16384 | Largest frame the library accepts, in bytes. |
+| `SUPERLINE_MAX_INBOUND` | 16384 | Largest frame the library accepts, and largest row of a snapshot, in bytes. |
 | `SUPERLINE_MAX_OUTBOUND` | 16384 | Largest request frame the library sends, in bytes. |
 | `SUPERLINE_MAX_PENDING` | 8 | Requests waiting for an answer. |
 | `SUPERLINE_MAX_TOPICS` | 16 | Subscribed topics. |
@@ -330,9 +367,11 @@ The limits are compile-time settings. Define a setting as a build flag to change
 | `SUPERLINE_MAX_TERMS` | 4 | `where` terms in one row subscription. |
 | `SUPERLINE_MAX_RACED` | 8 | Changes kept while a row subscription waits for its snapshot. One more reconnects. |
 | `SUPERLINE_KEEPALIVE_MS` | 25000 | Time between keepalives, in milliseconds. |
+| `SUPERLINE_STALL_MS` | 5000 | How long a frame that has started may bring no byte before the connection is dropped. |
 
 A frame above the inbound limit is skipped and the connection stays open. If it was the answer to a
-request, that request fails with `TIMEOUT`. Binary frames are skipped too.
+request, that request fails with `TIMEOUT`. A message of the other kind than the encoding's (binary under
+JSON, text under MessagePack) is skipped too.
 
 ## Memory
 
@@ -347,8 +386,21 @@ example.
 | `Basic` over `ws://` | 74% of the default 1.31 MB app partition. |
 | `Basic` over `wss://` | 86% of the default 1.31 MB app partition. |
 
-An inbound frame is held whole in one buffer of its own size while it's parsed and dispatched, then
-freed.
+An inbound frame is never held whole. It's parsed as it's read from the connection, so the heap in use
+is the parsed ArduinoJson document, plus the bytes still waiting in the network stack. A snapshot is
+parsed one row at a time. MessagePack makes frames smaller on the wire; it lowers the heap in use only
+where those waiting bytes are most of it, as in a snapshot:
+
+| Measured | JSON | MessagePack |
+| --- | --- | --- |
+| 20 requests with a three-field input, bytes sent | 1781 | 1290 |
+| Their 20 answers, bytes received | 571 | 300 |
+| A 20-row snapshot, bytes received | 918 | 769 |
+| Heap in use while a 100-row snapshot is handled | 4.2 KB | 2.9 KB |
+| Heap in use while an answer with an 8000-byte string is handled | 7.0 KB | 7.4 KB |
+
+The byte counts include the WebSocket framing. Both encodings are always linked; MessagePack adds about
+3 KB of flash.
 
 ## Examples
 

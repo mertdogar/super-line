@@ -14,10 +14,25 @@ inline unsigned long fakeClock() { return now; }
 
 struct CountingClient : SocketClient {
   int dials = 0;
+  size_t sent = 0;      // bytes written and read since the last connect, the upgrade included
+  size_t received = 0;
   int connect(const char* host, uint16_t port) override {
     dials++;
+    sent = received = 0;
     return SocketClient::connect(host, port);
   }
+  size_t write(const uint8_t* buf, size_t size) override {
+    size_t n = SocketClient::write(buf, size);
+    sent += n;
+    return n;
+  }
+  int read(uint8_t* buf, size_t size) override {
+    int n = SocketClient::read(buf, size);
+    if (n > 0) received += (size_t)n;
+    return n;
+  }
+  using SocketClient::read;
+  using SocketClient::write;
 };
 
 inline std::vector<State> states;

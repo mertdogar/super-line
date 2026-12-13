@@ -3,6 +3,12 @@
 Generated from conventional commits by [git-cliff](https://git-cliff.org) —
 run `pnpm changelog` rather than editing by hand.
 
+## [server-v0.26.0] — 2026-12-13
+
+### Features
+
+- **server:** A connection picks its serializer by name at the handshake ([eafd126])
+
 ## [server-v0.25.0] — 2026-10-22
 
 ### Features

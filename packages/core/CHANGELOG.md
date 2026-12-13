@@ -3,6 +3,16 @@
 Generated from conventional commits by [git-cliff](https://git-cliff.org) —
 run `pnpm changelog` rather than editing by hand.
 
+## [core-v0.24.1] — 2026-12-13
+
+### Features
+
+- **server:** A connection picks its serializer by name at the handshake ([eafd126])
+
+### Bug Fixes
+
+- **collections-sqlite:** A dot path through an array no longer drops matching rows ([344e41b])
+
 ## [core-v0.24.0] — 2026-10-22
 
 ### Features

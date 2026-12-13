@@ -102,7 +102,7 @@ const srv = createSuperLineServer(app, {
     role: 'user' as const,
     ctx: { userId: h.query.userId ?? 'anon' }, // handshake identity — a REAL login replaces this in Tutorial 5
   }),
-  identify: (conn) => conn.ctx.userId, // the principal handed to every policy
+  identify: (conn) => (conn.ctx as { userId: string }).userId, // the principal handed to every policy
   collections: memoryCollections(),    // one backend serves every collection
   policies: {
     notes: {

@@ -5,7 +5,8 @@ super-line syncs; it does not query. For joins, live queries, and optimistic mut
 ## Wire a collection into TanStack
 
 ```ts
-import { createCollection, createLiveQueryCollection, eq } from '@tanstack/db'
+import { eq } from '@super-line/core'
+import { createCollection, createLiveQueryCollection, eq as teq } from '@tanstack/db'
 import { superLineCollectionOptions } from '@super-line/tanstack-db'
 
 const users = createCollection(superLineCollectionOptions(client, api, 'users'))
@@ -13,6 +14,8 @@ const messages = createCollection(
   superLineCollectionOptions(client, api, 'messages', { query: { filter: eq('channelId', 'general') } }),
 )
 ```
+
+The `query:` filter is super-line's own IR, so its `eq` comes from `@super-line/core`; TanStack's `eq` (here `teq`) builds TanStack's query expressions and only works inside its query builder.
 
 `superLineCollectionOptions` derives `getKey` from the contract, subscribes over super-line for the given query, and maps each TanStack transaction to **one atomic super-line batch** — the ack resolves the optimistic commit; an error rolls it back.
 
@@ -22,7 +25,7 @@ const messages = createCollection(
 // a client-side join, denormalizing author names onto messages — updates incrementally as rows sync
 const feed = createLiveQueryCollection((q) =>
   q.from({ m: messages })
-    .join({ u: users }, ({ m, u }) => eq(u.id, m.authorId), 'inner')
+    .join({ u: users }, ({ m, u }) => teq(u.id, m.authorId), 'inner')
     .select(({ m, u }) => ({ id: m.id, text: m.text, author: u.name })),
 )
 ```
@@ -37,7 +40,7 @@ Use `useLiveQuery` from `@tanstack/react-db` with the same query builder:
 import { useLiveQuery } from '@tanstack/react-db'
 
 const { data } = useLiveQuery((q) =>
-  q.from({ m: messages }).join({ u: users }, ({ m, u }) => eq(u.id, m.authorId), 'inner'),
+  q.from({ m: messages }).join({ u: users }, ({ m, u }) => teq(u.id, m.authorId), 'inner'),
 )
 ```
 

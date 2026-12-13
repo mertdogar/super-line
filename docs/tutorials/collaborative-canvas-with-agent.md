@@ -49,7 +49,8 @@ host policy for the same collection.
 ## Attach the canvas
 
 ```ts
-const resource = await chat.createResource(channelId, {
+const resource = await chatKit.resources.create({
+  channelId,
   kind: 'canvas',
   id: projectId,
   title: 'Project canvas',

@@ -14,7 +14,7 @@ const srv = createSuperLineServer(api, {
   authenticate,
   use: [
     async (ctx, info, next) => {
-      rateLimit(info.conn.role, info.name) // throw to reject
+      rateLimit(info.conn!.role, info.name) // throw to reject
       await next()
     },
     async (_ctx, info, next) => {
@@ -26,7 +26,7 @@ const srv = createSuperLineServer(api, {
 })
 ```
 
-The `info` argument is `{ kind: 'request' | 'subscribe', name, conn }` — so the same chain can gate both requests and topic subscribes:
+In middleware, `info` is `{ kind: 'request' | 'subscribe', name, conn }`. `conn` is always set there but typed optional, because the same `MiddlewareInfo` reaches `onError` for bus events, which have no connection. The same chain can gate both requests and topic subscribes:
 
 ```ts
 async (_ctx, info, next) => {
@@ -35,7 +35,7 @@ async (_ctx, info, next) => {
 }
 ```
 
-Middleware does **not** change `ctx`'s type — it's a cross-cutting gate, not a context transformer. `ctx` is the union of role ctxs; branch on `info.conn.role` if you need to narrow.
+Middleware does **not** change `ctx`'s type — it's a cross-cutting gate, not a context transformer. `ctx` is the union of role ctxs; branch on `info.conn!.role` if you need to narrow.
 
 ## Hook the connection lifecycle
 

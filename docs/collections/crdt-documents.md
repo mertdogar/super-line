@@ -130,7 +130,7 @@ const client = createSuperLineClient(contract, {
 const doc = client.collection('scenes').open('board')
 await doc.ready
 doc.getSnapshot()                                   // current plaintext state
-doc.subscribe((snapshot) => { /* re-render */ })
+doc.subscribe(() => render(doc.getSnapshot()))     // fires on every change; read the state inside
 doc.update({ title: 'hello' })                      // merges + syncs to every open handle
 ```
 

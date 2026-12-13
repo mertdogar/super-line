@@ -263,7 +263,7 @@ const dashContract = defineContract({
   roles: {
     dash: {
       clientToServer: { 'dash.totals': { input: z.object({}), output: z.record(z.string(), z.number()) } },
-      subscribe: { updates: { payload: z.record(z.string(), z.number()) } },   // a feed
+      serverToClient: { updates: { payload: z.record(z.string(), z.number()), subscribe: true } },   // a feed
     },
   },
 })
@@ -372,7 +372,7 @@ plugin-activity/
    └─ activity.client.ts # the client half (SuperLineClientPlugin)
 ```
 
-- Depend on `@super-line/core`; keep `@super-line/server` and `@super-line/client` as **peer** dependencies (the app owns their versions), mirrored into `devDependencies` for your own build. Mark them `external` in tsup so they're never bundled.
+- Declare `@super-line/core`, `@super-line/server` and `@super-line/client` as **peer** dependencies (the app owns their versions, and a second copy of core breaks `instanceof SuperLineError`), mirrored into `devDependencies` for your own build. Mark them `external` in tsup so they're never bundled.
 - Export the **surface fragment** alongside the factories so hosts can `mergeSurfaces` it.
 - Namespace your contributions — handler keys (`activity.*`), collection names (`activity.*`), and channel names — so they never collide with an app's. The `x:<plugin>:` channel prefix is applied for you; the rest is convention.
 

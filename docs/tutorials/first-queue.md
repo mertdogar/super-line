@@ -36,6 +36,7 @@ export const app = defineContract({
 })
 
 createSuperLineServer(app, {
+  transports: [webSocketServerTransport({ server })],
   nodeKey: 'reports-1',
   collections: memoryCollections(),
   authenticate: () => ({ role: 'dashboard' as const, ctx: {} }),

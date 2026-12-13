@@ -264,12 +264,78 @@ batch.remove("alerts", "desk-offline");
 batch.send(onWritten);
 ```
 
-`insert` and `update` send the whole row, with its key as a string. The callback gets `ok` or the server's
-error, and can be left out. A write made while the connection is down waits for the next open.
+`insert` and `update` send the whole row, with its key as a string. The key is read from `id` unless you
+name another field: `line.collection("devices").key("serial").insert(row)`, or
+`batch.insert("devices", row, "serial")`. A row without a string key isn't sent, and the call returns
+`false`. The callback gets `ok` or the server's error, and can be left out. A write made while the
+connection is down waits for the next open.
 
 On the server, the collection needs a [`read` policy](/collections/policies), or the subscription is
 refused with `FORBIDDEN`, and a `write` policy, or every write is. The server checks each written row
 against the collection's schema and answers `VALIDATION` when it doesn't fit.
+
+To hear a refused subscription, pass a second callback. It is also called when the server doesn't answer
+within 30 s; either way the collection is no longer subscribed. Topics take the same callback, for
+`NOT_FOUND` and `FORBIDDEN`:
+
+```cpp
+void onRefused(const SuperLineError& error) {
+  Serial.printf("refused: %s %s\n", error.code, error.message);
+}
+
+line.collection("readings").where("room", "lab").subscribe(onRow, onRefused);
+line.subscribe("tick", onTick, onRefused);
+```
+
+## Answer the server's requests
+
+The server can ask the board a question and wait for the answer. Declare the request in the contract's
+`shared.serverToClient` with an `input` and an `output`, and call it with
+[`srv.toConn(id).request`](/how-to/introspection-and-presence#ask-a-client-a-question-—-server-→-client-requests):
+
+```ts
+const answer = await srv.toConn(boardConnId).request('blink', { times: 3 }, { timeout: 5_000 })
+```
+
+On the board, register a handler and answer with `reply()` or `fail()`:
+
+```cpp
+void onBlink(uint32_t call, JsonVariantConst input) {
+  int times = input["times"] | 1;
+  if (times > 10) {
+    line.fail(call, "BAD_REQUEST", "at most 10 blinks");
+    return;
+  }
+  blink(times);
+  JsonDocument output;
+  output["ok"] = true;
+  line.reply(call, output);
+}
+
+line.handle("blink", onBlink);
+```
+
+- **Answer now or later.** Keep `call` and answer from a later pass of `loop()` if the work takes time.
+  The server stops waiting after its own timeout.
+- **A request with no handler** is answered `NOT_FOUND`.
+- **`reply()` and `fail()` return `false`** when the connection isn't open, or has reopened since the
+  request arrived. The server has already given up on it.
+
+## Read the connection's env
+
+The server can keep values for each connection, its [`env`](/how-to/connection-env), and change them while
+the board is connected. `line.onEnv(fn)` calls `fn` when the connection opens and on every change; `data` is
+null when the role declares no `env`.
+
+```cpp
+unsigned long reportEveryMs = 60000;
+
+void onEnv(JsonVariantConst env) {
+  if (!env.isNull()) reportEveryMs = env["reportEveryMs"] | 60000UL;
+}
+
+line.onEnv(onEnv);
+```
 
 ## Handle the connection's states
 
@@ -307,7 +373,7 @@ server's (see [Handle errors](/how-to/errors)) or one of four the library sets:
 | `UNAUTHORIZED` | The server closed the connection with 4401 after the request was sent. |
 | `BAD_REQUEST` | The request is larger than the outbound limit. It wasn't sent. |
 
-`request()`, `subscribe()` and `on()` return `false` when their table is full. For `request()` that means
+`request()`, `subscribe()`, `on()` and `handle()` return `false` when their table is full. For `request()` that means
 8 requests are already waiting, and the callback is never called.
 
 ## Fit it in memory
@@ -324,6 +390,10 @@ Every limit is a compile-time setting. Define one as a build flag to change it, 
 | `SUPERLINE_MAX_EVENTS` | 16 | Event names with a handler. |
 | `SUPERLINE_MAX_ROW_SUBS` | 4 | Subscribed row collections. |
 | `SUPERLINE_MAX_TERMS` | 8 | `where` terms of every kind in one row subscription. |
+| `SUPERLINE_MAX_ORDER` | 2 | `orderBy` fields in one row subscription. |
+| `SUPERLINE_MAX_RACED` | 8 | Live changes kept while a subscription waits for its snapshot. One more redials. |
+| `SUPERLINE_MAX_HANDLERS` | 16 | Server requests with a handler. |
+| `SUPERLINE_KEEPALIVE_MS` | 25000 | Interval between keepalives, in milliseconds. |
 
 A frame above the inbound limit is skipped and the connection stays open, so keep what you publish to a
 board small. If the skipped frame was the answer to a request, that request fails with `TIMEOUT`.
@@ -339,7 +409,8 @@ These figures were measured on an ESP32-WROOM-32 with 4 MB of flash and no PSRAM
 | A small sketch over `wss://` | 86% of the default 1.31 MB app partition. |
 
 `line.msgpack()`, called before `begin`, switches the connection to MessagePack, for a server that lists a
-MessagePack serializer named `msgpack` in its `serializers` option. It makes frames 15% to 45% smaller on
+MessagePack serializer named `msgpack` in its `serializers` option (see
+[Let a connection pick its encoding](/how-to/serialization#let-a-connection-pick-its-encoding)). It makes frames 15% to 45% smaller on
 the wire. Frames are parsed as they are read and never held whole, so the heap in use is the parsed
 ArduinoJson document, which is the same size in both encodings.
 
@@ -352,5 +423,14 @@ partition for it.
 - [Subscribe to topics](/how-to/topics) and [Implement requests](/how-to/requests) cover the server side of
   what the board calls.
 - The library's `README.md` in `arduino/SuperLine` lists every call.
-- The `EPaper` example draws a topic's text on a 7.5" e-paper panel. It needs the GxEPD2 library (GPL-3.0),
-  which only that sketch depends on.
+- The library's examples, in `arduino/SuperLine/examples`:
+  - `Basic`: a request, a topic and an event.
+  - `Rows`: a row subscription, its snapshot and then every live change.
+  - `ApiKey`: connecting with an API key.
+  - `Control`: the board half of
+    [`examples/arduino-control`](https://github.com/mertdogar/super-line/tree/main/examples/arduino-control),
+    a Worker and Durable Object server with API keys, MessagePack, topics, events and `readings` rows.
+  - `EPaper`: a topic's text on a 7.5" e-paper panel.
+  - `ControlEPaper`: `Control` with that panel as its screen.
+
+  The two e-paper sketches need the GxEPD2 library (GPL-3.0), which only they depend on.

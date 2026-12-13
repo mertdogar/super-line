@@ -46,7 +46,8 @@ Prove who is on a connection: the connect-time primitive, or the first-party plu
 
 ## Devices
 
-- [Connect an Arduino board](/how-to/arduino-client) — an ESP32 sketch makes requests and receives events and topics over `ws://` or `wss://`, with an API key.
+- [Connect an Arduino board](/how-to/arduino-client) — an ESP32 sketch makes requests, receives events and topics, reads and writes rows and answers the server's requests over `ws://` or `wss://`, with an API key.
+- [Connect a Unity game](/how-to/unity-client) — a C# client for requests, live rows, sign-in, chat and game worlds with the fast path, on desktop, mobile and Unity Web.
 
 ## Plugins
 
@@ -55,7 +56,7 @@ Whole features that merge into your contract. The [plugin catalog](/plugins/) co
 - **Queues & workers:** [add a queue](/how-to/plugin-queue) · [enqueue and observe jobs](/how-to/queue-jobs) · [schedule periodic jobs](/how-to/queue-schedules) · [run queues across a cluster](/how-to/queue-clusters)
 - **Chat:** [add a chat backbone](/how-to/plugin-chat) · [stream an agent's turn](/how-to/chat-streaming) · [run an AI chat bot](/how-to/chat-bots) · [attach channel resources](/how-to/chat-resources) · [drive a channel from scripts](/how-to/chat-headless)
 - **Peer:** [link clients directly](/how-to/plugin-peer) — rooms whose members exchange data over WebRTC, with the server brokering admission.
-- **Game worlds:** [add game worlds](/how-to/plugin-multiplayer) · [run them on Cloudflare](/how-to/multiplayer-on-cloudflare) · [measure and tune](/how-to/multiplayer-measure-and-tune)
+- **Game worlds:** [add game worlds](/how-to/plugin-multiplayer) · [run them on Cloudflare](/how-to/multiplayer-on-cloudflare) · [add a lossy fast path](/how-to/multiplayer-fast-path) · [measure and tune](/how-to/multiplayer-measure-and-tune) · [connect a Unity game](/how-to/unity-client)
 - **Super Harness:** [a supervisor and subagent runtime](/plugins/super-harness), maintained in its own repository.
 
 ## Transports & scaling

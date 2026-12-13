@@ -2,6 +2,16 @@
 
 Runnable examples live in [`examples/`](https://github.com/mertdogar/super-line/tree/main/examples). Clone the repo and run `pnpm install` first.
 
+## playground — every headline feature on one stack
+
+Two server nodes behind one round-robin entry point, with `plugin-auth`, `plugin-chat` and `plugin-queue` on both, cluster presence over Redis, row collections on Postgres + Electric queried and joined with TanStack DB, and the Control Center watching it all. One page, five panels: poke a feature and watch the cluster react. A Cloudflare variant runs the same page on one Durable Object.
+
+```bash
+cd examples/playground && docker compose up --build   # page on :8200, Control Center on :8201
+```
+
+Demonstrates: [plugin-auth](/how-to/plugin-auth), [plugin-chat](/how-to/plugin-chat), [plugin-queue](/how-to/plugin-queue), [the Redis adapter](/how-to/adapter-redis), [TanStack DB](/collections/tanstack-db), [the Control Center](/how-to/control-center). See the [playground README](https://github.com/mertdogar/super-line/tree/main/examples/playground).
+
 ## queue-cluster — durable workers across two nodes
 
 Two worker processes share a Postgres-backed `@super-line/plugin-queue`. They have one declarative concurrency limit, durable leases, and a UTC cron schedule; a libp2p mDNS adapter supplies topology, inspector connectivity, and low-latency wake hints. A browser dashboard enqueues report jobs through requests and polls sanitized job summaries — it cannot access queue collections directly. Docker brings up the dashboard, Control Center, both workers, and Postgres; host mode runs the two workers directly.
@@ -39,6 +49,54 @@ A bot runner loads a world with scripted players: `pnpm dev --var MAX_PLAYERS:10
 
 Demonstrates: [game worlds](/how-to/plugin-multiplayer) · [worlds on Cloudflare](/how-to/multiplayer-on-cloudflare) · [measuring a world](/how-to/multiplayer-measure-and-tune).
 
+## game-arena-better-auth — the arena behind your own auth library
+
+The `game-arena` game with [Better Auth](https://better-auth.com) instead of `plugin-auth`: email and password accounts in Cloudflare D1, served with Hono from one Worker, and the world's identity read in a hand-rolled `authenticate`. Each world also gets an in-game chat through `plugin-chat`, which runs here without `plugin-auth` because the contract declares `users` and `userPresence` itself.
+
+```bash
+cd examples/game-arena-better-auth
+cp .dev.vars.example .dev.vars   # BETTER_AUTH_SECRET for wrangler dev
+pnpm dev                         # vite build, local D1 migration, wrangler dev
+```
+
+Demonstrates: [bringing your own auth](/how-to/choose-an-auth-strategy), [game worlds on Cloudflare](/how-to/multiplayer-on-cloudflare), [plugin-chat](/how-to/plugin-chat).
+
+## game-arena-fast — the arena with the lossy fast path
+
+The same arena on a Node server, with each seated player's frames and movement commands on unordered WebRTC data channels through the Cloudflare Realtime SFU, beside the WebSocket. A player whose WebRTC fails keeps playing over the WebSocket. Includes a bot runner (`pnpm bench`) and Cloudflare Container packaging.
+
+```bash
+cd examples/game-arena-fast
+cp .dev.vars.example .dev.vars   # REALTIME_SFU_APP_ID and REALTIME_SFU_BEARER_TOKEN
+pnpm dev                         # server on :8080, page on http://localhost:5173
+```
+
+Demonstrates: [the multiplayer fast path](/how-to/multiplayer-fast-path), [measuring a world](/how-to/multiplayer-measure-and-tune). See the [game-arena-fast README](https://github.com/mertdogar/super-line/tree/main/examples/game-arena-fast).
+
+## game-kart — a physics kart race with a Unity client
+
+Up to 8 karts and 8 crates simulated with Jolt Physics (WebAssembly) inside a `plugin-multiplayer` world on a Node server. The client is the Unity project in `unity/kart`, signed in with a `plugin-auth` account, using the fast path when the server has SFU credentials. Container packaging included.
+
+```bash
+cd examples/game-kart
+pnpm start   # world server on :8080, WebSocket on /ws
+pnpm bench   # frame sizes and tick cost for a full race
+```
+
+Demonstrates: [plugin-multiplayer](/how-to/plugin-multiplayer), [the Unity client](/how-to/unity-client), [the fast path](/how-to/multiplayer-fast-path). See the [game-kart README](https://github.com/mertdogar/super-line/tree/main/examples/game-kart).
+
+## arduino-control — boards and a web page on one account
+
+A server for boards running the [Arduino library](/how-to/arduino-client), with a page that shows each feature the library has. Better Auth handles accounts and board keys in D1; the Worker checks every connection and forwards it to the account's Durable Object, which runs the super-line server. A board that dials with `?encoding=msgpack` speaks MessagePack; the page speaks JSON. The board half is the library's `Control` example, or `ControlEPaper` with a 7.5" e-paper panel.
+
+```bash
+cd examples/arduino-control
+echo "BETTER_AUTH_SECRET=$(openssl rand -hex 32)" > .dev.vars
+pnpm dev
+```
+
+Demonstrates: [the Arduino client](/how-to/arduino-client), [per-connection encodings](/how-to/serialization#let-a-connection-pick-its-encoding), [hosting on Cloudflare Durable Objects](/how-to/cloudflare-durable-objects). See the [arduino-control README](https://github.com/mertdogar/super-line/tree/main/examples/arduino-control).
+
 ## chat — roles in one room
 
 A human (`user`) and an AI participant (`agent`) join the **same room** with different surfaces. Shows a `shared` `join` + `message` event, role-specific verbs (`say` vs `announce`), and `conn.role`.
@@ -56,6 +114,16 @@ A live React chat (Vite + a WS server). Open two browser tabs to chat in real ti
 ```bash
 pnpm --filter @super-line/example-react-chat dev   # http://localhost:5173
 ```
+
+## collections — rows synced into TanStack DB (CLI)
+
+A runnable tracer in one file: typed rows on the contract, row-level security pushed into the query, a `messages ⋈ users` join in TanStack DB, and optimistic writes with rollback, against a real server.
+
+```bash
+pnpm --filter @super-line/example-collections start
+```
+
+Demonstrates: [row collections](/collections/row-collections), [policies](/collections/policies), [TanStack DB](/collections/tanstack-db).
 
 ## collections-chat — a Slack-like app on the chat plugin (+ a live AI agent)
 
@@ -158,6 +226,17 @@ pnpm run deploy                              # to your Cloudflare account
 
 Demonstrates: [hosting on Cloudflare Durable Objects](/how-to/cloudflare-durable-objects), [backends](/collections/backends), [plugin-auth](/how-to/plugin-auth), [plugin-chat](/how-to/plugin-chat). See the [cloudflare README](https://github.com/mertdogar/super-line/tree/main/examples/cloudflare).
 
+## cloudflare-remote-rows — another Durable Object's tables, live
+
+A `Store` Durable Object is a plain SQLite database whose tables are whatever SQL you run against it; the super-line node serves every store's tables to subscribers as one read-only collection. Run SQL in one window and watch the rows change in another. Local only: it has no authentication.
+
+```bash
+pnpm build                                          # from the repo root, once
+cd examples/cloudflare-remote-rows && pnpm dev      # vite build && wrangler dev → http://localhost:8787
+```
+
+Demonstrates: [remote rows](/how-to/cloudflare-remote-rows). See the [cloudflare-remote-rows README](https://github.com/mertdogar/super-line/tree/main/examples/cloudflare-remote-rows).
+
 ## react-chat-transports — the whole plugin stack, on any wire
 
 A Slack-shaped React chat built almost entirely out of [`plugin-auth`](/how-to/plugin-auth) and [`plugin-chat`](/how-to/plugin-chat) — accounts, sessions, channels, membership control, row-level security, durable history — running over **WebSocket**, **HTTP (SSE)** or **libp2p**. This is the example that proves the plugins sit *above* the transport seam: the app's whole contract is `defineContract({ roles: { user: {} }, plugins: [authContract(), chatContract()] })`, and `srv.implement({})` asserts it added no surface of its own. Pick the wire per tab with `?transport=` (choosing one reloads; the access token persists, so you land back signed in on the new wire), and each message carries a badge showing which wire sent it. Single node by design: this is the *client*-transport axis, not server↔server fan-out (for that, see the `react-chat-cluster-*` examples). Needs Docker (or run the server + SPA locally).
@@ -243,6 +322,16 @@ cd examples/scaling-zeromq && docker compose up
 ```
 
 Demonstrates: [scaling & adapters](/how-to/choose-an-adapter), [the ZeroMQ adapter](/how-to/adapter-zeromq), [the cluster event bus](/how-to/cluster-event-bus).
+
+## scaling-libp2p — the same cluster, no broker
+
+The `scaling` cluster with no Redis: three nodes peer over libp2p gossipsub through `@super-line/adapter-libp2p`, and a Caddy load balancer spreads six clients across them. A room broadcast, a timed topic and the cluster event bus all cross nodes.
+
+```bash
+cd examples/scaling-libp2p && docker compose up
+```
+
+Demonstrates: [the libp2p adapter](/how-to/adapter-libp2p), [choosing an adapter](/how-to/choose-an-adapter). See the [scaling-libp2p README](https://github.com/mertdogar/super-line/tree/main/examples/scaling-libp2p) for Kubernetes.
 
 ## react-chat-cluster — the browser app, across two servers
 

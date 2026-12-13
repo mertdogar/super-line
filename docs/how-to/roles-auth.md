@@ -27,6 +27,21 @@ const srv = createSuperLineServer(api, {
 
 Return `role` as a **literal** (`'user' as const`) so it's inferred as a role key rather than widening to `string`.
 
+### Refuse a credential for good
+
+What you throw decides whether the client tries again:
+
+- **`throw new SuperLineError('UNAUTHORIZED', …)`** refuses the credential. On the WebSocket, Cloudflare and loopback transports the connection closes with code `4401`; the client stops reconnecting (its credential is fixed at construction, so a retry would be refused too), and its pending calls reject `UNAUTHORIZED`. Use it for a revoked, expired or forged credential.
+- **Any other throw** — a `FORBIDDEN`, a plain `Error`, a database outage — is a plain refused connect, and the client keeps reconnecting with backoff. Use it for failures that may pass.
+
+```ts
+authenticate: async (h) => {
+  const user = await verifyJwt(h.query.token).catch(() => null)
+  if (!user) throw new SuperLineError('UNAUTHORIZED', 'invalid token') // 4401: the client stops retrying
+  return { role: 'user' as const, ctx: { user } }
+}
+```
+
 ## Give each role its own `ctx`
 
 Different roles usually carry different identity data. Return a discriminated `{ role, ctx }` and each handler block sees the right `ctx`:

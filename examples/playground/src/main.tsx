@@ -6,7 +6,8 @@ import { SuperLineAuthProvider } from '@super-line/plugin-auth/react'
 import type { AuthClientOptions, TokenStorage } from '@super-line/plugin-auth/react'
 import { app } from './contract'
 import { App } from './App'
-import { onCloudflare, transport } from './dial'
+import { encoding, onCloudflare, transport } from './dial'
+import { msgpack } from './serializers'
 import './styles.css'
 
 // sessionStorage, not the default localStorage: one identity PER TAB, so Ada and Grace can sit side by side
@@ -23,7 +24,8 @@ const authOptions = {
     createSuperLineClient(app, {
       transport,
       role: role as 'user',
-      params,
+      // The server keeps JSON as its default and speaks MessagePack to the connections that name it.
+      ...(encoding === 'msgpack' ? { params: { ...params, encoding }, serializer: msgpack } : { params }),
       // A Durable Object runs no server heartbeat (a timer would keep it awake), so the client pings instead.
       keepalive: onCloudflare ? 30_000 : undefined,
       plugins: [devtoolsPlugin()],

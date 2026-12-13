@@ -7,7 +7,7 @@ import { PresencePanel } from './panels/presence'
 import { QueuesPanel } from './panels/queues'
 import { AuthPanel } from './panels/auth'
 import { CollectionsPanel } from './panels/collections'
-import { dial, kind, NODES, onCloudflare, pinned, TRANSPORTS, type TransportKind } from './dial'
+import { dial, encoding, ENCODINGS, kind, NODES, onCloudflare, pinned, TRANSPORTS, type Encoding, type TransportKind } from './dial'
 
 // Docker: the compose service on :8201. Cloudflare: `pnpm cf:control-center` serves one on :8788.
 const CONTROL_CENTER = `${location.protocol}//${location.hostname}:${onCloudflare ? 8788 : 8201}`
@@ -112,6 +112,14 @@ function Dials(): React.JSX.Element {
         {(Object.keys(TRANSPORTS) as TransportKind[]).map((k) => (
           <button key={k} className={k === kind ? 'small active' : 'small'} onClick={() => dial({ transport: k })}>
             {TRANSPORTS[k]}
+          </button>
+        ))}
+      </span>
+      <span className="row">
+        encoding:
+        {(Object.keys(ENCODINGS) as Encoding[]).map((e) => (
+          <button key={e} className={e === encoding ? 'small active' : 'small'} onClick={() => dial({ encoding: e })}>
+            {ENCODINGS[e]}
           </button>
         ))}
       </span>

@@ -38,6 +38,7 @@ Sessions are per tab, so open two tabs and sign in as two people. The header sho
 | --- | --- | --- |
 | Multiple nodes | Pin one tab to `node-1` and another to `node-2` with the header's node dial (`?node=`) | Unpinned, Caddy balances each connection; everything below works across the two |
 | Transports | Switch a tab's wire to HTTP (SSE) or libp2p (`?transport=`) | Same contract, plugins and UI on every wire; the Cluster box shows each connection's wire |
+| Encodings | Switch a tab's encoding to MessagePack (`?encoding=`) and chat with a JSON tab | The server's `serializers` option: each connection speaks the encoding it asked for, and a fan-out is re-encoded once for the ones that differ. The browser's Network tab shows the binary frames |
 | Auth | Sign up, sign in, create and revoke an API key | `plugin-auth` sessions, roles, API keys; the Auth panel prints `useAuth().state` + `whoami` |
 | Chat | Send a message in one tab, read it in the other | `plugin-chat` channels, memberships, messages as live collections |
 | Chat streaming + queues | Send `/bot hello` | The `sendMessage.after` hook enqueues a `botReply` job; whichever node claims it streams the reply word by word |

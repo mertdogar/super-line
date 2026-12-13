@@ -13,6 +13,7 @@ import { inspector } from '@super-line/plugin-inspector'
 import { auth } from '@super-line/plugin-auth/server'
 import { chat } from '@super-line/plugin-chat/server'
 import { webSocketServerTransport } from '@super-line/transport-websocket'
+import { msgpack } from './serializers.js'
 import { httpServerTransport } from '@super-line/transport-http'
 import { libp2pServerTransport } from '@super-line/transport-libp2p'
 import type { AuthContext } from '@super-line/plugin-auth'
@@ -72,6 +73,7 @@ const srv = createSuperLineServer(app, {
   nodeKey: NODE, // plugin-auth sweeps this node's stale sessions by it; plugin-queue stamps it on claimed jobs
   nodeName: NODE,
   transports: [webSocketServerTransport({ server }), httpServerTransport({ server }), libp2pServerTransport({ node: p2p })],
+  serializers: { msgpack }, // a connection picks one by name; the default and the Redis bus stay JSON
   adapter: createRedisAdapter(REDIS_URL),
   collections,
   policies: trackerPolicies, // auth/chat/queue rows are policied by their plugins

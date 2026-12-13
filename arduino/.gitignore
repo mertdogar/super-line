@@ -1,0 +1,3 @@
+.pio/
+.env
+__pycache__/

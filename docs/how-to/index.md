@@ -44,6 +44,10 @@ Prove who is on a connection: the connect-time primitive, or the first-party plu
 
 - [Use the React hooks](/how-to/react) — declare `Register` once, wrap the app in `SuperLineProvider`, and use typed `useRequest`, `useEvent`, `useCollection` and `useDoc`.
 
+## Devices
+
+- [Connect an Arduino board](/how-to/arduino-client) — an ESP32 sketch makes requests and receives events and topics over `ws://` or `wss://`, with an API key.
+
 ## Plugins
 
 Whole features that merge into your contract. The [plugin catalog](/plugins/) compares them.

@@ -1,0 +1,13 @@
+{
+  "name": "SuperLine",
+  "version": "0.1.0",
+  "description": "Client for super-line, the realtime backend for TypeScript apps.",
+  "keywords": "websocket, realtime, super-line",
+  "repository": { "type": "git", "url": "https://github.com/mertdogar/super-line.git" },
+  "authors": [{ "name": "Mert" }],
+  "license": "MIT",
+  "frameworks": "arduino",
+  "platforms": "*",
+  "headers": "SuperLine.h",
+  "dependencies": { "bblanchon/ArduinoJson": "^7.4.3" }
+}

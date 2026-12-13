@@ -52,6 +52,11 @@ const howToSidebar = [
     items: [{ text: 'Use the React hooks', link: '/how-to/react' }],
   },
   {
+    text: 'Devices',
+    collapsed: true,
+    items: [{ text: 'Connect an Arduino board', link: '/how-to/arduino-client' }],
+  },
+  {
     text: 'Plugins',
     collapsed: true,
     items: [

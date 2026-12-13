@@ -1,0 +1,365 @@
+# SuperLine
+
+An Arduino client for [super-line](https://super-line.dogar.biz), the realtime backend for TypeScript apps.
+A sketch connects to a super-line server over WebSocket, makes requests, receives events and topic
+deliveries, and reconnects by itself. Your server stays TypeScript and doesn't change.
+
+- Requests, events, and topics, named by string as in your contract.
+- `ws://` and `wss://`. TLS belongs to the `Client` you pass in.
+- Connects as a [plugin-auth](https://super-line.dogar.biz/how-to/plugin-auth) identity with an API key
+  or a token.
+- Reads a row collection: the snapshot, then every live change. Read-only.
+- Nothing blocks and nothing runs in the background: the sketch calls `line.loop()`.
+- One dependency: [ArduinoJson](https://arduinojson.org) 7.
+
+It doesn't cover writes to collections, CRDT documents, chat, game worlds, or peer rooms. Call your own requests for
+those.
+
+## Boards
+
+The library reaches the network only through Arduino's `Client` interface, so any board with a `Client`
+can carry it. What has been checked differs by board.
+
+| Board | State |
+| --- | --- |
+| ESP32 (arduino-esp32 core) | Runs on hardware over `ws://` and `wss://`. |
+| ESP8266 | The `Basic` example compiles. It hasn't run on hardware. |
+| Anything else with a `Client` | Not built and not run. |
+
+## Install
+
+The library isn't in the Arduino Library Manager or the PlatformIO registry yet. Install it from the
+repository.
+
+**Arduino IDE**
+
+1. Copy the `arduino/SuperLine` folder from the
+   [super-line repository](https://github.com/mertdogar/super-line) into your sketchbook's `libraries`
+   folder.
+2. In **Tools → Manage Libraries**, install **ArduinoJson** version 7.4.3 or newer.
+3. Open **File → Examples → SuperLine → Basic**.
+
+**PlatformIO**
+
+Point `lib_deps` at your copy of the folder. PlatformIO installs ArduinoJson with it.
+
+```ini
+[env:esp32]
+platform = espressif32
+board = esp32dev
+framework = arduino
+lib_deps =
+  SuperLine=symlink:///path/to/super-line/arduino/SuperLine
+```
+
+## Connect
+
+This sketch connects over `ws://` as the `guest` role, makes a request each time the connection opens, and
+prints every message published on a topic.
+
+```cpp
+#include <WiFi.h>
+#include <SuperLine.h>
+
+WiFiClient net;
+SuperLine line(net);
+
+void onTime(const SuperLineResult& result) {
+  if (!result.ok) {
+    Serial.printf("time failed: %s %s\n", result.error.code, result.error.message);
+    return;
+  }
+  Serial.println(result.data["now"].as<double>());
+}
+
+void onTick(JsonVariantConst data) {
+  Serial.println(data["n"].as<long>());
+}
+
+void onState(SuperLineState state) {
+  if (state == SuperLineState::Open) line.request("time", onTime);
+}
+
+void setup() {
+  Serial.begin(115200);
+  WiFi.begin("your-network", "your-password");
+  while (WiFi.status() != WL_CONNECTED) delay(250);
+
+  net.setTimeout(10000);
+
+  line.role("guest");
+  line.onState(onState);
+  line.subscribe("tick", onTick);
+  line.begin("192.168.1.20", 8787);
+}
+
+void loop() {
+  line.loop();
+}
+```
+
+- `begin(host, port, path)` takes no URL. `path` defaults to `/`.
+- `begin()` only records the address. The first dial happens on the next `line.loop()`.
+- The `Client`'s own `connect()` is the one call that blocks: for DNS, TCP, and the TLS handshake.
+  `net.setTimeout(10000)` bounds it.
+- The role, credential, host, path, and every method, topic, and event name are kept by pointer. They must
+  outlive the `SuperLine` object. String literals do.
+
+### Connect over wss://
+
+Pass a secure client instead. On ESP32 that's `NetworkClientSecure`:
+
+```cpp
+#include <WiFi.h>
+#include <NetworkClientSecure.h>
+#include <SuperLine.h>
+
+NetworkClientSecure net;
+SuperLine line(net);
+
+void setup() {
+  WiFi.begin("your-network", "your-password");
+  while (WiFi.status() != WL_CONNECTED) delay(250);
+
+  net.useBuiltinCACertBundle();
+  net.setTimeout(10000);
+
+  line.role("guest");
+  line.begin("example.com", 443);
+}
+
+void loop() {
+  line.loop();
+}
+```
+
+The library holds no TLS code, so trust is whatever you set on the client:
+
+| Call | Use it for |
+| --- | --- |
+| `net.useBuiltinCACertBundle()` | A server with a certificate from a public authority. |
+| `net.setCACert(pem)` | A server behind your own certificate authority. |
+| `net.setInsecure()` | Local testing only. It accepts any certificate. |
+
+On ESP32 the built-in bundle needs no clock. On ESP8266 the secure client is `BearSSL::WiFiClientSecure`,
+which needs the time set before it can check a certificate; that path is untested.
+
+## Connect as an identity
+
+Set the role and one credential before `begin()`:
+
+```cpp
+line.role("device");
+line.apiKey("slp_your-key");
+```
+
+`line.token(...)` sends a plugin-auth access token instead of an API key. The `ApiKey` example is a
+complete sketch.
+
+**Your server must set `rejectUnauthenticated: true`.** By default plugin-auth accepts a connection that
+presents a wrong key or token and gives it the `guest` role. The board would then look connected and get
+`NOT_FOUND` for every request. With the option set, the server closes the connection with code 4401, and
+the library moves to `Refused`.
+
+```ts
+const authKit = auth({ contract, collections, rejectUnauthenticated: true })
+```
+
+## States
+
+`line.state()` returns one of four states, and `line.onState(fn)` calls `fn` at every change.
+
+| State | Meaning |
+| --- | --- |
+| `Idle` | `begin()` hasn't been called, or `end()` was. |
+| `Connecting` | Dialing, or waiting before the next dial. |
+| `Open` | The server sent its first frame. Frames flow. |
+| `Refused` | The server refused the credential. Nothing is retried until you call `begin()` again. |
+
+`line.connected()` is true in `Open`. `line.end()` closes the connection and returns to `Idle`.
+
+The library redials after a failed dial and after every close except 4401. The delay doubles from 500 ms
+to 30 s, with jitter, and resets on a successful open. The jitter uses Arduino's `random()`, which the
+library doesn't seed.
+
+Every 25 s the library sends a keepalive. If no frame arrived since the previous one, it drops the
+connection and redials.
+
+## Requests
+
+A request has two forms, with and without input. The callback runs once, from `line.loop()`, with the
+answer or an error.
+
+```cpp
+void onReported(const SuperLineResult& result) {
+  if (!result.ok) {
+    Serial.printf("report failed: %s\n", result.error.code);
+    return;
+  }
+  Serial.println(result.data["from"].as<const char*>());
+}
+
+void report() {
+  JsonDocument input;
+  input["celsius"] = 21.5;
+  line.request("report", input, onReported);
+  line.request("time", onTime, 5000);
+}
+```
+
+- The last argument is a timeout in milliseconds. It defaults to 30000 and counts from the call. `0` waits
+  forever.
+- The input is serialized at the call, so the document can go out of scope right after.
+- A request made while the connection isn't open waits and is sent on the next open.
+- A request that was already sent when the connection dropped fails with `DISCONNECTED`. It's never sent
+  again.
+- `request()` returns `false`, and never calls the callback, when 8 requests are already waiting or memory
+  is short.
+- A request with no input sends no `d` field. Declare its input as `z.void()` in your contract.
+
+`result.error.code` is the server's code (`NOT_FOUND`, `VALIDATION`, `FORBIDDEN`, and so on) or one the
+library sets:
+
+| Code | Meaning |
+| --- | --- |
+| `TIMEOUT` | No answer arrived in time. |
+| `DISCONNECTED` | The connection dropped after the request was sent. |
+| `UNAUTHORIZED` | The server closed the connection with 4401 after the request was sent. |
+| `BAD_REQUEST` | The request is larger than the outbound limit. It wasn't sent. |
+
+## Topics and events
+
+`subscribe` listens to a topic, and `on` listens to an event the server sends to this connection.
+
+```cpp
+void onRefused(const SuperLineError& error) {
+  Serial.printf("tick refused: %s\n", error.code);
+}
+
+void onNotice(JsonVariantConst data) {
+  Serial.println(data["text"].as<const char*>());
+}
+
+void listen() {
+  line.subscribe("tick", onTick, onRefused);
+  line.on("notice", onNotice);
+}
+```
+
+- There's one handler per name. A second call for the same name replaces the handler.
+- A topic stays subscribed across reconnects until `unsubscribe(topic)`. Nothing published while the
+  connection was down is delivered.
+- `onRefused` is optional. It's called when the server refuses the topic, and the topic is then no longer
+  subscribed.
+- `off(event)` removes an event handler.
+- `subscribe` and `on` return `false` when their table is full.
+- The library answers every request the server sends to the client with `NOT_FOUND`.
+
+## Row collections
+
+`collection(name)` builds a read-only subscription to a row collection. The library holds no rows: it
+hands each one to your callback, and a sketch that needs them stores them.
+
+```cpp
+void onRow(const SuperLineRow& row) {
+  switch (row.event) {
+    case SuperLineRowEvent::Snapshot:  // one row of the snapshot: row.id, row.data
+    case SuperLineRowEvent::Upsert:    // a row was added or changed: row.id, row.data
+      serializeJson(row.data, Serial);
+      Serial.println();
+      break;
+    case SuperLineRowEvent::Ready:     // the snapshot is complete
+      break;
+    case SuperLineRowEvent::Remove:    // a row was deleted or left the filter: row.id
+      Serial.printf("gone: %s\n", row.id);
+      break;
+  }
+}
+
+void onRowsRefused(const SuperLineError& error) {
+  Serial.printf("readings refused: %s\n", error.code);
+}
+
+line.collection("readings").where("room", "lab").limit(20).subscribe(onRow, onRowsRefused);
+```
+
+- `where(field, value)` keeps rows whose field equals the value: a string, a number or a bool. Several
+  terms must all hold. A field can be a dot path such as `"meta.on"`. There are no other operators and no
+  ordering.
+- `limit(n)` bounds the snapshot only. Live changes aren't limited.
+- `key(field)` names the field that holds a row's key. It's `"id"` unless you set it.
+- There's one subscription per collection. A second `subscribe` for the same collection replaces the
+  first. `line.collection("readings").unsubscribe()` ends it.
+- A `Remove` can name a row you were never handed, because the library doesn't know which rows you hold.
+  Ignore the ones you don't know.
+- After a reconnect the snapshot arrives again, followed by `Ready`. Clear what you hold when the state
+  becomes `Open`.
+- The whole snapshot is one frame, so it has to fit in `SUPERLINE_MAX_INBOUND`. Use `limit`. A
+  subscription with no answer in 30 seconds calls `onRefused` with `TIMEOUT` and ends.
+- `onRefused` is also called when the server refuses the collection (`NOT_FOUND`, `FORBIDDEN`). The
+  server decides what a board can read with the collection's `read` policy.
+
+The collection name, the `where` fields and string values are kept by pointer, as topic names are.
+
+## Payloads
+
+Every payload is an ArduinoJson `JsonVariantConst` that points into a document the library owns. It's valid
+until your callback returns. To keep a value, copy it:
+
+```cpp
+JsonDocument lastTick;
+
+void keepTick(JsonVariantConst data) {
+  lastTick.set(data);
+}
+```
+
+## Limits
+
+The limits are compile-time settings. Define a setting as a build flag to change it, for example
+`-D SUPERLINE_MAX_INBOUND=4096`.
+
+| Setting | Default | Limit |
+| --- | --- | --- |
+| `SUPERLINE_MAX_INBOUND` | 16384 | Largest frame the library accepts, in bytes. |
+| `SUPERLINE_MAX_OUTBOUND` | 16384 | Largest request frame the library sends, in bytes. |
+| `SUPERLINE_MAX_PENDING` | 8 | Requests waiting for an answer. |
+| `SUPERLINE_MAX_TOPICS` | 16 | Subscribed topics. |
+| `SUPERLINE_MAX_EVENTS` | 16 | Event names with a handler. |
+| `SUPERLINE_MAX_ROW_SUBS` | 4 | Subscribed row collections. |
+| `SUPERLINE_MAX_TERMS` | 4 | `where` terms in one row subscription. |
+| `SUPERLINE_MAX_RACED` | 8 | Changes kept while a row subscription waits for its snapshot. One more reconnects. |
+| `SUPERLINE_KEEPALIVE_MS` | 25000 | Time between keepalives, in milliseconds. |
+
+A frame above the inbound limit is skipped and the connection stays open. If it was the answer to a
+request, that request fails with `TIMEOUT`. Binary frames are skipped too.
+
+## Memory
+
+These figures were measured on an ESP32-WROOM-32 with 4 MB of flash and no PSRAM, running the `Basic`
+example.
+
+| What | Cost |
+| --- | --- |
+| Wi-Fi, connected | About 53 KB of heap. |
+| An open `ws://` connection | About 2.4 KB of heap. |
+| An open `wss://` connection | About 37 KB of heap, and about 55 KB at the peak of the TLS handshake. |
+| `Basic` over `ws://` | 74% of the default 1.31 MB app partition. |
+| `Basic` over `wss://` | 86% of the default 1.31 MB app partition. |
+
+An inbound frame is held whole in one buffer of its own size while it's parsed and dispatched, then
+freed.
+
+## Examples
+
+- `Basic`: `ws://`, a request, a topic, and an event, printed on serial. Define `SUPERLINE_SECURE` to
+  connect over `wss://` on ESP32.
+- `ApiKey`: `wss://` with an API key on ESP32, and a reading sent every minute.
+- `Rows`: a row collection's snapshot and live changes, printed on serial.
+- `EPaper`: draws a topic's text on a 7.5" e-paper panel (800×480, GDEY075T7) on a Waveshare e-Paper
+  ESP32 Driver Board. The sketch needs the GxEPD2 library, which is GPL-3.0; SuperLine doesn't depend
+  on it.
+
+## License
+
+MIT.

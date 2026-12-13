@@ -1,0 +1,21 @@
+{
+  "name": "@super-line/arduino-test-server",
+  "private": true,
+  "type": "module",
+  "scripts": {
+    "start": "tsx server.ts"
+  },
+  "dependencies": {
+    "@super-line/collections-memory": "workspace:*",
+    "@super-line/core": "workspace:*",
+    "@super-line/plugin-auth": "workspace:*",
+    "@super-line/server": "workspace:*",
+    "@super-line/transport-websocket": "workspace:*",
+    "ws": "^8.18.0",
+    "zod": "^4.2.0"
+  },
+  "devDependencies": {
+    "@types/ws": "^8.5.13",
+    "tsx": "^4.22.4"
+  }
+}

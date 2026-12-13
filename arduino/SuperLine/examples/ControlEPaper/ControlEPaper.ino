@@ -31,6 +31,9 @@
 #ifndef SUPERLINE_API_KEY
 #define SUPERLINE_API_KEY "ard_your-key"
 #endif
+#ifndef PANEL_IDLE_MS
+#define PANEL_IDLE_MS 2000UL
+#endif
 #ifndef REPORT_EVERY_MS
 #define REPORT_EVERY_MS 10000UL
 #endif
@@ -86,6 +89,8 @@ long serverTime = -1;  // seconds into the day, UTC
 
 uint8_t changed = 0xFF;
 unsigned long changedAt = 0;
+unsigned long drawnAt = 0;
+bool panelOn = false;
 bool flash = true;  // the next drawing is a full refresh, which blinks and clears ghosting
 uint8_t quickDraws = 0;
 unsigned long reportedAt = 0;
@@ -213,38 +218,60 @@ void drawFoot(const Rect& r) {
 
 void (*const drawPart[PARTS])(const Rect&) = {drawBar, drawHeadline, drawRows, drawTick, drawLed, drawFoot};
 
-// One changed part is redrawn in its own window; several are redrawn in one pass over the whole screen.
+// The window sent to the panel is the box around the changed parts, and only the parts inside it are drawn.
 void paint() {
+  bool full = flash || quickDraws >= 60;
   uint8_t todo = 0;
-  int count = 0;
-  int only = 0;
+  int16_t left = display.width(), top = display.height(), right = 0, bottom = 0;
   for (int part = 0; part < PARTS; part++) {
-    if (!(changed & (1 << part)) || layouts[layout][part].w == 0) continue;
+    const Rect& r = layouts[layout][part];
+    if (!(changed & (1 << part)) || r.w == 0) continue;
     todo |= 1 << part;
-    count++;
-    only = part;
+    left = min(left, r.x);
+    top = min(top, r.y);
+    right = max(right, (int16_t)(r.x + r.w));
+    bottom = max(bottom, (int16_t)(r.y + r.h));
   }
   changed = 0;
-  if (!todo && !flash) return;
+  if (!todo && !full) return;
 
   unsigned long startedAt = millis();
-  bool full = flash || quickDraws >= 60;
-  const Rect& window = layouts[layout][only];
-  if (full) display.setFullWindow();
-  else if (count == 1) display.setPartialWindow(window.x, window.y, window.w, window.h);
-  else display.setPartialWindow(0, 0, display.width(), display.height());
+  if (full) {
+    left = top = 0;
+    right = display.width();
+    bottom = display.height();
+    display.setFullWindow();
+  } else {
+    display.setPartialWindow(left, top, right - left, bottom - top);
+  }
   quickDraws = full ? 0 : quickDraws + 1;
   flash = false;
 
+  unsigned long rendering = 0;
   display.firstPage();
   do {
+    unsigned long pageAt = millis();
     display.fillScreen(GxEPD_WHITE);
     for (int part = 0; part < PARTS; part++) {
-      if (layouts[layout][part].w) drawPart[part](layouts[layout][part]);
+      const Rect& r = layouts[layout][part];
+      if (r.w && r.x < right && r.x + r.w > left && r.y < bottom && r.y + r.h > top) drawPart[part](r);
     }
+    rendering += millis() - pageAt;
   } while (display.nextPage());
+  unsigned long total = millis() - startedAt;
+  Serial.printf("drawn in %lu ms (%s, parts %02x): render %lu, panel %lu, %s\n", total, full ? "full" : "quick", todo, rendering, total - rendering,
+                panelOn ? "was on" : "was off");
+  panelOn = true;
+  drawnAt = millis();
+}
+
+// The panel stays powered while changes keep coming, so a draw does not pay for power-on again.
+void rest() {
+  if (!panelOn || millis() - drawnAt < PANEL_IDLE_MS) return;
+  unsigned long startedAt = millis();
   display.powerOff();
-  Serial.printf("drawn in %lu ms (%s, parts %02x)\n", millis() - startedAt, full ? "full" : "quick", todo);
+  panelOn = false;
+  Serial.printf("panel off in %lu ms\n", millis() - startedAt);
 }
 
 void onRow(const SuperLineRow& row) {
@@ -321,7 +348,7 @@ void setup() {
 
   panelSpi.begin(13, 12, 14, 15);
   display.epd2.selectSPI(panelSpi, SPISettings(4000000, MSBFIRST, SPI_MODE0));
-  display.init(0, true, 2, false);
+  display.init(115200, true, 2, false);
   display.setRotation(0);
   display.setTextColor(GxEPD_BLACK);
   display.setTextWrap(false);
@@ -378,6 +405,7 @@ void loop() {
   line.loop();
   // Changes that arrive together are drawn together.
   if (flash || (changed && millis() - changedAt > 150)) paint();
+  rest();
   if (!line.connected()) return;
   if (reported && millis() - reportedAt < REPORT_EVERY_MS) return;
   reported = true;

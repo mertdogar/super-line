@@ -779,7 +779,7 @@ Know these before you design around the plugin.
 - **No engine.** No physics (collision is your code), matchmaking, lockstep, spectators or lag
   compensation. The client imports no renderer: your `entity` and `lerp` decide what an entity is and
   how to blend one.
-- **TypeScript clients only.** There is no written wire protocol yet.
+- **TypeScript and Unity clients only.** The [Unity package](/how-to/unity-client#join-a-world) speaks the same wire; there is no written wire protocol for other languages yet.
 
 ## Next steps
 

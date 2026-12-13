@@ -3,8 +3,12 @@
 A reusable chat model as a **paired plugin**: **channels** (public + private), **membership control**
 (owner/member roles), and **messages** (send · edit · delete · stream), all backed by typed
 [collections](/collections/) and every mutation server-authoritative and **hookable**. It builds on
-[`@super-line/plugin-auth`](/how-to/plugin-auth) — a hard prerequisite, since chat rows reference the
-`users` directory and every action is keyed on the signed-in user.
+[`@super-line/plugin-auth`](/how-to/plugin-auth): chat rows reference the `users` directory and every
+action is keyed on the signed-in user (`ctx.userId`). Running plugin-auth's server kit is optional — with
+another auth library, declare `users` and `userPresence` on your contract with plugin-auth's `userSchema`
+and `userPresenceSchema` and put `userId` on the connection's `ctx`, as
+[`examples/game-arena-better-auth`](https://github.com/mertdogar/super-line/tree/main/examples/game-arena-better-auth)
+does with Better Auth.
 
 ```bash
 pnpm add @super-line/core @super-line/plugin-chat @super-line/plugin-auth

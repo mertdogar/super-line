@@ -53,7 +53,8 @@ typed collections. Every mutation is a server-authoritative, hookable request,
 and it ships an imperative server API so agents and back-office code drive the
 same model as clients. It also turns your own [CRDT documents](/collections/crdt-documents)
 into [**channel resources**](/how-to/chat-resources) — shared canvases and docs a
-human and an agent co-edit live. Requires [`@super-line/plugin-auth`](/how-to/plugin-auth).
+human and an agent co-edit live. Builds on [`@super-line/plugin-auth`](/how-to/plugin-auth), or on your
+own auth when the contract declares the `users` and `userPresence` collections itself.
 
 Guides: [wire it in](/how-to/plugin-chat) ·
 [stream an agent's turn](/how-to/chat-streaming) ·
@@ -89,19 +90,33 @@ Flagship example: [`peer-controller`](https://github.com/mertdogar/super-line/tr
 [`@super-line/plugin-multiplayer`](/how-to/plugin-multiplayer) runs game worlds
 on the server. A world is one JSON state that only the game's own functions
 change (join, leave, command, tick). The server ticks it on a fixed clock and
-sends the whole state to every seated player; the client predicts its own
+sends every seated player the state — whole, or as patches against the last
+frame (`frames: 'patch'`); the client predicts its own
 player and draws everyone else a moment behind. One node owns a world: one Node
 process hosts many, and on Cloudflare each world is one Durable Object. Use it
 when the server must referee a shared simulation; for data that needs no
-referee, peer rooms skip the server hop.
+referee, peer rooms skip the server hop. An optional lossy
+[fast path](/how-to/multiplayer-fast-path) carries frames and marked commands
+beside the connection; `@super-line/multiplayer-cloudflare` provides one over
+Cloudflare Realtime.
 
 Guides: [wire it in](/how-to/plugin-multiplayer) ·
 [host worlds on Cloudflare](/how-to/multiplayer-on-cloudflare) ·
 [measure and tune](/how-to/multiplayer-measure-and-tune) ·
+[add the fast path](/how-to/multiplayer-fast-path) ·
 [tutorial: build a small multiplayer game](/tutorials/build-a-multiplayer-game) ·
 [how server-ticked worlds work](/concepts/server-ticked-worlds).
 
 Flagship example: [`game-arena`](https://github.com/mertdogar/super-line/tree/main/examples/game-arena), a top-down arena with signed-in players, a ball, and a profiling card.
+
+### DevTools panel
+
+**First-party · Client-side observability**
+
+[`@super-line/plugin-devtools`](/how-to/devtools-panel) taps one client — its
+frames, requests, subscriptions and open documents — and feeds a Chrome
+DevTools panel. Use it when the server looks healthy and one page still
+misbehaves; the [Control Center](#control-center-inspector) is the cluster view.
 
 ### Control Center inspector
 

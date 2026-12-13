@@ -292,11 +292,13 @@ crdtCollections: crdtCloudflareCollections(ctx.storage, contract.collections, { 
 
 ## Plugins
 
-All four first-party plugins run in a Durable Object under `nodejs_compat`:
+These first-party plugins run in a Durable Object under `nodejs_compat`:
 
 - **`plugin-auth`** needs a stable `nodeKey`, and `base` already carries one — the object's id. Password hashing runs in the object. Sessions survive a wake; read [Presence on a hibernating node](#presence-on-a-hibernating-node) before you show who's online.
 - **`plugin-chat`** works unchanged. A streaming message keeps the node awake until it settles.
 - **`plugin-queue`** works, but its polling interval means the node never hibernates.
+- **`plugin-peer`** works; its server keeps no state and runs no timer. See `examples/peer-controller`.
+- **`plugin-multiplayer`** runs one world per object — see [Host worlds on Cloudflare](/how-to/multiplayer-on-cloudflare).
 - **`plugin-inspector`** accepts the Control Center on the same socket path: `npx @super-line/control-center --url wss://my-app.example.workers.dev/ws`. Each wake gives the node a new node id, so the Control Center shows a new id after a quiet spell; it's still the same object.
 
 ::: warning Use a long random inspector password

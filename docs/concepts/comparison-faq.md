@@ -15,7 +15,7 @@ Where super-line sits relative to the tools it's most often weighed against, and
 | Typed persisted collections | ✅ | ❌ | ❌ | ❌ |
 | Durable background jobs & cron | ✅ | ❌ | ❌ | ❌ |
 | Inter-server messaging | ✅ | ✅ | ❌ | ❌ |
-| Domain plugins on the contract (auth · queue · chat · inspector) | ✅ | ❌ | ⚠️ routers only | ❌ |
+| Domain plugins on the contract (auth · queue · chat · peer · multiplayer · inspector) | ✅ | ❌ | ⚠️ routers only | ❌ |
 | Multi-node | ✅ adapter | ✅ adapter | ❌ | ❌ |
 | Zero codegen | ✅ | ✅ | ✅ | n/a |
 
@@ -75,8 +75,8 @@ In both cases the rule is the same: make handlers idempotent.
 
 ### How do I document/teach this to an AI agent?
 
-The repo ships an [agent skill](https://github.com/mertdogar/super-line/tree/main/skills/super-line) (`SKILL.md` + `REFERENCE.md` + `RECIPES.md`) that teaches AI coding agents the model and best practices. Copy it into your agent's skills directory, or see [AI agents](/how-to/ai-agents).
+The repo ships an [agent skill](https://github.com/mertdogar/super-line/tree/main/skills/super-line) (`SKILL.md` + `REFERENCE.md` + `RECIPES.md` + `AGENTS.md`) that teaches AI coding agents the model and best practices. Copy it into your agent's skills directory, or see [AI agents](/how-to/ai-agents).
 
 ### Is it stable?
 
-Pre-1.0, but broad. Implemented: role-scoped contracts, request/response, events, rooms, topics, inter-server messaging, auth, reconnect, middleware, [connection `env`](/how-to/connection-env) (server-vended, client-visible per-connection state), plugins (inspector + auth + queue + chat), durable queues with cluster-wide cron, typed collections (last-writer-wins rows and CRDT documents) with the TanStack DB client engine, pluggable client↔server transports (WebSocket, HTTP, libp2p, loopback), pluggable server↔server adapters (in-memory, Redis, libp2p, RabbitMQ, ZeroMQ), and React hooks. Not yet: fire-and-forget signals, a NATS adapter, session resume/replay, and parameterized-topic type inference.
+Pre-1.0, but broad. Implemented: role-scoped contracts, request/response, events, rooms, topics, inter-server messaging, auth, reconnect, middleware, [connection `env`](/how-to/connection-env) (server-vended, client-visible per-connection state), plugins (inspector + auth + queue + chat + peer rooms + multiplayer worlds), durable queues with cluster-wide cron, typed collections (last-writer-wins rows and CRDT documents) with the TanStack DB client engine, pluggable client↔server transports (WebSocket, HTTP, libp2p, Cloudflare Durable Objects, loopback), pluggable server↔server adapters (in-memory, Redis, libp2p, RabbitMQ, ZeroMQ), and React hooks. Not yet: fire-and-forget signals, a NATS adapter, session resume/replay, and parameterized-topic type inference.

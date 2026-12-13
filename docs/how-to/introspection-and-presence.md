@@ -3,7 +3,7 @@
 super-line gives you two views of who's connected, plus the ability to reach — and even **request** — any connection across nodes.
 
 - **Local** (`srv.local`) — synchronous, reads only the connections on *this* node.
-- **Cluster** (`srv.cluster`) — asynchronous, reads a shared **presence registry** (in-memory for one node, Redis across many).
+- **Cluster** (`srv.cluster`) — asynchronous, reads a shared **presence registry** (in-memory for one node; across many, a central one on Redis or a gossiped one on RabbitMQ, ZeroMQ or libp2p).
 
 Reach for `srv.local` when you're acting on the current process; reach for `srv.cluster` when you need the whole fleet.
 
@@ -78,7 +78,7 @@ await srv.isOnline('u42')           // is this user connected anywhere?
 A `ConnDescriptor` is a **serializable snapshot** (not a live `Conn`): `{ id, role, nodeId, connectedAt, userId?, rooms, ...describeConn }`. It's taken at connect, so seed any descriptor fields in `onConnection` (which runs just before the snapshot). Live-updating values like `lastPongAt` stay node-local and are **not** in the registry.
 
 ::: tip Requires a presence-capable adapter
-The in-memory and Redis adapters both implement presence. `srv.cluster.*` throws a clear error on an adapter that doesn't. Liveness is tracked by a per-node key with a TTL refreshed by the heartbeat, so a **crashed** node's connections drop out of cluster queries automatically; a graceful `close()` removes them immediately. See [Choose an adapter](/how-to/choose-an-adapter).
+Every shipped adapter implements presence: in-memory and Redis, plus a gossiped directory on RabbitMQ, ZeroMQ and libp2p (on by default). `srv.cluster.*` throws a clear error on an adapter that doesn't. Liveness is tracked by a per-node key with a TTL refreshed by the heartbeat, so a **crashed** node's connections drop out of cluster queries automatically; a graceful `close()` removes them immediately. See [Choose an adapter](/how-to/choose-an-adapter).
 :::
 
 ## Targeted send across nodes

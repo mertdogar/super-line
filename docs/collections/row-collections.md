@@ -171,7 +171,7 @@ Beyond the [Collections schema graph + row browser](/how-to/control-center) — 
 ## Run it
 
 - [`examples/collections`](https://github.com/mertdogar/super-line/tree/main/examples/collections) — a runnable tsx tracer: RLS pushdown, a `messages ⋈ users` join, and optimistic writes with rollback, in ~120 lines against a real server.
-- [`examples/collections-chat`](https://github.com/mertdogar/super-line/tree/main/examples/collections-chat) — a full Slack-like React app: four collections (users/channels/memberships/messages), per-channel row-level security with a join gate, optimistic sends, and the Control Center Collections view.
+- [`examples/collections-chat`](https://github.com/mertdogar/super-line/tree/main/examples/collections-chat) — a full Slack-like React app on [plugin-auth](/how-to/plugin-auth) and [plugin-chat](/how-to/plugin-chat): the plugins own the collections and their membership-scoped row-level security, every write is a server-authoritative request, and a live LLM agent joins the conversation.
 
 ## Next
 

@@ -18,8 +18,8 @@ It covers what a device needs:
 It does not cover CRDT documents, chat, game worlds or peer rooms. Call your own requests for those.
 
 ::: warning Boards
-The library runs on ESP32 (arduino-esp32 core) over `ws://` and `wss://`. On ESP8266 the `Basic` example
-compiles and has not run on hardware. Other boards are untested: the library reaches the network only
+The library runs on ESP32 (arduino-esp32 core) over `ws://` and `wss://`. On ESP8266 the `Basic` and `Rows` examples
+compile and have not run on hardware. Other boards are untested: the library reaches the network only
 through Arduino's `Client` interface, so a board that has one can carry it.
 :::
 

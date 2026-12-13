@@ -122,7 +122,7 @@ A ticking world runs a timer for every tick, and a pending timer keeps an object
 - **No per-player views.** Every player receives the same frames, whole or patched, so there is no hidden information per player. A card game where each player sees only their own hand doesn't fit; anything in the state is visible to every seated client, including player ids.
 - **No world spanning nodes.** A world's player count is bounded by what one node can tick and send.
 - **One world definition per server.** One server hosts many worlds of one game, never two games.
-- **TypeScript clients only.** There is no written wire protocol for other languages yet.
+- **TypeScript and Unity clients only.** The [Unity package](/how-to/unity-client#join-a-world) speaks the same wire; there is no written wire protocol for other languages yet.
 - **No command rate limiting.** A ticking world keeps at most one queued command per tick on the client, but the server doesn't limit how often a client sends. Guard against abusive clients in `onCommand` or in front of the server.
 
 It also has no physics engine, matchmaking, lockstep, spectators, or lag compensation. Collision and game rules are the game's own code.

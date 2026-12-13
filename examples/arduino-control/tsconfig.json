@@ -1,0 +1,17 @@
+{
+  "extends": "../../tsconfig.base.json",
+  "compilerOptions": {
+    "lib": ["ES2022", "DOM", "DOM.Iterable"],
+    "types": ["vite/client", "node"],
+    "paths": {
+      "@/*": ["./page/*"],
+      "@super-line/core": ["../../packages/core/src/index.ts"],
+      "@super-line/client": ["../../packages/client/src/index.ts"],
+      "@super-line/transport-websocket": ["../../packages/transport-websocket/src/index.ts"]
+    },
+    "verbatimModuleSyntax": false,
+    "declaration": false,
+    "noEmit": true
+  },
+  "include": ["page", "src/contract.ts", "vite.config.ts"]
+}

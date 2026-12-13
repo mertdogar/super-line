@@ -1,0 +1,34 @@
+// One Worker, one Durable Object class, one D1 database. The Worker serves the page from ./dist, Better Auth on
+// /api/auth/* against D1, and forwards a WebSocket upgrade on /ws to the Durable Object of the account it belongs to.
+{
+  "$schema": "node_modules/wrangler/config-schema.json",
+  "name": "arduino-control",
+  "main": "./src/worker.ts",
+  "compatibility_date": "2026-12-11",
+  // Better Auth uses node:crypto and AsyncLocalStorage
+  "compatibility_flags": ["nodejs_compat"],
+  "routes": [{ "pattern": "arduino-control.dogar.biz", "custom_domain": true }],
+  "build": { "command": "pnpm build", "watch_dir": ["page", "src"] },
+  "assets": { "directory": "./dist" },
+  // The Worker is bundled from the packages' sources, so it never runs a stale build of them.
+  "alias": {
+    "@super-line/core": "../../packages/core/src/index.ts",
+    "@super-line/server": "../../packages/server/src/index.ts",
+    "@super-line/transport-cloudflare": "../../packages/transport-cloudflare/src/index.ts",
+    "@super-line/collections-cloudflare": "../../packages/collections-cloudflare/src/index.ts"
+  },
+  "durable_objects": {
+    "bindings": [{ "name": "NODE", "class_name": "LineNode" }]
+  },
+  "migrations": [{ "tag": "v1", "new_sqlite_classes": ["LineNode"] }],
+  "d1_databases": [
+    {
+      "binding": "DB",
+      "database_name": "arduino-control",
+      "database_id": "86082bcf-6d1f-4130-93da-b2505baedf81",
+      "migrations_dir": "migrations"
+    }
+  ],
+  "secrets": { "required": ["BETTER_AUTH_SECRET"] },
+  "observability": { "enabled": true }
+}

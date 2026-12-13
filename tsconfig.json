@@ -17,6 +17,7 @@
     "examples/game-arena-better-auth/src/worker.ts",
     "examples/game-arena-fast/src/worker.ts",
     "examples/game-kart/src/worker.ts",
+    "examples/arduino-control",
     "examples/collections-chat",
     "examples/chat-supervisor",
     "examples/react-chat-transports",

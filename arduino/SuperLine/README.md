@@ -408,9 +408,15 @@ The byte counts include the WebSocket framing. Both encodings are always linked;
   connect over `wss://` on ESP32.
 - `ApiKey`: `wss://` with an API key on ESP32, and a reading sent every minute.
 - `Rows`: a row collection's snapshot and live changes, printed on serial.
+- `Control`: an API key, MessagePack, a report every ten seconds, two topics, an event that switches the
+  LED, and a row collection, over `wss://` on ESP32. It is the board half of the `arduino-control`
+  example server in the super-line repository.
 - `EPaper`: draws a topic's text on a 7.5" e-paper panel (800×480, GDEY075T7) on a Waveshare e-Paper
   ESP32 Driver Board. The sketch needs the GxEPD2 library, which is GPL-3.0; SuperLine doesn't depend
   on it.
+- `ControlEPaper`: `Control` with that panel as its screen. The headline, the tick count, the LED, the
+  rows and the board's last report each have their own part of the screen, only the part that changed
+  is redrawn, and an event from the server picks one of three layouts. Needs GxEPD2 too.
 
 ## License
 

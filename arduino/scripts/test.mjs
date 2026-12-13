@@ -1,5 +1,5 @@
 // `pnpm test:arduino`: start the test server, run the host tests against it, then build Basic and Rows for both boards
-// and ApiKey and EPaper for ESP32.
+// and ApiKey, Control, EPaper and ControlEPaper for ESP32.
 
 import { spawn, spawnSync } from 'node:child_process'
 import { dirname, join } from 'node:path'
@@ -38,6 +38,6 @@ const pioWith = (env, ...args) =>
 const only = process.argv.slice(2)
 const status = pio('test', '-e', 'native', ...only) || (only.length
     ? 0
-    : pio('run', '-e', 'esp32', '-e', 'esp8266') || pioWith({ PLATFORMIO_SRC_DIR: 'SuperLine/examples/Rows' }, 'run', '-e', 'esp32', '-e', 'esp8266') || pioWith({ PLATFORMIO_SRC_DIR: 'SuperLine/examples/ApiKey' }, 'run', '-e', 'esp32') || pioWith({ PLATFORMIO_SRC_DIR: 'SuperLine/examples/EPaper' }, 'run', '-e', 'epaper'))
+    : pio('run', '-e', 'esp32', '-e', 'esp8266') || pioWith({ PLATFORMIO_SRC_DIR: 'SuperLine/examples/Rows' }, 'run', '-e', 'esp32', '-e', 'esp8266') || pioWith({ PLATFORMIO_SRC_DIR: 'SuperLine/examples/ApiKey' }, 'run', '-e', 'esp32') || pioWith({ PLATFORMIO_SRC_DIR: 'SuperLine/examples/Control' }, 'run', '-e', 'esp32') || pioWith({ PLATFORMIO_SRC_DIR: 'SuperLine/examples/EPaper' }, 'run', '-e', 'epaper') || pioWith({ PLATFORMIO_SRC_DIR: 'SuperLine/examples/ControlEPaper' }, 'run', '-e', 'epaper'))
 stop()
 process.exit(status)

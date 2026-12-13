@@ -3,6 +3,33 @@
 Generated from conventional commits by [git-cliff](https://git-cliff.org) —
 run `pnpm changelog` rather than editing by hand.
 
+## 2026-12-13
+
+### Features
+
+- **examples:** The Control sketches write their reading straight to the collection ([b965143])
+- **arduino:** Row writes and the full query ([0a4d526])
+- **examples:** Arduino-control gets a scene designer that puts its picture on the e-paper board ([fdcd145])
+- **arduino:** A JWT credential, the connection's env, requests from the server, and whereIn ([a86238d])
+- **examples:** Arduino-control, a deployable server and demo page for Arduino boards ([ea4d721])
+- **arduino:** MessagePack, and frames parsed straight from the socket ([ef1b8a6])
+- **examples:** Playground gets an encoding dial (JSON or MessagePack) ([b51b7d1])
+- **server:** A connection picks its serializer by name at the handshake ([eafd126])
+- **arduino:** SuperLine client library for Arduino boards ([cc0da97])
+
+### Bug Fixes
+
+- **unity:** A native client connects at once where IPv6 does not answer ([a8d6661])
+
+### Performance
+
+- **arduino:** ControlEPaper quick draws use an 8-frame waveform ([992df14])
+- **arduino:** ControlEPaper draws only the changed box and keeps the panel on between draws ([e8fd76b])
+
+### Documentation
+
+- **changelog:** Root aggregate for collections-cloudflare 0.3.3 ([f650c3f])
+
 ## 2026-12-10
 
 ### Bug Fixes

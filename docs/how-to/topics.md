@@ -20,7 +20,7 @@ await sub.ready        // resolves when the server accepts; rejects if denied/di
 sub.unsubscribe()
 ```
 
-`subscribe` returns immediately with a `Subscription`. **Await `sub.ready`** if you need to know the subscription was accepted — it **rejects** with `FORBIDDEN` if `authorizeSubscribe` denies it, or `DISCONNECTED` if the socket drops first. On reconnect, topics **auto re-subscribe**.
+`subscribe` returns immediately with a `Subscription`. **Await `sub.ready`** if you need to know the subscription was accepted — it **rejects** with `FORBIDDEN` if `authorizeSubscribe` returns `false`, or `DISCONNECTED` if the socket drops first. On reconnect, topics **auto re-subscribe**.
 
 ## Publish from the server
 
@@ -36,7 +36,7 @@ srv.publish('announce', { msg: 'maintenance at 5pm' })                  // share
 
 ## Authorize subscriptions
 
-Gate private topics with `authorizeSubscribe` — return `false` or throw to deny (the client's `.ready` rejects `FORBIDDEN`):
+Gate private topics with `authorizeSubscribe` — return `false` to deny (the client's `.ready` rejects `FORBIDDEN`). A thrown `SuperLineError` reaches the client with its own code; any other thrown error arrives as `INTERNAL`:
 
 ```ts
 import { webSocketServerTransport } from '@super-line/transport-websocket'

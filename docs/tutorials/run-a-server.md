@@ -194,7 +194,7 @@ The log pane in the demo above isn't invented — it's super-line's own [LogTape
 
 ```ts
 import { enableSuperLineLogging } from '@super-line/core'
-enableSuperLineLogging({ level: 'debug' }) // pretty console, secrets redacted
+enableSuperLineLogging({ level: 'trace' }) // pretty console, secrets redacted; 'debug' drops the per-request lines
 ```
 
 Re-run the server with these at the top of `server.ts` and you'll see the same `conn` / `dispatch` categories the in-page pane shows.

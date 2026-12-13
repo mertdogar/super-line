@@ -22,7 +22,7 @@ One contract collapses the assembly tax into a single typed surface. Nothing on 
 
 The contract is organized along two axes:
 
-- **Direction** — `clientToServer` (requests) and `serverToClient` (events & topics). Each is a named key on the contract, so there are no positional generics to get backwards.
+- **Direction** — `clientToServer` (requests) and `serverToClient` (events, topics, and server→client requests). Each is a named key on the contract, so there are no positional generics to get backwards.
 - **Role** — a `shared` base plus one block per client role (`user`, `agent`, …). A connection's role is fixed at connect (by `authenticate`) and decides which surface — and which `ctx` — it gets. A cross-role call is rejected with `NOT_FOUND`.
 
 See [The contract](/concepts/the-contract) for the full model.

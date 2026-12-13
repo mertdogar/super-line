@@ -67,7 +67,7 @@ Every file is browsable at [`skills/super-line/`](https://github.com/mertdogar/s
 
 Every page on this site is also published as raw markdown, and the whole site is indexed for LLMs — so you can hand a page (or all of them) to an agent without copying anything by hand.
 
-- **Per-page actions.** Each doc page has a **Copy markdown** button (with **View as Markdown**, **Open in ChatGPT**, and **Open in Claude**). "Open in …" sends the agent the page's markdown URL and asks it to read from there.
+- **Per-page actions.** Each doc page has a **Copy page** button (with **View as Markdown**, **Open in ChatGPT**, and **Open in Claude**) and a **Download** button. "Open in …" sends the agent the page's markdown URL and asks it to read from there.
 - **Any page as markdown.** Append `.md` to a page's URL — e.g. <https://super-line.dogar.biz/concepts/the-contract.md>.
 - **`llms.txt`** — a machine-readable index of every page, at <https://super-line.dogar.biz/llms.txt>.
 - **`llms-full.txt`** — the entire documentation concatenated into one file, at <https://super-line.dogar.biz/llms-full.txt>.

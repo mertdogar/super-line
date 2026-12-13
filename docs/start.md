@@ -108,7 +108,7 @@ send: { input: z.object({ body: z.string().min(1) }), output: z.object({ id: z.s
 ```
 src/client.ts(16,21): error TS2353: Object literal may only specify known properties,
   and 'text' does not exist in type '{ body: string; }'.
-src/server.ts(19,20): error TS2339: Property 'text' does not exist on type '{ body: string; }'.
+src/server.ts(20,20): error TS2339: Property 'text' does not exist on type '{ body: string; }'.
 ```
 
 The server and client can't drift apart, because both read their types from one contract.

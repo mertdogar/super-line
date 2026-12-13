@@ -43,7 +43,7 @@ throw new SuperLineError('RATE_LIMITED', 'slow down', { retryAfter: 5 })
 ## What the client sees
 
 - **Expected failures** — `throw new SuperLineError(code, ...)` from a handler; the client gets that exact `code` (and `data`).
-- **Unexpected throws** — any non-`SuperLineError` thrown becomes `INTERNAL`, so server internals (stack traces, messages) are never leaked. Use [`onError`](/how-to/middleware-lifecycle#lifecycle-hooks) to log the real error server-side.
+- **Unexpected throws** — any non-`SuperLineError` thrown becomes `INTERNAL`, so server internals (stack traces, messages) are never leaked. Use [`onError`](/how-to/middleware-lifecycle#hook-the-connection-lifecycle) to log the real error server-side.
 - **Validation** — bad inbound input rejects with `VALIDATION` before your handler runs.
 
 ## Don't return error sentinels

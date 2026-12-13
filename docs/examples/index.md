@@ -99,11 +99,11 @@ pnpm --filter @super-line/example-synced-canvas-yjs dev         # http://localho
 pnpm --filter @super-line/example-synced-canvas-automerge dev   # http://localhost:5173
 ```
 
-Demonstrates: [CRDT document collections](/collections/), [events & rooms](/how-to/events-rooms), [requests](/how-to/requests).
+Demonstrates: [events & rooms](/how-to/events-rooms), [requests](/how-to/requests) — a hand-rolled CRDT relay; for the built-in version see [CRDT document collections](/collections/crdt-documents).
 
 ## ai-canvas — a server-side AI agent as a co-writer
 
-The [synced-canvas](#synced-canvas-roll-your-own-crdt-raw-relay) board rebuilt on a [CRDT document collection](/collections/crdt-documents) (`@super-line/collections-crdt-memory` in `document` mode — typed and validated on every write), with a **server-side LLM agent that co-edits the same board**. Type a prompt ("add three blue squares in a row, then delete the red one") — a single `agentEdit` request opens a reactive co-writer (`srv.collection('scene').open(id)`), reads the live board (`getSnapshot`), and drives it with four tools mapped onto doc primitives — `update` to add/move/recolor, `delete(path)` to remove. The agent's edits fan out to every tab and **merge** with your concurrent drags (document-mode CRDT), so you can keep editing while it works. Built with the [AI SDK](https://ai-sdk.dev) over the [Vercel AI Gateway](https://vercel.com/docs/ai-gateway); the board itself is a fully working collaborative canvas even without a key. Open two windows (`?name=ada`, `?name=bob`) — server and web bind `0.0.0.0`, so a phone on the same network can join too.
+The [synced-canvas](#synced-canvas-—-roll-your-own-crdt-raw-relay) board rebuilt on a [CRDT document collection](/collections/crdt-documents) (`@super-line/collections-crdt-memory` in `document` mode — typed and validated on every write), with a **server-side LLM agent that co-edits the same board**. Type a prompt ("add three blue squares in a row, then delete the red one") — a single `agentEdit` request opens a reactive co-writer (`srv.collection('scene').open(id)`), reads the live board (`getSnapshot`), and drives it with four tools mapped onto doc primitives — `update` to add/move/recolor, `delete(path)` to remove. The agent's edits fan out to every tab and **merge** with your concurrent drags (document-mode CRDT), so you can keep editing while it works. Built with the [AI SDK](https://ai-sdk.dev) over the [Vercel AI Gateway](https://vercel.com/docs/ai-gateway); the board itself is a fully working collaborative canvas even without a key. Open two windows (`?name=ada`, `?name=bob`) — server and web bind `0.0.0.0`, so a phone on the same network can join too.
 
 ```bash
 cp examples/ai-canvas/.env.example examples/ai-canvas/.env   # set AI_GATEWAY_API_KEY
@@ -114,7 +114,7 @@ Demonstrates: [CRDT document collections](/collections/crdt-documents), the reac
 
 ## ai-canvas-pglite — the AI canvas, re-clustered over Postgres + Electric
 
-The [ai-canvas](#ai-canvas-a-server-side-ai-agent-as-a-co-writer) board re-clustered across **two nodes** on the self-clustering [`@super-line/collections-crdt-pglite`](/collections/crdt-documents) **CRDT document collection**. Same UX — drag shapes, ask a server-side AI agent ("add three blue circles in a row, then delete the red one") — but CRDT convergence rides **central Postgres + Electric**, not super-line's adapter. Every write is validated against the contract schema, then appended as an opaque Yjs delta to an append-only op-log in Postgres; Electric streams it to each node's in-memory PGlite replica, which folds the deltas and fans them to its local tabs. Concurrent edits to *different* shapes merge across nodes (`clustering: 'self'`). A separate broker-less libp2p mesh carries presence/inspector so the Control Center sees the whole cluster. Needs Docker; the board works without an AI Gateway key (only the agent request needs one).
+The [ai-canvas](#ai-canvas-—-a-server-side-ai-agent-as-a-co-writer) board re-clustered across **two nodes** on the self-clustering [`@super-line/collections-crdt-pglite`](/collections/crdt-documents) **CRDT document collection**. Same UX — drag shapes, ask a server-side AI agent ("add three blue circles in a row, then delete the red one") — but CRDT convergence rides **central Postgres + Electric**, not super-line's adapter. Every write is validated against the contract schema, then appended as an opaque Yjs delta to an append-only op-log in Postgres; Electric streams it to each node's in-memory PGlite replica, which folds the deltas and fans them to its local tabs. Concurrent edits to *different* shapes merge across nodes (`clustering: 'self'`). A separate broker-less libp2p mesh carries presence/inspector so the Control Center sees the whole cluster. Needs Docker; the board works without an AI Gateway key (only the agent request needs one).
 
 ```bash
 cp examples/ai-canvas-pglite/.env.example examples/ai-canvas-pglite/.env   # set AI_GATEWAY_API_KEY
@@ -226,7 +226,7 @@ Demonstrates: [scaling & adapters](/how-to/choose-an-adapter), [the cluster even
 
 ## scaling-rabbitmq — the same cluster over RabbitMQ
 
-[`scaling`](#scaling-a-real-multi-node-cluster) with **RabbitMQ** as the substrate instead of Redis (via [`@super-line/adapter-rabbitmq`](/how-to/adapter-rabbitmq)): RabbitMQ + a Caddy load balancer + 3 nodes + 6 client containers. Channels become routing keys on a `direct` exchange, so the broker selectively routes each message only to the nodes that subscribed. Same room/topic/cluster-event-bus fan-out across processes; the only structural change is the (async) adapter factory. The RabbitMQ management UI is at `http://localhost:15672` (`superline` / `superline`). Needs Docker.
+[`scaling`](#scaling-—-a-real-multi-node-cluster) with **RabbitMQ** as the substrate instead of Redis (via [`@super-line/adapter-rabbitmq`](/how-to/adapter-rabbitmq)): RabbitMQ + a Caddy load balancer + 3 nodes + 6 client containers. Channels become routing keys on a `direct` exchange, so the broker selectively routes each message only to the nodes that subscribed. Same room/topic/cluster-event-bus fan-out across processes; the only structural change is the (async) adapter factory. The RabbitMQ management UI is at `http://localhost:15672` (`superline` / `superline`). Needs Docker.
 
 ```bash
 cd examples/scaling-rabbitmq && docker compose up
@@ -236,7 +236,7 @@ Demonstrates: [scaling & adapters](/how-to/choose-an-adapter), [the RabbitMQ ada
 
 ## scaling-zeromq — the same cluster, brokerless over ZeroMQ
 
-[`scaling`](#scaling-a-real-multi-node-cluster) with **no Redis** — the nodes peer directly over a [ZeroMQ](https://zeromq.org) mesh via [`@super-line/adapter-zeromq`](/how-to/adapter-zeromq). One shared mesh fans out all three flows (room broadcast, topic, and `stats` over the cluster event bus). Discovery is just **plain DNS names** on the compose network — no broker, no peer IDs, no registry; ZeroMQ's `connect` is lazy and auto-reconnecting, so nodes start in any order. Mesh mode suits a handful of nodes; for a larger fleet run a forwarder (`npx super-line-zeromq-proxy`). Needs Docker.
+[`scaling`](#scaling-—-a-real-multi-node-cluster) with **no Redis** — the nodes peer directly over a [ZeroMQ](https://zeromq.org) mesh via [`@super-line/adapter-zeromq`](/how-to/adapter-zeromq). One shared mesh fans out all three flows (room broadcast, topic, and `stats` over the cluster event bus). Discovery is just **plain DNS names** on the compose network — no broker, no peer IDs, no registry; ZeroMQ's `connect` is lazy and auto-reconnecting, so nodes start in any order. Mesh mode suits a handful of nodes; for a larger fleet run a forwarder (`npx super-line-zeromq-proxy`). Needs Docker.
 
 ```bash
 cd examples/scaling-zeromq && docker compose up
@@ -246,7 +246,7 @@ Demonstrates: [scaling & adapters](/how-to/choose-an-adapter), [the ZeroMQ adapt
 
 ## react-chat-cluster — the browser app, across two servers
 
-[`react-chat`](#react-chat-browser-app) behind a real cluster via Docker Compose: **Redis + 2 server nodes + a Caddy** that serves the built SPA *and* round-robins `/ws` across the nodes. Open `http://localhost:8080` in several tabs — each lands on a different node (shown in the header), yet messages cross servers via a `room.broadcast` over the Redis adapter, and the online count is cluster-wide via `cluster.room(...)`. Needs Docker.
+[`react-chat`](#react-chat-—-browser-app) behind a real cluster via Docker Compose: **Redis + 2 server nodes + a Caddy** that serves the built SPA *and* round-robins `/ws` across the nodes. Open `http://localhost:8080` in several tabs — each lands on a different node (shown in the header), yet messages cross servers via a `room.broadcast` over the Redis adapter, and the online count is cluster-wide via `cluster.room(...)`. Needs Docker.
 
 ```bash
 cd examples/react-chat-cluster && docker compose up
@@ -268,7 +268,7 @@ Demonstrates: [React hooks](/how-to/react), [scaling & adapters](/how-to/adapter
 
 ## react-chat-cluster-rabbitmq — the same cluster over RabbitMQ
 
-[`react-chat-cluster`](#react-chat-cluster-the-browser-app-across-two-servers) with **RabbitMQ** as the broker (via [`@super-line/adapter-rabbitmq`](/how-to/adapter-rabbitmq)) instead of Redis — same React SPA, same Control Center. A single Caddy serves the SPA and `round_robin`s `/ws` across two nodes; messages cross process boundaries through the broker, and the cluster-wide online count comes from the adapter's **gossip-replicated** presence directory (eventually consistent — RabbitMQ has no shared key-value store). The only structural change from the Redis variant is the (async) adapter line. Ports are offset so all three cluster variants run at once. Needs Docker.
+[`react-chat-cluster`](#react-chat-cluster-—-the-browser-app-across-two-servers) with **RabbitMQ** as the broker (via [`@super-line/adapter-rabbitmq`](/how-to/adapter-rabbitmq)) instead of Redis — same React SPA, same Control Center. A single Caddy serves the SPA and `round_robin`s `/ws` across two nodes; messages cross process boundaries through the broker, and the cluster-wide online count comes from the adapter's **gossip-replicated** presence directory (eventually consistent — RabbitMQ has no shared key-value store). The only structural change from the Redis variant is the (async) adapter line. Ports are offset so all three cluster variants run at once. Needs Docker.
 
 ```bash
 cd examples/react-chat-cluster-rabbitmq && docker compose up --build
@@ -280,7 +280,7 @@ Demonstrates: [React hooks](/how-to/react), [the RabbitMQ adapter](/how-to/adapt
 
 ## react-chat-cluster-zeromq — delete your broker
 
-[`react-chat-cluster`](#react-chat-cluster-the-browser-app-across-two-servers) with **Redis deleted** — same React app, same Control Center, same behavior, but **no broker service** in the stack. Three nodes peer directly over a [ZeroMQ](https://zeromq.org) mesh (via [`@super-line/adapter-zeromq`](/how-to/adapter-zeromq)), so a message typed in a tab on node-1 still reaches a tab on node-3. The only code change is the adapter line; discovery is just DNS names on the compose network. The Control Center is the best way to *see* the brokerless mesh — no broker box in the topology, the three nodes peering directly. Needs Docker.
+[`react-chat-cluster`](#react-chat-cluster-—-the-browser-app-across-two-servers) with **Redis deleted** — same React app, same Control Center, same behavior, but **no broker service** in the stack. Three nodes peer directly over a [ZeroMQ](https://zeromq.org) mesh (via [`@super-line/adapter-zeromq`](/how-to/adapter-zeromq)), so a message typed in a tab on node-1 still reaches a tab on node-3. The only code change is the adapter line; discovery is just DNS names on the compose network. The Control Center is the best way to *see* the brokerless mesh — no broker box in the topology, the three nodes peering directly. Needs Docker.
 
 ```bash
 cd examples/react-chat-cluster-zeromq && docker compose up --build
@@ -292,7 +292,7 @@ Demonstrates: [React hooks](/how-to/react), [the ZeroMQ adapter](/how-to/adapter
 
 ## libp2p-nat — servers behind NAT, browsers over WebRTC
 
-A chat cluster where the **servers aren't directly reachable** — their libp2p nodes advertise *only* a `/p2p-circuit` reservation and `/webrtc`. Browser clients, sitting outside the network entirely, reach them over **WebRTC**, signalled through one small public relay that also lets the servers discover and mesh with each other. One libp2p node per server feeds both the libp2p **transport** (browser↔server) and the libp2p **adapter** (server↔server); STUN (`src/ice.ts`) is what lets WebRTC cross real NATs (a phone on cellular reaching a server behind a home router). Reuses the [`react-chat-cluster-libp2p`](#react-chat-cluster-libp2p-the-same-cluster-no-broker) contract and UI nearly unchanged — only the connectivity differs. Needs Docker.
+A chat cluster where the **servers aren't directly reachable** — their libp2p nodes advertise *only* a `/p2p-circuit` reservation and `/webrtc`. Browser clients, sitting outside the network entirely, reach them over **WebRTC**, signalled through one small public relay that also lets the servers discover and mesh with each other. One libp2p node per server feeds both the libp2p **transport** (browser↔server) and the libp2p **adapter** (server↔server); STUN (`src/ice.ts`) is what lets WebRTC cross real NATs (a phone on cellular reaching a server behind a home router). Reuses the [`react-chat-cluster-libp2p`](#react-chat-cluster-libp2p-—-the-same-cluster-no-broker) contract and UI nearly unchanged — only the connectivity differs. Needs Docker.
 
 ```bash
 cd examples/libp2p-nat && docker compose up --build

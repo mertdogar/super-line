@@ -42,16 +42,18 @@ await guest.confirmPasswordReset({ token, newPassword: 's3cret-pa55phrase' }) //
 ```
 
 - **`requestPasswordReset({ email })` always returns `{ ok: true }`** and never reveals whether the email
-  exists. The `sendPasswordReset` callback fires only if that email has a credential — an unknown address
+  exists. The `sendPasswordReset` callback fires only if that email has a credential and its user is not
+  deactivated — an unknown address
   resolves identically, so the response leaks nothing.
 - **`confirmPasswordReset({ token, newPassword })` rejects** an expired or unknown token, or a token whose
-  owner has been deactivated. On success it rotates the password hash and **revokes every access token and
-  ends every session** — a reset logs the user out of all devices, so the attacker who prompted the reset is
-  cut off too.
+  owner has been deactivated. On success it rotates the password hash, **revokes every access token and
+  ends every session that signed in with one** — every device that logged in with a password is logged out,
+  so the attacker who prompted the reset is cut off too. Sessions opened with an API key or a JWT/sealed
+  assertion are not touched; revoke those credentials separately.
 
-::: tip A reset is a full logout
-Because confirm flushes the user's access tokens and sessions cluster-wide, the account's other live
-connections drop on the next write. Have the user sign in again with the new password.
+::: tip A reset logs out every password sign-in
+Confirm revokes the user's access tokens and closes their access-token connections at once, on every node.
+Have the user sign in again with the new password.
 :::
 
 Next: [The auth lifecycle](/concepts/auth-lifecycle-sealed-tokens) · back to [Choose an auth strategy](/how-to/choose-an-auth-strategy).

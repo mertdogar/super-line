@@ -10,15 +10,15 @@ An auth-enabled super-line deployment moves a user through three credentials, ea
 2. **Session connection.** Connecting with an access token establishes a durable, per-connection **session**. The `AuthContext` on `conn.ctx` tracks the user's id, roles, and connection metadata. A session is server state — it can be listed, presence-tracked, and revoked-and-disconnected.
 3. **Bearer assertion.** When you need a credential that is *short-lived* or that carries a server-authored payload — to cross into another service, or to hand out temporary scoped access — the server mints a **bearer assertion** (a JWT) via `authKit.tokens.mintSigned` / `authKit.tokens.mintSealed`. Assertions are short-lived by default (~15 minutes, `jwt.ttlMs`), and a client connects with one via `params: { jwt }`.
 
-The two credentials are not interchangeable. The **access token** is the long-lived, reusable session key; the **bearer assertion** is the short-lived, single-purpose credential for stateless and cross-service connects. Do not reach for a JWT where a session would do — reach for it precisely when you *don't* want a session.
+The two credentials are not interchangeable. The **access token** is the long-lived, reusable sign-in credential; the **bearer assertion** is the short-lived, single-purpose credential for cross-service connects and server-authored payloads. Both open a session: every authenticated connect, whichever credential it used, gets its own session row.
 
 ::: warning There is no client-facing mint
 Bearer assertions are **server-minted only** — the former `getToken` client request is gone. A client obtains one out-of-band: the server mints it behind an authenticated route (an access token identifies the user; the server mints for them), the client fetches it, then connects with `params: { jwt }`. See [JWT & sealed tokens](/how-to/auth-jwt-sealed-tokens).
 :::
 
-### Connecting with an assertion is *nearly* stateless
+### Connecting with an assertion skips the token lookup
 
-Connecting with a bearer assertion skips the **session lookup** — there is no session row to read, which is the whole point of a stateless credential. But it is not database-free: the connect path still performs exactly **one user-row read**, the deactivation check. This is the one deliberate dent in statelessness: an assertion is stored nowhere, so `authKit.revoke()` cannot reach it and `authKit.users.deactivate()` remains the emergency stop — and honouring `deactivate` means reading the row. Frame a JWT connect as *sessionless*, not *stateless*.
+Connecting with a bearer assertion verifies it by signature (or decryption) and expiry alone — there is no token row to look up. It is not database-free: the connect path reads the **user row** once (the deactivation check, which also supplies a sealed assertion's roles), then, like every authenticated connect, writes a **session row** so the connection shows in presence and can be ended. An assertion itself is stored nowhere, so `authKit.revoke()` cannot reach it and `authKit.users.deactivate()` remains the emergency stop — and honouring `deactivate` is why the user row is read.
 
 ## Signed vs. sealed assertions: a deliberate asymmetry
 

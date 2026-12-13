@@ -36,7 +36,7 @@ You don't need an adapter for one process — the default in-memory adapter hand
 | **[ZeroMQ](/how-to/adapter-zeromq)** | you want the **lightest** broker-less option | gossip (eventual) | direct sockets; mesh O(N²) or proxy mode |
 | **[libp2p](/how-to/adapter-libp2p)** | decentralized **self-hosted / edge** | gossip (eventual) | NAT traversal, encrypted, discovery; ESM-only |
 
-All four implement the same `Adapter` seam, so switching is a one-line change. **Redis** is the default; the three broker-less options trade central presence for one fewer service to run.
+All four implement the same `Adapter` seam, so switching is a one-line change. **Redis** is the default; RabbitMQ also runs through a broker, while the two broker-less options (ZeroMQ, libp2p) trade central presence for one fewer service to run.
 
 ::: warning An adapter does not make queues cluster-safe
 [`plugin-queue`](/how-to/plugin-queue) coordinates through its **collection backend**, not the adapter: a shared Postgres backend (`@super-line/collections-pglite`) is what makes claims, cancellation, cron and concurrency cluster-wide. The adapter only shortens wake-up latency and feeds topology — durable polling stays the correctness path. On a single-node backend (memory · sqlite) each node keeps its own private jobs, slots and cron ticks no matter which adapter you add. See [Run queues across a cluster](/how-to/queue-clusters).

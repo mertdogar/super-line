@@ -71,11 +71,11 @@ return {
 }
 ```
 
-A throwing **middleware** keeps its meaning — it rejects the operation (return a `SuperLineError` code to shape the wire error). A throwing **lifecycle hook** is isolated and routed to `onError`. Middleware is the only interception seam a plugin gets — see [what plugins don't do](/concepts/plugins#what-plugins-don-t-do).
+A throwing **middleware** keeps its meaning — it rejects the operation (return a `SuperLineError` code to shape the wire error). A throwing **lifecycle hook** is isolated and routed to `onError`. Middleware is the only interception seam a plugin gets — see [what plugins don't do](/concepts/plugins#what-plugins-deliberately-don-t-do).
 
 ## 3 · Aggregate across the cluster with `setup` + a channel
 
-The tap is node-local, so a two-node cluster has two half-counts. To build a cluster-wide view, pair the tap with a **plugin channel** — a private, cluster-wide pub/sub lane under a reserved `x:<plugin>:` prefix, fanned out over whatever [adapter](/how-to/choose-an-adapter) you run. Wire it in `setup`, which runs once at construction with the [`PluginContext`](/concepts/plugins#setup-and-the-plugincontext) and may return a dispose function called on `server.close()`.
+The tap is node-local, so a two-node cluster has two half-counts. To build a cluster-wide view, pair the tap with a **plugin channel** — a private, cluster-wide pub/sub lane under a reserved `x:<plugin>:` prefix, fanned out over whatever [adapter](/how-to/choose-an-adapter) you run. Wire it in `setup`, which runs once at construction with the [`PluginContext`](/concepts/plugins#plugin-private-cluster-channels) and may return a dispose function called on `server.close()`.
 
 ```ts
 export function activity(): SuperLinePlugin {

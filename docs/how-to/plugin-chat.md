@@ -37,7 +37,7 @@ runnable file. This page is the reference you reach for afterwards.
 ### 1 · Contract
 
 `chatContract()` merges six collections (`channels` / `memberships` / `messages` / `messageParts` /
-`resources` / `resourcePresence`) and the 20 mutation requests into your contract. It sits alongside `authContract()`.
+`resources` / `resourcePresence`) and its 21 requests into your contract. It sits alongside `authContract()`.
 
 ```ts
 import { defineContract } from '@super-line/core'
@@ -66,13 +66,13 @@ plugins: [authContract(), chatContract({ content })]
 ::: warning Structured bodies + streaming
 If you pass a `content` schema **and** stream messages, you must also give the server a
 `chat({ streaming: { project } })` so it can derive the settled body from the final parts — the default
-text-join only fits `z.string()`. See [Stream an agent's turn](/how-to/chat-streaming#structured-content).
+text-join only fits `z.string()`. See [Stream an agent's turn](/how-to/chat-streaming#limits).
 :::
 
 ### 2 · Server
 
 `chat({ contract, hooks? })` returns `chatKit`. Register `chatKit.plugin` — it ships the row policies
-(read = membership-scoped RLS; write = deny, so collections are a read-only sync surface) and the 20
+(read = membership-scoped RLS; write = deny, so collections are a read-only sync surface) and the 21
 request handlers. Everything else is subtracted from your `implement()`.
 
 ```ts

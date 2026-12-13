@@ -1,6 +1,6 @@
 # chat-supervisor's terminal cockpit
 
-The [chat-supervisor example](/examples/#chat-supervisor-a-human-and-an-ai-agent-co-edit-a-canvas)
+The [chat-supervisor example](/examples/#chat-supervisor-—-a-human-and-an-ai-agent-co-edit-a-canvas)
 has **three faces on one server**: the web app, a full **terminal cockpit**, and a
 [headless line protocol](/how-to/chat-headless). This page is the terminal story — the same
 channel, the same streaming delegation cards, and the same live sticky-note canvas, rendered with
@@ -20,7 +20,7 @@ delegation tree into bordered cards, `useChannelResources` finds the channel's c
 `useResourcePresence` draws the `◉` viewer line, and the native `useDoc`-style handle writes your
 drags and edits back — none of it knows it's rendering to a terminal framebuffer instead of the
 DOM. If you're evaluating whether super-line's react layer survives outside a browser: this is the
-proof, running against a live server in CI (`src/tui/smoke.tsx`).
+proof, and `pnpm tui:smoke` (`src/tui/smoke.tsx`) runs it against a live server.
 
 ```
 │ ✎ editor: add four sticky notes …            │  │┌─ Canvas ──────────────────────┐│

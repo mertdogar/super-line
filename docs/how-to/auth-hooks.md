@@ -122,8 +122,9 @@ hooks: {
 - **Cascades are silent.** `users.deactivate` and `credentials.setPassword` internally revoke keys/tokens/
   sessions; those internal writes fire **no** `apiKeys.revoke`/`tokens.*` hooks. Audit the composite, not the
   leaves.
-- **`onHookError` defaults to `console.error`** — it catches a non-vetoable throw (`deactivate.before`) and any
-  `after` throw you don't want to reach the caller.
+- **`onHookError` defaults to `console.error`** — it receives the one non-vetoable throw
+  (`users.deactivate.before`). Every other hook's throw, `after` included, reaches the caller; catch inside
+  the hook if it must not.
 
 ::: warning Hook payloads carry raw secrets
 `authenticate.before` sees the handshake's bearer tokens (`query.jwt` / `query.apiKey`); `credentials.*.before`

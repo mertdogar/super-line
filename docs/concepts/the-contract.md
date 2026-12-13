@@ -23,11 +23,11 @@ export const api = defineContract({
 Within `shared` and each role block there are two directions:
 
 - **`clientToServer`** — requests the client may call.
-- **`serverToClient`** — events and topics the client may receive.
+- **`serverToClient`** — events and topics the client may receive, and requests the server may ask the client.
 
 Direction is encoded as **named keys**, never positional generics — you can't accidentally swap them, and there's nothing to keep in sync between the two sides. This is the axis that gives Socket.IO users trouble: there, the split lives in interface generics you thread by position; here it lives in the shape of the object.
 
-## The four flavors
+## The five flavors
 
 Each entry's shape decides how it behaves on the wire. There is no separate registry of message kinds to learn — the flavor falls out of what fields the entry has.
 
@@ -36,13 +36,14 @@ Each entry's shape decides how it behaves on the wire. There is no separate regi
 | **request** | `clientToServer: { input, output }` | client calls, awaits one reply |
 | **event** | `serverToClient: { payload }` | server pushes to recipients it picks |
 | **topic** | `serverToClient: { payload, subscribe: true }` | client subscribes; server publishes |
+| **server request** | `serverToClient: { input, output }` | server asks one connection (`srv.toConn(id).request`), the client answers via `client.implement` |
 | **room** | server API (`srv.room(...)`) | server controls membership; broadcasts a shared event |
 
-A `serverToClient` entry is an **event** by default; adding `subscribe: true` turns it into a **topic** the client opts into. (Topics fold into `serverToClient` so there's just one axis to learn.)
+A `serverToClient` entry is an **event** by default; adding `subscribe: true` turns it into a **topic** the client opts into, and giving it `input`/`output` turns it into a **server request**. (Topics fold into `serverToClient` so there's just one axis to learn.)
 
 A **shared topic** is also the **cluster event bus**: the same declaration types `server.publish` (any node fans out), `server.subscribe` (in-process, cluster-wide server-side consumers with local echo), and `client.subscribe` over the wire — one decl, three subscriber kinds. See [The cluster event bus](/how-to/cluster-event-bus).
 
-The recipes for each flavor live in How-to: [requests](/how-to/requests), [events & rooms](/how-to/events-rooms), and [topics](/how-to/topics). This page is only the model.
+The recipes for each flavor live in How-to: [requests](/how-to/requests), [events & rooms](/how-to/events-rooms), [topics](/how-to/topics), and [server requests](/how-to/introspection-and-presence#ask-a-client-a-question-—-server-→-client-requests). This page is only the model.
 
 ## Roles
 

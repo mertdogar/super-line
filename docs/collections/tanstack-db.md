@@ -46,7 +46,7 @@ const { data } = useLiveQuery((q) =>
 
 ## Optimism
 
-TanStack DB applies mutations **optimistically** — locally, instantly — then reconciles against the server ack. On error it rolls back. That's the layer [`client.collection(n)`](/collections/row-collections#the-primitive-is-non-optimistic) deliberately doesn't provide: the raw sync layer is non-optimistic (a write appears when the server confirms it), and TanStack adds optimism on top.
+TanStack DB applies mutations **optimistically** — locally, instantly — then reconciles against the server ack. On error it rolls back. That's the layer [`client.collection(n)`](/collections/row-collections#client-subscribe-to-subsets-mutate-in-batches) deliberately doesn't provide: the raw sync layer is non-optimistic (a write appears when the server confirms it), and TanStack adds optimism on top.
 
 ## When you don't need TanStack
 
@@ -54,4 +54,4 @@ For a simple filtered list, [`useCollection`](/collections/row-collections#react
 
 ## Run it
 
-[`examples/collections`](https://github.com/mertdogar/super-line/tree/main/examples/collections) shows a `messages ⋈ users` join and optimistic writes with rollback against a real server, and [`examples/collections-chat`](https://github.com/mertdogar/super-line/tree/main/examples/collections-chat) is a full Slack-like app built on the adapter.
+[`examples/collections`](https://github.com/mertdogar/super-line/tree/main/examples/collections) shows a `messages ⋈ users` join and optimistic writes with rollback against a real server.

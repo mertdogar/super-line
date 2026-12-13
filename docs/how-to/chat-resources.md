@@ -22,7 +22,7 @@ channel  ──< resources (registry) >──  CRDT document
 
            membership(channel) ─┐
                                 ├─ gate every read + write + presence row
-           resolveResourceAccess(collection, docId) ─┘
+           channelsOfDoc(collection, docId) ─┘
 ```
 
 **Why a link registry and not just an id convention?** You might imagine encoding the channel into the doc id (`design:canvas-1`) and skipping the registry. It doesn't hold up: a doc's id is often **host content that predates the channel** (a design scene's UUID, a document id) and can be **attached to more than one channel** (`linked` kinds). The id can't carry the membership relationship, so access has to be a lookup — "is this doc attached to a channel you're in?" — which is exactly what the registry answers. It's also what lets a resource move or fan out across channels without rewriting doc ids.
@@ -95,7 +95,7 @@ chatKit.resources.find({ filter?, limit?, offset? })                // → ChatR
 ### The access resolvers
 
 Registration *is* the policy: the guards that gate a resource doc are auto-contributed from the kinds
-you register (see [Access](#_4-·-access-registration-is-the-policy)). The same three resolvers that
+you register (see [Register the kinds](#_2-·-register-the-kinds-one-act-three-effects)). The same three resolvers that
 back those guards are public, so a host writing its **own** row policies over its **own** collections
 answers "who can see this doc?" with the plugin's logic instead of re-deriving it:
 

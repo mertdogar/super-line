@@ -87,6 +87,7 @@ export default defineConfig({
       'packages/**/test/**/*.test.ts',
       'examples/game-arena/test/**/*.test.ts',
       'examples/game-kart/test/**/*.test.ts',
+      'examples/arduino-control/test/**/*.test.ts',
     ],
     exclude: [...configDefaults.exclude, ...heavy, '**/*.workers.test.ts'], // workerd-only files belong to the workers lane
     // The ladder, deliberately ordered: a `waitFor` ceiling is the innermost backstop, a test may

@@ -1,6 +1,7 @@
 import { ChevronDownIcon, LogOutIcon } from 'lucide-react'
 import { useEffect, useState } from 'react'
 import { BoardsCard } from '@/components/boards-card'
+import { DisplayCard } from '@/components/display-card'
 import { PushCard } from '@/components/push-card'
 import { RequestsCard } from '@/components/requests-card'
 import { RowsCard } from '@/components/rows-card'
@@ -72,11 +73,12 @@ export function Panel({ user }: { user: { name: string; email: string } }) {
       <main className="mx-auto max-w-3xl px-4 py-6">
         {line && (
           <Tabs defaultValue="boards">
-            <TabsList className="grid w-full grid-cols-5">
+            <TabsList className="grid w-full grid-cols-6">
               <TabsTrigger value="boards">Boards</TabsTrigger>
               <TabsTrigger value="requests">Requests</TabsTrigger>
               <TabsTrigger value="push">Events & topics</TabsTrigger>
               <TabsTrigger value="rows">Rows</TabsTrigger>
+              <TabsTrigger value="display">Display</TabsTrigger>
               <TabsTrigger value="sketch">Sketch</TabsTrigger>
             </TabsList>
             {/* Every tab stays mounted, so its lists outlive a look at another tab. */}
@@ -91,6 +93,9 @@ export function Panel({ user }: { user: { name: string; email: string } }) {
             </TabsContent>
             <TabsContent value="rows" forceMount className="data-[state=inactive]:hidden">
               <RowsCard line={line} />
+            </TabsContent>
+            <TabsContent value="display" forceMount className="data-[state=inactive]:hidden">
+              <DisplayCard line={line} />
             </TabsContent>
             <TabsContent value="sketch" forceMount className="data-[state=inactive]:hidden">
               <SketchCard />

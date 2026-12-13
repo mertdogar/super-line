@@ -5,6 +5,13 @@ const reading = z.object({ id: z.string().min(1).max(32), room: z.string().max(3
 const text = z.object({ text: z.string().max(120) })
 const delivered = z.object({ devices: z.number() })
 
+// The e-paper picture: 800x480 one-bit pixels in eight strips of 60 rows, each 6000 bytes as base64. A whole
+// picture is too large for one message to a board, and a strip is not.
+const strip = z.string().length(8000).regex(/^[A-Za-z0-9+/]+$/)
+const frame = z.object({ id: z.string(), rev: z.number(), data: strip })
+// A scene as the designer wrote it. The server keeps it and does not look inside.
+const scene = z.record(z.string(), z.unknown()).refine((value) => JSON.stringify(value).length <= 1_000_000, 'The scene is over 1 MB')
+
 const layout = z.enum(['dashboard', 'headline', 'rows'])
 
 const board = z.object({ id: z.string(), label: z.string(), encoding: z.string(), connectedAt: z.number() })
@@ -25,8 +32,8 @@ const rows = {
 }
 
 export const contract = defineContract({
-  // Boards and the page read every row; only the two requests write one.
-  collections: { readings: { schema: reading, key: 'id' } },
+  // Boards and the page read every row; only requests write one.
+  collections: { readings: { schema: reading, key: 'id' }, frame: { schema: frame, key: 'id' } },
   roles: {
     // A board with no key yet: `signIn`'s token opens a `device` connection (`line.token(...)`).
     guest: {
@@ -46,6 +53,11 @@ export const contract = defineContract({
         screen: { input: z.object({ layout, board: z.string().optional() }), output: delivered },
         ticks: { input: z.object({ count: z.number().int().min(1).max(60) }), output: delivered },
         kick: { input: z.void(), output: z.object({ kicked: z.number() }) },
+        // The designer page: `show` keeps the scene and puts its picture on every e-paper board, `clear` takes
+        // the picture off, `scene` reads back what `show` kept.
+        show: { input: z.object({ scene, strips: z.array(strip).length(8) }), output: delivered },
+        clear: { input: z.void(), output: delivered },
+        scene: { input: z.void(), output: z.object({ scene: scene.nullable() }) },
       },
       serverToClient: {
         activity: { payload: activity, subscribe: true },

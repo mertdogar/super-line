@@ -8,7 +8,7 @@
   // Better Auth uses node:crypto and AsyncLocalStorage
   "compatibility_flags": ["nodejs_compat"],
   "routes": [{ "pattern": "arduino-control.dogar.biz", "custom_domain": true }],
-  "build": { "command": "pnpm build", "watch_dir": ["page", "src"] },
+  "build": { "command": "pnpm build", "watch_dir": ["page", "src", "designer/src"] },
   "assets": { "directory": "./dist" },
   // The Worker is bundled from the packages' sources, so it never runs a stale build of them.
   "alias": {

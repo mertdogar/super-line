@@ -4,10 +4,11 @@
   "private": true,
   "type": "module",
   "scripts": {
-    "build": "vite build",
+    "build": "vite build && node scripts/build-designer.mjs",
     "dev": "wrangler d1 migrations apply arduino-control --local && wrangler dev --ip 0.0.0.0 --infer-origin-from-routes=false",
     "typecheck": "tsc --noEmit -p tsconfig.json && tsc --noEmit -p tsconfig.worker.json",
-    "setup:remote": "node scripts/setup-remote.mjs"
+    "setup:remote": "node scripts/setup-remote.mjs",
+    "designer:vendor": "sh scripts/vendor-designer.sh"
   },
   "dependencies": {
     "@better-auth/api-key": "^1.7.30",

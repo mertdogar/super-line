@@ -38,7 +38,7 @@ export class LineNode extends createDurableNode((ctx, _env: Env, base) => {
     ...base,
     collections: cloudflareCollections(ctx.storage, contract.collections),
     serializers: { msgpack },
-    policies: { readings: { read: () => undefined } },
+    policies: { readings: { read: () => undefined }, frame: { read: () => undefined } },
     authenticate: (handshake) => {
       const origin = new URL((handshake.raw as Request).url).origin
       const userId = header(handshake.headers[USER_ID])
@@ -75,6 +75,8 @@ export class LineNode extends createDurableNode((ctx, _env: Env, base) => {
       return null
     },
   }
+
+  const frame = server.collection('frame')
 
   // `ticks` asks for a burst on the `tick` topic. The alarm sends one a second and stops by itself, so an idle
   // object sleeps.
@@ -131,6 +133,22 @@ export class LineNode extends createDurableNode((ctx, _env: Env, base) => {
         for (const conn of dropped) conn.close()
         return { kicked: dropped.length }
       },
+      // One row per strip, each its own change, so no message to a board holds more than one. A board draws
+      // the picture once all eight carry the same `rev`.
+      show: async ({ scene, strips }) => {
+        ctx.storage.kv.put('scene', scene)
+        const rev = Date.now()
+        for (const [at, data] of strips.entries()) {
+          const row = { id: String(at), rev, data }
+          await ((await frame.read(row.id)) ? frame.update(row) : frame.insert(row))
+        }
+        return { devices: devices().length }
+      },
+      clear: async () => {
+        for (let at = 0; at < 8; at++) if (await frame.read(String(at))) await frame.delete(String(at))
+        return { devices: devices().length }
+      },
+      scene: () => ({ scene: ctx.storage.kv.get<Record<string, unknown>>('scene') ?? null }),
     },
     device: {
       setReading: (row, who, conn) => {

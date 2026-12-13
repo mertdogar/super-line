@@ -2,6 +2,7 @@
 // e-Paper ESP32 Driver Board shows what the arduino-control example server (examples/arduino-control in the
 // super-line repository) sends. Each part of the screen is one pattern: the `headline` and `tick` topics, the `led`
 // and `screen` events, the rows of `readings`, and the answers to the board's own requests.
+// A picture sent from the page's designer (the `frame` rows) takes the whole screen until the page clears it.
 // Needs the GxEPD2 library, which is a dependency of this sketch only.
 // Only the part that changed is redrawn (about 0.4 s, with a shortened waveform); line.loop() does not run during it.
 // Define SUPERLINE_PLAIN to connect over ws:// (a server on your own network), SUPERLINE_JSON to speak JSON.
@@ -15,6 +16,7 @@
 #include <Fonts/FreeSans12pt7b.h>
 #include <Fonts/FreeSansBold12pt7b.h>
 #include <Fonts/FreeSansBold24pt7b.h>
+#include <mbedtls/base64.h>
 #include <SuperLine.h>
 
 #ifndef WIFI_SSID
@@ -122,6 +124,18 @@ struct Reading {
 Reading readings[maxRows];
 size_t readingCount = 0;
 bool snapshotStarts = true;
+
+// A picture is eight rows of `frame`, each a strip of 800x60 one-bit pixels as base64. A strip is held from its
+// first arrival; `rev` says which picture it belongs to, 0 when the row is gone.
+const uint8_t stripCount = 8;
+const int16_t stripHeight = 60;
+const size_t stripBytes = 800 / 8 * stripHeight;
+uint8_t* strips[stripCount];
+double stripRev[stripCount];
+bool stripSeen[stripCount];
+bool frameStarts = true;
+double picture = 0;  // the picture the rows hold whole, 0 for none
+double shown = 0;    // the picture on the panel, 0 while the parts are
 
 char label[33] = "";
 char headline[121] = "Waiting for a headline";
@@ -348,6 +362,57 @@ void onRow(const SuperLineRow& row) {
   mark(ROWS);
 }
 
+// The strips go to the panel as they are, with no drawing in between.
+void paintPicture() {
+  unsigned long startedAt = millis();
+  for (uint8_t at = 0; at < stripCount; at++) display.epd2.writeImage(strips[at], 0, at * stripHeight, display.epd2.WIDTH, stripHeight);
+  display.epd2.refresh(false);
+  display.epd2.powerOff();
+  panelOn = false;
+  quickDraws = 0;
+  drawnAt = millis();
+  Serial.printf("picture drawn in %lu ms, heap %u\n", millis() - startedAt, (unsigned)ESP.getFreeHeap());
+}
+
+void onFrame(const SuperLineRow& row) {
+  // The snapshot comes again after every reconnect: a strip it does not name was removed meanwhile.
+  if (frameStarts && (row.event == SuperLineRowEvent::Snapshot || row.event == SuperLineRowEvent::Ready)) {
+    frameStarts = false;
+    memset(stripSeen, 0, sizeof(stripSeen));
+  }
+  if (row.event == SuperLineRowEvent::Ready) {
+    for (uint8_t at = 0; at < stripCount; at++) {
+      if (!stripSeen[at]) stripRev[at] = 0;
+    }
+  } else {
+    uint8_t at = row.id[0] - '0';
+    if (at >= stripCount || row.id[1]) return;
+    stripSeen[at] = true;
+    double rev = row.event == SuperLineRowEvent::Remove ? 0 : row.data["rev"] | 0.0;
+    if (rev != 0 && rev != stripRev[at]) {
+      const char* data = row.data["data"] | "";
+      if (!strips[at]) strips[at] = (uint8_t*)malloc(stripBytes);
+      size_t length = 0;
+      if (!strips[at] || mbedtls_base64_decode(strips[at], stripBytes, &length, (const unsigned char*)data, strlen(data)) != 0 || length != stripBytes) {
+        Serial.printf("strip %u could not be read\n", at);
+        rev = 0;
+      }
+    }
+    stripRev[at] = rev;
+  }
+  // A picture is whole once every strip carries its rev. Strips change one message at a time, so until
+  // then the panel keeps what it shows.
+  for (uint8_t at = 1; at < stripCount; at++) {
+    if (stripRev[at] != stripRev[0]) return;
+  }
+  picture = stripRev[0];
+  if (picture != 0) return;
+  for (uint8_t at = 0; at < stripCount; at++) {
+    free(strips[at]);
+    strips[at] = nullptr;
+  }
+}
+
 void onState(SuperLineState state) {
   mark(BAR);
   if (state == SuperLineState::Connecting) Serial.println("state: connecting");
@@ -357,6 +422,7 @@ void onState(SuperLineState state) {
   Serial.println("state: open");
   reported = false;
   snapshotStarts = true;
+  frameStarts = true;
   line.request("me", [](const SuperLineResult& result) {
     if (!result.ok) return;
     strlcpy(label, result.data["label"] | "", sizeof(label));
@@ -449,13 +515,22 @@ void setup() {
   line.collection("readings").where("room", "lab").limit(maxRows).subscribe(onRow, [](const SuperLineError& error) {
     Serial.printf("readings refused: %s %s\n", error.code, error.message);
   });
+  line.collection("frame").subscribe(onFrame, [](const SuperLineError& error) {
+    Serial.printf("frame refused: %s %s\n", error.code, error.message);
+  });
   line.begin(SUPERLINE_HOST, SUPERLINE_PORT, "/ws");
 }
 
 void loop() {
   line.loop();
+  // A picture replaces the parts, with a full refresh each way; what changes under it is drawn when it goes.
+  if (picture != shown) {
+    shown = picture;
+    if (shown != 0) paintPicture();
+    else flash = true;
+  }
   // Changes that arrive together are drawn together.
-  if (flash || (changed && millis() - changedAt > 150)) paint();
+  if (shown == 0 && (flash || (changed && millis() - changedAt > 150))) paint();
   rest();
   if (!line.connected()) return;
   if (reported && millis() - reportedAt < REPORT_EVERY_MS) return;

@@ -17,12 +17,38 @@ The page has one tab per feature:
 | Requests | every request a board makes, live | `line.request(...)` |
 | Events & topics | publish a headline, send a burst of ticks, switch a board's LED and its e-paper layout | `line.subscribe(...)`, `line.on(...)` |
 | Rows | the `readings` collection, edited here and by boards | `line.collection(...).subscribe(...)` |
+| Display | the picture on the e-paper board, and the way into the designer that draws it | `line.collection("frame").subscribe(...)` |
 | Sketch | the `Control` example with this server's address filled in | |
 
 The board half is the library's `Control` example (`arduino/SuperLine/examples/Control`). `ControlEPaper` is the
 same board with a 7.5" e-paper panel: the headline, the tick count, the LED, the rows and the board's last report
 each have their own part of the screen, and the page picks one of three layouts. Flash it with
 `PLATFORMIO_SRC_DIR=SuperLine/examples/ControlEPaper` and `-e epaper`.
+
+## The designer
+
+The Display tab opens a scene designer, [super-designer](https://github.com/signalive/super-designer), on a page
+of its own. Its scene is the panel's size, 800x480. **Send to display** turns the scene's current frame into
+one-bit pixels in the browser (dithered, or cut at half brightness) and sends two things to the server:
+
+- **The scene**, as the designer's own scene JSON. The server keeps one per account and does not look inside it.
+  The scene being worked on stays in the browser until it is sent; **Revert to displayed** loads the sent one.
+- **The picture**, as eight strips of 800x60 pixels, one row of the `frame` collection each. A whole picture is
+  48,000 bytes and a board takes 16,384 bytes a message, so a board gets it strip by strip and draws it, with a
+  full refresh, once all eight carry the same `rev`. A board that restarts gets the rows again in its snapshot.
+
+**Clear display** deletes the rows, and the board draws its dashboard again. The scene is kept.
+
+super-designer is a private repository, so its package is not in this one. With access to it:
+
+```bash
+pnpm designer:vendor <path to your super-designer checkout>
+```
+
+packs it into `vendor/` (not in git) and installs `designer/`, a package of its own outside the workspace.
+`pnpm build`, and so `pnpm dev` and a deploy, then build the designer page into `dist/designer` (about 20 MB,
+8 MB of it one WebAssembly file). Without the package the build leaves the page out, and the Display tab still
+shows and clears the picture. `pnpm exec tsc --noEmit -p tsconfig.json` in `designer/` typechecks it.
 
 ## Run it locally
 

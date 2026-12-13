@@ -5,6 +5,13 @@ run `pnpm changelog` rather than editing by hand.
 
 ## 2026-12-13
 
+### Documentation
+
+- A connection picks its encoding from the server's serializers ([05561b0])
+- **changelog:** Root aggregate for unity 0.4.3 ([8198eb5])
+
+## 2026-12-13
+
 ### Features
 
 - **examples:** The Control sketches write their reading straight to the collection ([b965143])

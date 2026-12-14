@@ -281,6 +281,38 @@ line.handle("confirm", [](uint32_t call, JsonVariantConst input) {
 - A request with no handler is answered with `NOT_FOUND`.
 - `handle` returns `false` when its table is full.
 
+#### Large answers
+
+`reply(call, output)` holds the answer in memory about three times: your document, the frame's copy and
+the serialized frame. For bytes that don't fit, a file for example, `replyBase64` reads them from a source
+and sends them as they come, as a base64 string:
+
+```cpp
+size_t readFile(uint8_t* to, size_t most, void* context) {
+  return ((File*)context)->read(to, most);
+}
+
+line.handle("download", [](uint32_t call, JsonVariantConst input) {
+  File file = LittleFS.open("/still.bin");
+  if (!file) return (void)line.fail(call, "NOT_FOUND", "no such file");
+  line.replyBase64(call, "value", file.size(), readFile, &file);  // answers { "value": "<base64>" }
+  file.close();
+});
+```
+
+- The answer is `{ key: "<base64>" }`, or the string itself when `key` is `nullptr`. The output schema in
+  the contract is a string either way, also over MessagePack.
+- `length` is the number of bytes before base64. It must be known up front: a WebSocket frame states its
+  length before its first byte.
+- The source is called from inside `replyBase64` until it has given `length` bytes. It may give fewer
+  than asked per call. It must not call the `SuperLine` object.
+- The library uses about 600 bytes of stack for this and no heap, whatever the length.
+- A frame that has started can't be taken back. If the source returns 0 before `length` bytes, or the
+  network refuses a write, the connection is dropped and dialed again, `replyBase64` returns `false`, and
+  the server's request fails by its timeout.
+- `replyBase64(call, key, stream, length)` reads from a `Stream` instead of a callback.
+- The whole answer is written inside the call. `loop()` does not run until it returns.
+
 ### The connection's env
 
 `line.onEnv(fn)` receives the values the server keeps for this connection (its

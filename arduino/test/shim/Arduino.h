@@ -58,6 +58,11 @@ class Stream : public Print {
   virtual int available() = 0;
   virtual int read() = 0;
   virtual int peek() = 0;
+  virtual size_t readBytes(char* to, size_t length) {
+    size_t n = 0;
+    for (int c; n < length && (c = read()) >= 0;) to[n++] = (char)c;
+    return n;
+  }
 };
 
 class IPAddress {

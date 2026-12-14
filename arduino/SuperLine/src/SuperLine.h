@@ -85,6 +85,8 @@ typedef void (*SuperLineDataFn)(JsonVariantConst data);  // data is valid only u
 typedef void (*SuperLineErrorFn)(const SuperLineError& error);
 // A request from the server. `call` names it in reply() and fail(); input is valid only until the callback returns.
 typedef void (*SuperLineCallFn)(uint32_t call, JsonVariantConst input);
+// Where replyBase64() gets its bytes: writes up to `most` of the next ones to `to` and returns how many.
+typedef size_t (*SuperLineSourceFn)(uint8_t* to, size_t most, void* context);
 
 enum class SuperLineRowEvent : uint8_t {
   Snapshot,  // one row of the snapshot
@@ -286,6 +288,16 @@ class SuperLine {
   bool reply(uint32_t call);  // answers null
   bool reply(uint32_t call, JsonVariantConst output);
   bool fail(uint32_t call, const char* code, const char* message = "");
+  // Answers with `length` bytes as a base64 string, read from `source` and sent as they come: the answer
+  // is never held in memory, so it may be larger than the free heap. The answer is the string itself, or
+  // { key: string } when key is given (at most 32 characters). The source is called from inside this call
+  // until it has given `length` bytes in all, and must not use the SuperLine object. If it returns 0
+  // before that, or a write fails, the frame cannot be finished: the connection is dropped and dialed
+  // again, and this returns false. It also returns false, with the source never called, when the
+  // connection is not open or has reopened since the request arrived.
+  bool replyBase64(uint32_t call, const char* key, size_t length, SuperLineSourceFn source, void* context = nullptr);
+  // The same from a Stream, a File for example.
+  bool replyBase64(uint32_t call, const char* key, Stream& stream, size_t length);
 
   // Row collections: line.collection("readings").where("room", "a").limit(20).subscribe(fn), and
   // line.collection("readings").insert(row). The name and the where() fields and strings are kept by pointer.

@@ -321,6 +321,39 @@ line.handle("blink", onBlink);
 - **`reply()` and `fail()` return `false`** when the connection isn't open, or has reopened since the
   request arrived. The server has already given up on it.
 
+### Answer with more bytes than fit in memory
+
+`reply(call, output)` holds the answer in memory about three times. To answer with a file or another
+large run of bytes, use `replyBase64`: it reads the bytes from a source and sends them as they come, as a
+base64 string, so the answer can be larger than the free heap.
+
+```cpp
+size_t readFile(uint8_t* to, size_t most, void* context) {
+  return ((File*)context)->read(to, most);
+}
+
+void onDownload(uint32_t call, JsonVariantConst input) {
+  File file = LittleFS.open("/still.bin");
+  if (!file) {
+    line.fail(call, "NOT_FOUND", "no such file");
+    return;
+  }
+  line.replyBase64(call, "value", file.size(), readFile, &file);  // answers { "value": "<base64>" }
+  file.close();
+}
+```
+
+- **The answer is `{ key: "<base64>" }`**, or the string itself when `key` is `nullptr`. Declare the
+  output as a string in the contract. It's a string over MessagePack too.
+- **State the length up front**, in bytes before base64. A WebSocket frame states its length before its
+  first byte.
+- **The source is called inside `replyBase64`** until it has given `length` bytes. It may give fewer than
+  asked per call. It must not call the `SuperLine` object.
+- **A started frame can't be taken back.** If the source returns 0 too early, or a write fails, the
+  connection is dropped and dialed again and `replyBase64` returns `false`. The server's request then
+  fails by its timeout.
+- **`replyBase64(call, key, stream, length)`** reads from a `Stream` instead of a callback.
+
 ## Read the connection's env
 
 The server can keep values for each connection, its [`env`](/how-to/connection-env), and change them while

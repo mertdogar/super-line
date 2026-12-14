@@ -45,6 +45,12 @@ class SuperLineSocket {
   size_t readBytes(char* to, size_t length);
 
   bool send(const char* data, size_t length, bool binary = false);
+  // One message sent in pieces: begin() states its whole length, write() adds bytes until they add up to
+  // it. Nothing else can be sent in between. A write that fails drops the connection, as abort() does
+  // for a message that cannot be finished.
+  bool begin(size_t length, bool binary = false);
+  bool write(const uint8_t* data, size_t length);
+  void abort();
   void close();
 
   bool open() const { return phase == Phase::Open; }
@@ -67,6 +73,7 @@ class SuperLineSocket {
   size_t some(uint8_t* to, size_t most);
   bool fill(uint8_t* to, size_t length);
   bool sendFrame(uint8_t opcode, const uint8_t* payload, size_t length);
+  size_t header(uint8_t* out, uint8_t opcode, size_t length, uint8_t mask[4]);
 
   Client& client;
   SuperLineClock clock;
@@ -93,4 +100,8 @@ class SuperLineSocket {
   bool inMessage = false;      // a message has started and is not read to its end
   bool binaryMessage = false;
   bool ended = false;          // the connection ended and poll() has not said so yet
+
+  uint8_t outMask[4];          // of the message begin() started
+  size_t outAt = 0;
+  size_t outLeft = 0;          // bytes that message still needs
 };

@@ -101,6 +101,7 @@ bool SuperLineSocket::connect(const char* host, uint16_t port, const char* targe
   accepted = false;
   headLength = 0;
   inPayload = false;
+  outLeft = 0;
   if (!client.connect(host, port)) return false;
 
   uint8_t nonce[16];
@@ -139,6 +140,7 @@ SuperLineSocketEvent SuperLineSocket::end(uint16_t closeCode) {
   client.stop();
   inMessage = false;
   ended = true;
+  outLeft = 0;
   phase = Phase::Closed;
   code = closeCode;
   return SuperLineSocketEvent::Closed;
@@ -339,8 +341,8 @@ size_t SuperLineSocket::readBytes(char* to, size_t length) {
   return at;
 }
 
-bool SuperLineSocket::sendFrame(uint8_t frameOpcode, const uint8_t* payload, size_t length) {
-  uint8_t out[256];
+// Writes the frame header and a new mask to out, which holds 14 bytes. Returns the header's length.
+size_t SuperLineSocket::header(uint8_t* out, uint8_t frameOpcode, size_t length, uint8_t mask[4]) {
   size_t n = 0;
   out[n++] = (uint8_t)(0x80 | frameOpcode);
   if (length < 126) {
@@ -354,10 +356,15 @@ bool SuperLineSocket::sendFrame(uint8_t frameOpcode, const uint8_t* payload, siz
     for (int8_t shift = 56; shift >= 0; shift -= 8) out[n++] = (uint8_t)((uint64_t)length >> shift);
   }
   uint32_t r = random32();
-  uint8_t mask[4];
   memcpy(mask, &r, 4);
   memcpy(out + n, mask, 4);
-  n += 4;
+  return n + 4;
+}
+
+bool SuperLineSocket::sendFrame(uint8_t frameOpcode, const uint8_t* payload, size_t length) {
+  uint8_t out[256];
+  uint8_t mask[4];
+  size_t n = header(out, frameOpcode, length, mask);
 
   size_t at = 0;
   do {
@@ -372,10 +379,42 @@ bool SuperLineSocket::sendFrame(uint8_t frameOpcode, const uint8_t* payload, siz
 }
 
 bool SuperLineSocket::send(const char* data, size_t length, bool binary) {
-  if (phase != Phase::Open) return false;
+  if (phase != Phase::Open || outLeft) return false;
   if (sendFrame(binary ? 2 : 1, (const uint8_t*)data, length)) return true;
   end(1006);
   return false;
+}
+
+bool SuperLineSocket::begin(size_t length, bool binary) {
+  if (phase != Phase::Open || outLeft) return false;
+  uint8_t out[14];
+  size_t n = header(out, binary ? 2 : 1, length, outMask);
+  if (client.write(out, n) != n) {
+    end(1006);
+    return false;
+  }
+  outAt = 0;
+  outLeft = length;
+  return true;
+}
+
+bool SuperLineSocket::write(const uint8_t* data, size_t length) {
+  if (phase != Phase::Open || length > outLeft) return false;
+  uint8_t out[256];
+  for (size_t at = 0; at < length;) {
+    size_t n = 0;
+    while (at < length && n < sizeof out) out[n++] = data[at++] ^ outMask[outAt++ & 3];
+    if (client.write(out, n) != n) {
+      end(1006);
+      return false;
+    }
+  }
+  outLeft -= length;
+  return true;
+}
+
+void SuperLineSocket::abort() {
+  if (phase != Phase::Closed) end(1006);
 }
 
 void SuperLineSocket::close() {

@@ -253,4 +253,164 @@ TEST_CASE("the topic and event tables are fixed, one slot per name") {
   CHECK(line.on(names[SUPERLINE_MAX_EVENTS].c_str(), delivered));
 }
 
+
+// Byte i of the test's source is i * 7 + 3; `step` is the most it gives per call and `stopAt` where it runs dry.
+struct Bytes {
+  size_t at = 0;
+  size_t step = 5;
+  size_t stopAt = SIZE_MAX;
+  size_t calls = 0;
+};
+
+static size_t nextBytes(uint8_t* to, size_t most, void* context) {
+  Bytes& bytes = *(Bytes*)context;
+  bytes.calls++;
+  size_t n = most < bytes.step ? most : bytes.step;
+  if (bytes.at + n > bytes.stopAt) n = bytes.stopAt - bytes.at;
+  for (size_t i = 0; i < n; i++) to[i] = (uint8_t)((bytes.at + i) * 7 + 3);
+  bytes.at += n;
+  return n;
+}
+
+static std::string base64Of(size_t length) {
+  static const char alphabet[] = "ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789+/";
+  std::string out;
+  for (size_t i = 0; i < length; i += 3) {
+    auto byte = [&](size_t at) { return at < length ? (uint32_t)(uint8_t)(at * 7 + 3) : 0; };
+    uint32_t v = byte(i) << 16 | byte(i + 1) << 8 | byte(i + 2);
+    out += alphabet[v >> 18];
+    out += alphabet[v >> 12 & 63];
+    out += i + 1 < length ? alphabet[v >> 6 & 63] : '=';
+    out += i + 2 < length ? alphabet[v & 63] : '=';
+  }
+  return out;
+}
+
+static size_t replyLength = 0;
+static const char* replyKey = nullptr;
+static Bytes replyBytes;
+static bool replied = false;
+
+static void answerWithBytes(SuperLine& line, bool packed, const char* key, size_t length, Bytes bytes = Bytes()) {
+  asker = &line;
+  got.clear();
+  peerGet("/log");
+  replyLength = length;
+  replyKey = key;
+  replyBytes = bytes;
+  if (packed) line.msgpack();
+  REQUIRE(line.handle("confirm", [](uint32_t call, JsonVariantConst) {
+    replied = asker->replyBase64(call, replyKey, replyLength, nextBytes, &replyBytes);
+    got.push_back("asked");
+  }));
+  line.begin("127.0.0.1", peerPort(), "/line/sreq");
+  REQUIRE(gotReach(*asker, 1));
+  run(line);
+}
+
+TEST_CASE("replyBase64 sends an answer larger than a frame buffer, read from its source in small pieces") {
+  for (bool packed : {false, true}) {
+    SocketClient client;
+    SuperLine line(client, fakeClock);
+    answerWithBytes(line, packed, "value", 100000);
+    CHECK(replied);
+    CHECK(replyBytes.at == 100000);
+    CHECK(peerGet("/log") == "{\"t\":\"sres\",\"i\":3,\"d\":{\"value\":\"" + base64Of(100000) + "\"}}");
+    CHECK(line.connected());
+  }
+}
+
+TEST_CASE("replyBase64 without a key answers the string itself, padded when the length asks for it") {
+  for (bool packed : {false, true}) {
+    for (size_t length : {0, 1, 2, 3, 191, 192, 193, 385}) {
+      SocketClient client;
+      SuperLine line(client, fakeClock);
+      Bytes bytes;
+      bytes.step = 1000;
+      answerWithBytes(line, packed, nullptr, length, bytes);
+      CHECK(replied);
+      CHECK(peerGet("/log") == "{\"t\":\"sres\",\"i\":3,\"d\":\"" + base64Of(length) + "\"}");
+    }
+  }
+}
+
+TEST_CASE("replyBase64 from a Stream") {
+  struct Text : Stream {
+    const char* at = "hello, board";
+    size_t write(uint8_t) override { return 0; }
+    int available() override { return (int)strlen(at); }
+    int read() override { return *at ? *at++ : -1; }
+    int peek() override { return *at ? *at : -1; }
+  };
+  static Text text;
+  SocketClient client;
+  SuperLine line(client, fakeClock);
+  asker = &line;
+  got.clear();
+  peerGet("/log");
+  REQUIRE(line.handle("confirm", [](uint32_t call, JsonVariantConst) {
+    CHECK(asker->replyBase64(call, nullptr, text, 12));
+    got.push_back("asked");
+  }));
+  line.begin("127.0.0.1", peerPort(), "/line/sreq");
+  REQUIRE(gotReach(line, 1));
+  run(line);
+  CHECK(peerGet("/log") == "{\"t\":\"sres\",\"i\":3,\"d\":\"aGVsbG8sIGJvYXJk\"}");
+}
+
+TEST_CASE("a source that runs dry drops the connection, which is dialed again") {
+  CountingClient client;
+  SuperLine line(client, fakeClock);
+  Bytes bytes;
+  bytes.stopAt = 500;
+  answerWithBytes(line, false, "value", 1000, bytes);
+  CHECK_FALSE(replied);
+  CHECK(peerGet("/log") == "");
+  REQUIRE(reaches(line, State::Connecting));
+  now += 500;
+  REQUIRE(reaches(line, State::Open));
+  CHECK(client.dials == 2);
+}
+
+TEST_CASE("replyBase64 for a call of an earlier connection sends nothing and never calls the source") {
+  CountingClient client;
+  SuperLine line(client, fakeClock);
+  got.clear();
+  peerGet("/log");
+  asked = 0;
+  REQUIRE(line.handle("confirm", [](uint32_t call, JsonVariantConst) {
+    if (!asked) asked = call;
+  }));
+  line.begin("127.0.0.1", peerPort(), "/line/sreq");
+  REQUIRE(reaches(line, State::Open));
+  run(line);
+  REQUIRE(asked != 0);
+  client.stop();
+  REQUIRE(reaches(line, State::Connecting));
+  now += 500;
+  REQUIRE(reaches(line, State::Open));
+  run(line);
+  Bytes bytes;
+  CHECK_FALSE(line.replyBase64(asked, nullptr, 10, nextBytes, &bytes));
+  CHECK(bytes.calls == 0);
+  CHECK(peerGet("/log") == "");
+}
+
+TEST_CASE("a write that fails partway through replyBase64 drops the connection, which is dialed again") {
+  // What a TLS client does when a write makes no progress for its timeout: it writes nothing and returns 0.
+  struct Stalling : CountingClient {
+    size_t write(const uint8_t* buf, size_t size) override { return dials == 1 && sent > 20000 ? 0 : CountingClient::write(buf, size); }
+    using CountingClient::write;
+  };
+  Stalling client;
+  SuperLine line(client, fakeClock);
+  answerWithBytes(line, false, "value", 100000);
+  CHECK_FALSE(replied);
+  CHECK(replyBytes.at < 100000);
+  REQUIRE(reaches(line, State::Connecting));
+  now += 500;
+  REQUIRE(reaches(line, State::Open));
+  CHECK(client.dials == 2);
+}
+
 int main(int argc, char** argv) { return runTests(argc, argv); }

@@ -971,6 +971,85 @@ bool SuperLine::fail(uint32_t call, const char* code, const char* message) {
   return answer(call, frame);
 }
 
+bool SuperLine::replyBase64(uint32_t call, const char* key, size_t length, SuperLineSourceFn source, void* context) {
+  if (current != SuperLineState::Open || !socket.open() || call >> 24 != (opened & 0xFF)) return false;
+  bool packed = encodingName != nullptr;
+  size_t textLength = (length + 2) / 3 * 4;
+
+  // Everything before the string's characters: t, i, then d as the string or as { key: string }.
+  JsonDocument parts;
+  parts.add(call & 0x00FFFFFFUL);
+  parts.add(key);
+  if (key && measure(parts[1]) > 40) return false;
+  char head[112];
+  size_t n = 0;
+  auto bytes = [&](const char* text, size_t count) {
+    memcpy(head + n, text, count);
+    n += count;
+  };
+  auto value = [&](JsonVariantConst v) { n += write(v, head + n, sizeof head - n); };
+  if (packed) {
+    bytes("\x83\xA1t\xA4sres\xA1i", 10);
+    value(parts[0]);
+    bytes("\xA1" "d", 2);
+    if (key) {
+      bytes("\x81", 1);
+      value(parts[1]);
+    }
+    head[n++] = (char)0xDB;
+    for (int8_t shift = 24; shift >= 0; shift -= 8) head[n++] = (char)(textLength >> shift);
+  } else {
+    bytes("{\"t\":\"sres\",\"i\":", 16);
+    value(parts[0]);
+    bytes(",\"d\":", 5);
+    if (key) {
+      bytes("{", 1);
+      value(parts[1]);
+      bytes(":", 1);
+    }
+    bytes("\"", 1);
+  }
+  const char* tail = packed ? "" : key ? "\"}}" : "\"}";
+
+  if (!socket.begin(n + textLength + strlen(tail), packed)) return false;
+  bool sent = socket.write((const uint8_t*)head, n);
+  static const char alphabet[] = "ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789+/";
+  for (size_t left = length; sent && left;) {
+    uint8_t raw[192];
+    size_t count = 0;
+    size_t want = left < sizeof raw ? left : sizeof raw;
+    while (count < want) {
+      size_t got = source(raw + count, want - count, context);
+      if (!got || got > want - count) break;
+      count += got;
+    }
+    if (count < want) {
+      socket.abort();
+      return false;
+    }
+    left -= count;
+    char text[256];
+    size_t o = 0;
+    for (size_t i = 0; i < count; i += 3) {
+      uint32_t v = (uint32_t)raw[i] << 16;
+      if (i + 1 < count) v |= (uint32_t)raw[i + 1] << 8;
+      if (i + 2 < count) v |= raw[i + 2];
+      text[o++] = alphabet[(v >> 18) & 63];
+      text[o++] = alphabet[(v >> 12) & 63];
+      text[o++] = i + 1 < count ? alphabet[(v >> 6) & 63] : '=';
+      text[o++] = i + 2 < count ? alphabet[v & 63] : '=';
+    }
+    sent = socket.write((const uint8_t*)text, o);
+  }
+  return sent && socket.write((const uint8_t*)tail, strlen(tail));
+}
+
+bool SuperLine::replyBase64(uint32_t call, const char* key, Stream& stream, size_t length) {
+  return replyBase64(call, key, length, [](uint8_t* to, size_t most, void* context) {
+    return ((Stream*)context)->readBytes((char*)to, most);
+  }, &stream);
+}
+
 bool SuperLine::request(const char* method, SuperLineResultFn fn, uint32_t timeoutMs) {
   return enqueue("req", method, "d", nullptr, fn, timeoutMs);
 }

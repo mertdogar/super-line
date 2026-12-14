@@ -143,7 +143,8 @@ peer.on('upgrade', (req, socket, head) => {
   peerSockets.handleUpgrade(req, socket, head, (ws) => {
     const held: { i: number; m: string; d?: unknown }[] = []
     ws.on('message', (data, isBinary) => {
-      const text = isBinary ? '' : data.toString()
+      // A binary frame of a `/line/...` connection is MessagePack: the log gets what it decodes to.
+      const text = !isBinary ? data.toString() : path.startsWith('/line/') ? JSON.stringify(decode(data as Buffer)) : ''
       if (text === '{"t":"ping"}') seen.pings++
       if (text === '{"t":"pong"}') seen.pongs++
       else if (text !== '{"t":"ping"}' && path.startsWith('/line/')) log.push(text)
@@ -174,7 +175,10 @@ peer.on('upgrade', (req, socket, head) => {
     // `/line/env` changes the env once the client has sent anything.
     if (path === '/line/env') ws.once('message', () => ws.send('{"t":"env","d":{"base":"https://other.example"}}'))
     if (path === '/line/ping') ws.send('{"t":"ping"}')
-    if (path === '/line/sreq') ws.send('{"t":"sreq","i":3,"m":"confirm","d":{"question":"ok?"}}')
+    if (path === '/line/sreq') {
+      const sreq = { t: 'sreq', i: 3, m: 'confirm', d: { question: 'ok?' } }
+      ws.send(url.searchParams.get('encoding') === 'msgpack' ? encode(sreq) : JSON.stringify(sreq))
+    }
     // `/line/rows` answers a `csub` with a change first and the snapshot after it, the order a real server can produce.
     // `/line/flood` answers it with nine changes and no snapshot.
     if (path === '/line/rows' || path === '/line/flood')

@@ -1,15 +1,26 @@
 import * as React from 'react'
-import { Blocks, Boxes, FileText, Keyboard, LibraryBig, ListTodo, Network, Radio, Settings, Table2, TriangleAlert, X } from 'lucide-react'
-import type {
-  ConnDescriptor,
-  InspectedContract,
-  InspectorEnvelope,
-  NodeStat,
-  NodeView,
-} from '@super-line/core'
+import {
+  Blocks,
+  Boxes,
+  FileText,
+  Keyboard,
+  LibraryBig,
+  ListTodo,
+  Network,
+  PanelRight,
+  Radio,
+  Settings,
+  Table2,
+  TriangleAlert,
+  X,
+} from 'lucide-react'
 import { useInspector, type InspectorCredentials } from '@/hooks/use-inspector'
+import { useCluster } from '@/hooks/use-cluster'
 import { useDirectory } from '@/hooks/use-directory'
+import { navigate, setRouteParams, useRoute } from '@/hooks/use-navigation'
 import { Badge } from '@/components/ui/badge'
+import { Banner } from '@/components/ui/banner'
+import { Button } from '@/components/ui/button'
 import { TopologyGraph } from '@/components/topology-graph'
 import { RoomLens } from '@/components/room-lens'
 import { ConnectionsTable } from '@/components/connections-table'
@@ -23,16 +34,25 @@ import { ResourcesPage } from '@/components/resources-page'
 import { PluginsPage } from '@/components/plugins-page'
 import { StatusDot } from '@/components/status-dot'
 import { BrandMark } from '@/components/brand-mark'
-import { ConnectionState } from '@/components/connection-state'
+import { ConnectionState, DisconnectedBanner } from '@/components/connection-state'
 import { QueuesPage } from '@/components/queues-page'
+import { ShortcutsSheet } from '@/components/shortcuts-sheet'
+import { endpointHost } from '@/lib/endpoint'
+import {
+  formatHighlight,
+  formatRoute,
+  parseHighlight,
+  type RouteParams,
+  type View,
+} from '@/lib/navigation'
+import { digitForView, viewForDigit, viewShortcut } from '@/lib/shortcuts'
 import { queueLensActive } from '@/lib/queue'
 import { version } from '../package.json'
-import { roomsOf, type Highlight } from '@/lib/topology'
+import { roomsOf } from '@/lib/topology'
 import { connectedUsers } from '@/lib/identity'
 import { transportsOf } from '@/lib/transport'
 import { cn, plural } from '@/lib/utils'
 
-type View = 'topology' | 'connections' | 'contract' | 'plugins' | 'collections' | 'feed' | 'settings' | 'resources' | 'queues'
 type NavItem = { id: View; label: string; icon: typeof Network }
 
 const NAV: NavItem[] = [
@@ -88,133 +108,130 @@ function seedCredentials(): InspectorCredentials {
   return { user: readStored(USER_KEY) ?? '', password: readStored(PASSWORD_KEY) ?? '' }
 }
 
-function NavButton({
+/** Collapses to an icon under 1100px; the label stays in the accessible name and the tooltip. */
+function NavLink({
   item,
+  href,
   active,
-  onClick,
+  digit,
 }: {
   item: NavItem
+  href: string
   active: boolean
-  onClick: () => void
+  digit?: string
 }): React.JSX.Element {
   return (
-    <button type="button"
-      onClick={onClick}
+    <a
+      href={href}
+      aria-current={active ? 'page' : undefined}
+      aria-keyshortcuts={digit}
+      title={digit ? `${item.label} (press ${digit})` : item.label}
       className={cn(
-        'flex items-center gap-2 rounded-md px-3 py-2 text-sm transition-colors',
+        'group flex items-center gap-2 rounded-md px-3 py-2 text-sm transition-colors',
         active
           ? 'bg-accent text-accent-foreground'
           : 'text-muted-foreground hover:bg-accent/50 hover:text-foreground',
       )}
     >
-      <item.icon className="h-4 w-4" />
-      {item.label}
-    </button>
+      <item.icon className="h-4 w-4 shrink-0" aria-hidden="true" />
+      <span className="max-[1100px]:sr-only">{item.label}</span>
+      {digit ? (
+        <kbd
+          aria-hidden="true"
+          className="ml-auto font-mono text-xs text-muted-foreground opacity-0 group-hover:opacity-100 group-focus-visible:opacity-100 max-[1100px]:hidden"
+        >
+          {digit}
+        </kbd>
+      ) : null}
+    </a>
   )
 }
 
 export default function App(): React.JSX.Element {
   const [url, setUrl] = React.useState(seedUrl)
   const [credentials, setCredentials] = React.useState(seedCredentials)
-  const [view, setView] = React.useState<View>('topology')
+  const { view, params } = useRoute()
   const [reconnect, setReconnect] = React.useState(0)
   const { client, status, authReason } = useInspector(url, credentials, reconnect)
+  const cluster = useCluster(url, client, status)
+  const { topology, connections, contract, node: nodeView, feed } = cluster
 
-  const [topology, setTopology] = React.useState<NodeStat[]>([])
-  const [connections, setConnections] = React.useState<ConnDescriptor[]>([])
-  const [contract, setContract] = React.useState<InspectedContract | null>(null)
-  const [nodeView, setNodeView] = React.useState<NodeView | null>(null)
-  const [feed, setFeed] = React.useState<InspectorEnvelope[]>([])
-  const [highlight, setHighlight] = React.useState<Highlight | null>(null)
-  const [selectedConnId, setSelectedConnId] = React.useState<string | null>(null)
-  const [selectedNodeId, setSelectedNodeId] = React.useState<string | null>(null)
-  const [loadError, setLoadError] = React.useState<string | null>(null)
-  const [ready, setReady] = React.useState(false)
+  const [dismissedError, setDismissedError] = React.useState<string | null>(null)
   const [showShortcuts, setShowShortcuts] = React.useState(false)
+  const [lensOpen, setLensOpen] = React.useState(false)
 
-  const connect = React.useCallback((next: string, nextCredentials: InspectorCredentials) => {
-    setUrl(next)
-    setCredentials(nextCredentials)
-    writeStored(STORAGE_KEY, next)
-    writeStored(USER_KEY, nextCredentials.user)
-    writeStored(PASSWORD_KEY, nextCredentials.password)
-  }, [])
+  // Each view is left as it was: its nav link goes back to the selection and filters it had.
+  const lastParams = React.useRef(new Map<View, RouteParams>())
+  React.useEffect(() => {
+    lastParams.current.set(view, params)
+  }, [view, params])
+
+  const connect = React.useCallback(
+    (next: string, nextCredentials: InspectorCredentials) => {
+      if (next !== url) {
+        // ids from the old server mean nothing on the new one, and a leftover ?url= would undo this on refresh
+        lastParams.current.clear()
+        const location = new URL(window.location.href)
+        location.searchParams.delete('url')
+        window.history.replaceState(null, '', location)
+        navigate({ view }, { replace: true })
+      }
+      setUrl(next)
+      setCredentials(nextCredentials)
+      setReconnect((n) => n + 1)
+      writeStored(STORAGE_KEY, next)
+      writeStored(USER_KEY, nextCredentials.user)
+      writeStored(PASSWORD_KEY, nextCredentials.password)
+    },
+    [url, view],
+  )
+  const retry = React.useCallback(() => setReconnect((n) => n + 1), [])
+  const openSettings = React.useCallback(() => navigate({ view: 'settings' }), [])
+
+  const highlight = React.useMemo(() => parseHighlight(params.highlight), [params.highlight])
+  const selectedConnId = params.conn ?? null
+  const selectedNodeId = params.node ?? null
+  const closeDetail = React.useCallback(() => setRouteParams({ conn: undefined, node: undefined }, { push: true }), [])
+  const selectConn = React.useCallback(
+    (id: string) => setRouteParams({ conn: id, node: undefined }, { push: true }),
+    [],
+  )
 
   // Topology node selection: a conn opens the shared ConnDetail panel; a server opens NodeDetail. Only one
   // detail is ever open, and the bus node (clusters only) has nothing to inspect.
-  const onTopoSelect = React.useCallback((sel: { id: string; kind: 'bus' | 'server' | 'conn' } | null) => {
-    if (!sel || sel.kind === 'bus') {
-      setSelectedConnId(null)
-      setSelectedNodeId(null)
-      return
-    }
-    if (sel.kind === 'conn') {
-      setSelectedNodeId(null)
-      setSelectedConnId(sel.id)
-    } else {
-      setSelectedConnId(null)
-      setSelectedNodeId(sel.id)
-    }
-  }, [])
+  const onTopoSelect = React.useCallback(
+    (sel: { id: string; kind: 'bus' | 'server' | 'conn' } | null) => {
+      if (sel?.kind === 'conn') selectConn(sel.id)
+      else if (sel?.kind === 'server') setRouteParams({ node: sel.id, conn: undefined }, { push: true })
+      else closeDetail()
+    },
+    [selectConn, closeDetail],
+  )
 
-  // Not connected ⇒ we haven't loaded, so the empty state reads "connecting/closed" not "0 nodes".
-  React.useEffect(() => {
-    if (status !== 'open') setReady(false)
-  }, [status])
+  const mainNav = React.useMemo(
+    () => (queueLensActive(contract) ? NAV : NAV.filter((item) => item.id !== 'queues')),
+    [contract],
+  )
+  const visibleNav = React.useMemo(() => [...mainNav, ...NAV_BOTTOM], [mainNav])
 
-  React.useEffect(() => {
-    if (!client || status !== 'open') return
-    let live = true
-    const load = (): void => {
-      Promise.all([
-        client.getTopology(),
-        client.listConnections(),
-        client.getContract(),
-        client.getNode(),
-      ])
-        .then(([t, conns, ct, nv]) => {
-          if (!live) return
-          setTopology(t)
-          setConnections(conns)
-          setContract(ct)
-          setNodeView(nv)
-          setLoadError(null)
-          setReady(true)
-        })
-        // in a DEBUGGING tool, a silently-swallowed load error reads as "the cluster is empty" — surface it
-        .catch((e: unknown) => {
-          if (live) setLoadError(e instanceof Error ? e.message : String(e))
-        })
-    }
-    load()
-    const off = client.onEvent((event) => {
-      if (!live) return
-      setFeed((prev) => [event, ...prev].slice(0, 200))
-      load()
-    })
-    return () => {
-      live = false
-      off()
-    }
-  }, [client, status])
+  const hrefFor = React.useCallback(
+    (id: View) => formatRoute({ view: id, params: id === view ? params : lastParams.current.get(id) }),
+    [view, params],
+  )
 
-  // Keyboard: digits switch views, `/` focuses the filter, `?` toggles the shortcuts sheet, Esc closes it.
-  // Ignored while typing or inside a dialog (the detail panels own Esc / Tab there).
+  // Keyboard: digits switch views, `/` focuses the filter, `?` toggles the shortcuts sheet.
+  // Ignored while typing; inside a dialog only `?` works.
   React.useEffect(() => {
-    const all = [...NAV, ...NAV_BOTTOM]
     const onKey = (e: KeyboardEvent): void => {
-      if (e.key === 'Escape') {
-        setShowShortcuts(false)
-        return
-      }
-      const t = e.target
-      if (t instanceof HTMLElement && t.closest('input,textarea,select,[contenteditable="true"],[role="dialog"]')) return
+      const target = e.target instanceof HTMLElement ? e.target : null
+      if (target?.closest('input,textarea,select,[contenteditable="true"]')) return
       if (e.metaKey || e.ctrlKey || e.altKey) return
       if (e.key === '?') {
         e.preventDefault()
-        setShowShortcuts((v) => !v)
+        setShowShortcuts((shown) => !shown)
         return
       }
+      if (target?.closest('[role="dialog"]')) return
       if (e.key === '/') {
         const input = document.querySelector<HTMLInputElement>('main input:not([type="range"])')
         if (input) {
@@ -223,12 +240,12 @@ export default function App(): React.JSX.Element {
         }
         return
       }
-      const n = Number(e.key)
-      if (n >= 1 && n <= all.length) setView(all[n - 1]!.id)
+      const next = viewForDigit(visibleNav, e.key)
+      if (next) navigate({ view: next, params: next === view ? params : lastParams.current.get(next) })
     }
     window.addEventListener('keydown', onKey)
     return () => window.removeEventListener('keydown', onKey)
-  }, [])
+  }, [visibleNav, view, params])
 
   // Re-render on a slow cadence so relative "· 3m ago" durations keep ticking on an idle feed.
   const [, tickNow] = React.useState(0)
@@ -237,7 +254,7 @@ export default function App(): React.JSX.Element {
     return () => clearInterval(id)
   }, [])
 
-  const directory = useDirectory(client, contract, connections)
+  const directory = useDirectory(cluster.client, contract, connections)
   const users = React.useMemo(() => connectedUsers(connections, directory), [connections, directory])
 
   const totalConns = topology.reduce((sum, n) => sum + n.connections, 0)
@@ -245,29 +262,28 @@ export default function App(): React.JSX.Element {
   const rooms = React.useMemo(() => roomsOf(connections), [connections])
   const transports = React.useMemo(() => transportsOf(connections), [connections])
 
-  const active = [...NAV, ...NAV_BOTTOM].find((n) => n.id === view)
-  const count =
-    view === 'connections'
-      ? plural(connections.length, 'connection')
-      : view === 'feed'
-        ? plural(feed.length, 'event')
-        : ''
+  const activeItem = [...NAV, ...NAV_BOTTOM].find((item) => item.id === view)!
+  const host = endpointHost(url)
+  React.useEffect(() => {
+    document.title = `${activeItem.label} · ${host} · super-line`
+  }, [activeItem.label, host])
 
-  // Settings/Resources need no connection; the data views show a diagnostic state until a node reports.
+  // Settings/Resources need no connection; the data views show a diagnostic state until something has loaded,
+  // and after that keep their data through a drop.
   const isDataView = view !== 'settings' && view !== 'resources'
-  const showState = isDataView && (status !== 'open' || (ready && topology.length === 0 && !nodeView))
+  const showState = isDataView && (!cluster.loaded || (cluster.current && topology.length === 0 && !nodeView))
+  const isStale = isDataView && cluster.loaded && !cluster.current
+  const countsCurrent = cluster.current && !cluster.errors.topology
 
-  const activeNav = React.useMemo(
-    () => (queueLensActive(contract) ? NAV : NAV.filter((n) => n.id !== 'queues')),
-    [contract],
-  )
+  const loadError = Object.values(cluster.errors).find((message) => message !== undefined)
+  const showLoadError = isDataView && status === 'open' && loadError !== undefined && loadError !== dismissedError
 
   return (
     <div className="flex h-screen w-screen overflow-hidden">
-      <aside className="flex w-56 shrink-0 flex-col border-r bg-card/40">
-        <div className="flex items-center gap-2.5 px-4 py-4">
-          <BrandMark status={status} />
-          <div className="leading-none">
+      <aside className="flex w-56 shrink-0 flex-col overflow-y-auto border-r bg-card/40 max-[1100px]:w-14">
+        <div className="flex items-center gap-2.5 px-4 py-4 max-[1100px]:justify-center max-[1100px]:px-0">
+          <BrandMark status={status} className="h-6 w-11 max-[1100px]:w-9" />
+          <div className="leading-none max-[1100px]:hidden">
             <div className="text-[15px] font-bold tracking-tight">
               super-<span className="text-primary">line</span>
             </div>
@@ -276,215 +292,226 @@ export default function App(): React.JSX.Element {
             </div>
           </div>
         </div>
-        <nav className="flex flex-col gap-1 px-2">
-          {activeNav.map((item) => (
-            <NavButton key={item.id} item={item} active={view === item.id} onClick={() => setView(item.id)} />
+        <nav aria-label="Views" className="flex flex-col gap-1 px-2">
+          {mainNav.map((item) => (
+            <NavLink
+              key={item.id}
+              item={item}
+              href={hrefFor(item.id)}
+              active={view === item.id}
+              digit={digitForView(visibleNav, item.id)}
+            />
           ))}
         </nav>
-        <nav className="mt-auto flex flex-col gap-1 border-t px-2 py-2">
+        <nav aria-label="Settings and help" className="mt-auto flex flex-col gap-1 border-t px-2 py-2">
           {NAV_BOTTOM.map((item) => (
-            <NavButton key={item.id} item={item} active={view === item.id} onClick={() => setView(item.id)} />
+            <NavLink
+              key={item.id}
+              item={item}
+              href={hrefFor(item.id)}
+              active={view === item.id}
+              digit={digitForView(visibleNav, item.id)}
+            />
           ))}
+          <button
+            type="button"
+            onClick={() => setShowShortcuts(true)}
+            aria-haspopup="dialog"
+            aria-keyshortcuts="?"
+            title="Shortcuts (press ?)"
+            className="group flex items-center gap-2 rounded-md px-3 py-2 text-sm text-muted-foreground transition-colors hover:bg-accent/50 hover:text-foreground"
+          >
+            <Keyboard className="h-4 w-4 shrink-0" aria-hidden="true" />
+            <span className="max-[1100px]:sr-only">Shortcuts</span>
+            <kbd aria-hidden="true" className="ml-auto font-mono text-xs max-[1100px]:hidden">
+              ?
+            </kbd>
+          </button>
         </nav>
-        <div className="px-4 py-3 text-[11px] text-muted-foreground">v{version}</div>
+        <div className="px-4 py-3 text-xs text-muted-foreground max-[1100px]:px-0 max-[1100px]:text-center">
+          v{version}
+        </div>
       </aside>
 
       <div className="flex min-w-0 flex-1 flex-col">
         <header className="flex items-center justify-between gap-3 border-b px-4 py-3">
-          <div className="flex items-center gap-2 text-sm font-semibold">
-            {active ? <active.icon className="h-4 w-4 text-muted-foreground" /> : null}
-            {active?.label}
-            {count ? <span className="text-xs font-normal text-muted-foreground">{count}</span> : null}
+          <div className="flex shrink-0 items-center gap-2 text-sm">
+            <activeItem.icon className="h-4 w-4 text-muted-foreground" aria-hidden="true" />
+            <h1 className="font-semibold">{activeItem.label}</h1>
+            {view === 'feed' && cluster.loaded ? (
+              <span className="text-xs text-muted-foreground">{plural(feed.length, 'event')}</span>
+            ) : null}
           </div>
-          <div className="flex items-center gap-3">
-            <StatusDot status={status} />
-            <Badge variant="muted">{plural(topology.length, 'node')}</Badge>
-            <Badge variant="muted">{plural(totalConns, 'conn')}</Badge>
+          <div className="flex min-w-0 items-center gap-3">
+            <a
+              href={formatRoute({ view: 'settings' })}
+              title={`Inspecting ${host}. Change it in Settings`}
+              className="min-w-0 truncate rounded font-mono text-xs text-muted-foreground hover:text-foreground"
+            >
+              {host}
+            </a>
+            <span role="status" className="flex shrink-0">
+              <StatusDot status={status} />
+            </span>
+            <Badge variant="muted" className="shrink-0">
+              {countsCurrent ? plural(topology.length, 'node') : '— nodes'}
+            </Badge>
+            <Badge variant="muted" className="shrink-0">
+              {countsCurrent ? plural(totalConns, 'connection') : '— connections'}
+            </Badge>
           </div>
         </header>
 
-        <main className="relative flex min-h-0 flex-1 flex-col overflow-hidden">
-          {loadError && isDataView && !showState ? (
-            <div className="flex items-center gap-2 border-b border-destructive/30 bg-destructive/10 px-4 py-2 text-xs text-destructive">
-              <TriangleAlert className="h-3.5 w-3.5 shrink-0" />
-              <span className="min-w-0 flex-1 truncate">Inspector request failed — {loadError}</span>
-              <button
-                type="button"
-                onClick={() => setReconnect((n) => n + 1)}
-                className="shrink-0 rounded px-1.5 py-0.5 font-medium hover:bg-destructive/20 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-destructive"
-              >
-                Retry
-              </button>
-              <button
-                type="button"
-                onClick={() => setLoadError(null)}
-                aria-label="Dismiss error"
-                className="shrink-0 rounded p-0.5 hover:bg-destructive/20 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-destructive"
-              >
-                <X className="h-3.5 w-3.5" />
-              </button>
-            </div>
+        <main className="flex min-h-0 flex-1 flex-col overflow-hidden">
+          {isDataView && cluster.loaded && status !== 'open' ? (
+            <DisconnectedBanner
+              status={status}
+              lostAt={cluster.lostAt}
+              authReason={authReason}
+              onRetry={retry}
+              onOpenSettings={openSettings}
+            />
+          ) : null}
+          {showLoadError ? (
+            <Banner
+              icon={TriangleAlert}
+              actions={
+                <>
+                  <Button size="xs" variant="ghost" onClick={retry}>
+                    Retry
+                  </Button>
+                  <Button
+                    size="xs"
+                    variant="ghost"
+                    onClick={() => setDismissedError(loadError)}
+                    aria-label="Dismiss error"
+                  >
+                    <X className="h-3.5 w-3.5" />
+                  </Button>
+                </>
+              }
+            >
+              Inspector request failed: {loadError}
+            </Banner>
           ) : null}
 
-          {showState ? (
-            <ConnectionState
-              status={status}
-              url={url}
-              authReason={authReason}
-              onRetry={() => setReconnect((n) => n + 1)}
-              onOpenSettings={() => setView('settings')}
-            />
-          ) : view === 'topology' ? (
-            <div className="flex min-h-0 flex-1">
-              <div className="min-w-0 flex-1">
-                <TopologyGraph
-                  topology={topology}
-                  connections={connections}
-                  node={nodeView}
-                  highlight={highlight}
-                  directory={directory}
-                  selectedId={selectedConnId ?? selectedNodeId}
-                  onSelect={onTopoSelect}
-                />
-              </div>
-              <RoomLens
-                roles={roles}
-                rooms={rooms}
-                topics={nodeView?.topics ?? []}
-                transports={transports}
-                users={users}
-                selected={highlight}
-                onSelect={setHighlight}
+          <div className={cn('relative flex min-h-0 flex-1 flex-col', isStale && 'cc-stale')}>
+            {showState ? (
+              <ConnectionState
+                status={status === 'open' && !cluster.current ? 'connecting' : status}
+                url={url}
+                authReason={authReason}
+                onRetry={retry}
+                onOpenSettings={openSettings}
               />
-            </div>
-          ) : (
-            <div className="min-h-0 flex-1 overflow-auto p-4">
-              {view === 'connections' && (
-                <ConnectionsTable
-                  connections={connections}
-                  directory={directory}
-                  selectedId={selectedConnId}
-                  onSelect={setSelectedConnId}
-                />
-              )}
-              {view === 'contract' &&
-                (contract ? (
-                  <ContractExplorer contract={contract} />
-                ) : (
-                  <p className="text-sm text-muted-foreground">No contract.</p>
-                ))}
-              {view === 'plugins' && <PluginsPage contract={contract} />}
-              {view === 'collections' && <CollectionsExplorer client={client} contract={contract} />}
-              {view === 'feed' && <LiveFeed events={feed} connections={connections} topology={topology} />}
-              {view === 'queues' && <QueuesPage client={client} />}
-              {view === 'settings' && (
-                <SettingsPage
-                  url={url}
-                  credentials={credentials}
-                  status={status}
-                  authReason={authReason}
-                  onConnect={connect}
-                />
-              )}
-              {view === 'resources' && <ResourcesPage />}
-            </div>
-          )}
+            ) : view === 'topology' ? (
+              <div className="flex min-h-0 flex-1">
+                <div className="relative min-w-0 flex-1">
+                  <TopologyGraph
+                    topology={topology}
+                    connections={connections}
+                    node={nodeView}
+                    highlight={highlight}
+                    directory={directory}
+                    selectedId={selectedConnId ?? selectedNodeId}
+                    onSelect={onTopoSelect}
+                  />
+                  <button
+                    type="button"
+                    onClick={() => setLensOpen((open) => !open)}
+                    aria-expanded={lensOpen}
+                    aria-controls="topology-lens"
+                    className="absolute right-3 top-3 z-[5] inline-flex items-center gap-1.5 rounded-md border bg-card px-2 py-1 text-xs hover:bg-accent min-[1100px]:hidden"
+                  >
+                    <PanelRight className="h-3.5 w-3.5" aria-hidden="true" />
+                    {lensOpen ? 'Hide lens' : 'Lens'}
+                    {highlight && !lensOpen ? <span className="max-w-32 truncate">· {highlight.value}</span> : null}
+                  </button>
+                </div>
+                <div id="topology-lens" className={cn('flex min-h-0', !lensOpen && 'max-[1100px]:hidden')}>
+                  <RoomLens
+                    roles={roles}
+                    rooms={rooms}
+                    topics={nodeView?.topics ?? []}
+                    transports={transports}
+                    users={users}
+                    selected={highlight}
+                    onSelect={(next) => setRouteParams({ highlight: formatHighlight(next) })}
+                  />
+                </div>
+              </div>
+            ) : (
+              <div className="min-h-0 flex-1 overflow-auto p-4">
+                {view === 'connections' && (
+                  <ConnectionsTable
+                    connections={connections}
+                    directory={directory}
+                    selectedId={selectedConnId}
+                    onSelect={selectConn}
+                  />
+                )}
+                {view === 'contract' &&
+                  (contract ? (
+                    <ContractExplorer contract={contract} />
+                  ) : (
+                    <p className="text-sm text-muted-foreground">No contract.</p>
+                  ))}
+                {view === 'plugins' && <PluginsPage contract={contract} />}
+                {view === 'collections' && <CollectionsExplorer client={cluster.client} contract={contract} />}
+                {view === 'feed' && <LiveFeed events={feed} connections={connections} topology={topology} />}
+                {view === 'queues' &&
+                  (contract && !queueLensActive(contract) ? (
+                    <p className="text-sm text-muted-foreground">This server does not run the queue plugin.</p>
+                  ) : (
+                    <QueuesPage client={cluster.client} />
+                  ))}
+                {view === 'settings' && (
+                  <SettingsPage
+                    url={url}
+                    credentials={credentials}
+                    status={status}
+                    authReason={authReason}
+                    onConnect={connect}
+                  />
+                )}
+                {view === 'resources' && <ResourcesPage />}
+              </div>
+            )}
 
-          {!showState && (view === 'connections' || view === 'topology') && (
-            <ConnDetail
-              client={client}
-              connId={selectedConnId}
-              directory={directory}
-              onClose={() => setSelectedConnId(null)}
-            />
-          )}
-          {!showState && view === 'topology' && (
-            <NodeDetail
-              nodeId={selectedNodeId}
-              topology={topology}
-              node={nodeView}
-              connections={connections}
-              directory={directory}
-              onClose={() => setSelectedNodeId(null)}
-              onSelectConn={(id) => {
-                setSelectedNodeId(null)
-                setSelectedConnId(id)
-              }}
-            />
-          )}
+            {!showState && (view === 'connections' || view === 'topology') && (
+              <ConnDetail
+                client={cluster.client}
+                connId={selectedConnId}
+                directory={directory}
+                onClose={closeDetail}
+              />
+            )}
+            {!showState && view === 'topology' && (
+              <NodeDetail
+                nodeId={selectedConnId ? null : selectedNodeId}
+                topology={topology}
+                node={nodeView}
+                connections={connections}
+                directory={directory}
+                onClose={closeDetail}
+                onSelectConn={selectConn}
+              />
+            )}
+          </div>
         </main>
       </div>
-      {showShortcuts ? <ShortcutsSheet onClose={() => setShowShortcuts(false)} /> : null}
+      {showShortcuts ? (
+        <ShortcutsSheet
+          shortcuts={[viewShortcut(visibleNav), ...SHORTCUTS]}
+          onClose={() => setShowShortcuts(false)}
+        />
+      ) : null}
     </div>
   )
 }
 
-const SHORTCUTS: { keys: string; label: string }[] = [
-  { keys: '1–8', label: 'Switch view (Topology → Resources)' },
+const SHORTCUTS = [
   { keys: '/', label: 'Focus the filter' },
-  { keys: 'Esc', label: 'Close a panel or this sheet' },
+  { keys: 'Esc', label: 'Close a menu, a panel or this sheet' },
   { keys: '?', label: 'Toggle this sheet' },
 ]
-
-function ShortcutsSheet({ onClose }: { onClose: () => void }): React.JSX.Element {
-  // This one IS modal — trap Tab inside it and restore focus to the opener on close (Esc closes it via App).
-  const ref = React.useRef<HTMLDivElement>(null)
-  React.useEffect(() => {
-    const opener = document.activeElement as HTMLElement | null
-    ref.current?.focus()
-    const onKey = (e: KeyboardEvent): void => {
-      if (e.key !== 'Tab') return
-      const els = [
-        ...(ref.current?.querySelectorAll<HTMLElement>(
-          'a[href],button:not([disabled]),[tabindex]:not([tabindex="-1"])',
-        ) ?? []),
-      ].filter((el) => el.offsetParent !== null)
-      if (els.length === 0) {
-        e.preventDefault()
-        ref.current?.focus()
-        return
-      }
-      const first = els[0]!
-      const last = els[els.length - 1]!
-      const active = document.activeElement as HTMLElement
-      if (e.shiftKey && (active === first || !ref.current?.contains(active))) {
-        e.preventDefault()
-        last.focus()
-      } else if (!e.shiftKey && active === last) {
-        e.preventDefault()
-        first.focus()
-      }
-    }
-    document.addEventListener('keydown', onKey)
-    return () => {
-      document.removeEventListener('keydown', onKey)
-      opener?.focus?.()
-    }
-  }, [])
-  return (
-    <div className="fixed inset-0 z-50 flex items-center justify-center bg-black/50 p-4" onClick={onClose}>
-      <div
-        ref={ref}
-        role="dialog"
-        aria-modal="true"
-        aria-label="Keyboard shortcuts"
-        tabIndex={-1}
-        onClick={(e) => e.stopPropagation()}
-        className="w-full max-w-sm rounded-lg border bg-card p-4 shadow-lg outline-none"
-      >
-        <div className="mb-3 flex items-center gap-2">
-          <Keyboard className="h-4 w-4 text-primary" />
-          <h2 className="text-sm font-semibold">Keyboard shortcuts</h2>
-        </div>
-        <dl className="flex flex-col gap-1.5">
-          {SHORTCUTS.map((s) => (
-            <div key={s.keys} className="flex items-center justify-between gap-3 text-sm">
-              <dt className="text-muted-foreground">{s.label}</dt>
-              <dd className="shrink-0 rounded border bg-muted/60 px-1.5 py-0.5 font-mono text-[11px]">{s.keys}</dd>
-            </div>
-          ))}
-        </dl>
-      </div>
-    </div>
-  )
-}

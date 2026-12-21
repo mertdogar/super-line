@@ -1,32 +1,49 @@
 import * as React from 'react'
+import { useEscapeLayer } from '@/hooks/use-escape-layer'
+import { lastInputWasKeyboard } from '@/lib/input-modality'
+import { cn } from '@/lib/utils'
 
 /**
  * The shared detail panel: a right-docked, NON-modal inspector — no backdrop, no focus trap — so the
  * table/graph behind it stays live and clicking another row re-targets the open panel (comparative
  * inspection with no close-click between each). Esc closes it; the children own their close buttons.
- * ConnDetail and NodeDetail render their header + body as children.
+ * Opened from the keyboard it takes focus; closed with focus inside, it gives focus back to its opener.
  */
 export function DetailPanel({
   label,
   onClose,
+  placement = 'overlay',
   children,
 }: {
+  /** Accessible name. It must identify the entity: a new label means the panel was re-targeted. */
   label: string
   onClose: () => void
+  /** `sibling` takes its own width in a flex row instead of covering what is behind it. */
+  placement?: 'overlay' | 'sibling'
   children: React.ReactNode
 }): React.JSX.Element {
-  React.useEffect(() => {
-    const onKey = (e: KeyboardEvent): void => {
-      if (e.key === 'Escape') onClose()
+  const panelRef = React.useRef<HTMLElement>(null)
+  useEscapeLayer(onClose)
+
+  // A layout effect, because its cleanup runs while the panel, and the focus inside it, are still in the document.
+  React.useLayoutEffect(() => {
+    const panel = panelRef.current
+    const opener = document.activeElement
+    if (lastInputWasKeyboard()) panel?.focus()
+    return () => {
+      if (panel?.contains(document.activeElement) && opener instanceof HTMLElement && opener.isConnected) opener.focus()
     }
-    document.addEventListener('keydown', onKey)
-    return () => document.removeEventListener('keydown', onKey)
-  }, [onClose])
+  }, [label])
 
   return (
     <section
+      ref={panelRef}
+      tabIndex={-1}
       aria-label={label}
-      className="absolute inset-y-0 right-0 z-10 w-104 overflow-auto border-l bg-card p-4"
+      className={cn(
+        'w-104 max-w-full overflow-auto border-l bg-card p-4 focus-visible:-outline-offset-2',
+        placement === 'overlay' ? 'absolute inset-y-0 right-0 z-10' : 'shrink-0',
+      )}
     >
       {children}
     </section>

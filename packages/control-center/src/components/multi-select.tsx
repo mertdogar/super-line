@@ -1,5 +1,6 @@
 import * as React from 'react'
 import { Check, ChevronDown } from 'lucide-react'
+import { Popover } from '@/components/ui/popover'
 import { cn } from '@/lib/utils'
 
 export interface MultiSelectGroup<T extends string = string> {
@@ -33,18 +34,6 @@ export function MultiSelect<T extends string = string>({
   onSearch?: OptionSearch<T>
   pageSize?: number
 }): React.JSX.Element {
-  const [open, setOpen] = React.useState(false)
-  const ref = React.useRef<HTMLDivElement>(null)
-
-  React.useEffect(() => {
-    if (!open) return
-    const onDoc = (e: MouseEvent): void => {
-      if (ref.current && !ref.current.contains(e.target as Node)) setOpen(false)
-    }
-    document.addEventListener('mousedown', onDoc)
-    return () => document.removeEventListener('mousedown', onDoc)
-  }, [open])
-
   const toggle = (v: T): void => {
     const next = new Set(selected)
     if (next.has(v)) next.delete(v)
@@ -64,47 +53,47 @@ export function MultiSelect<T extends string = string>({
   const trigger = selected.size === 0 ? `All ${label.toLowerCase()}` : `${label}: ${selected.size}`
 
   return (
-    <div ref={ref} className="relative">
-      <button type="button"
-        onClick={() => setOpen((v) => !v)}
-        className={cn(
-          'inline-flex items-center gap-1.5 rounded-md border px-2 py-1 text-xs transition-colors',
-          selected.size > 0 ? 'bg-accent text-accent-foreground' : 'text-muted-foreground hover:bg-accent/40',
-        )}
-      >
-        {trigger}
-        <ChevronDown className="h-3 w-3" />
-      </button>
-      {open && onSearch ? (
-        <div className="absolute z-20 mt-1 w-56 overflow-hidden rounded-md border bg-popover p-1 text-popover-foreground shadow-md">
-          <AsyncOptions selected={selected} toggle={toggle} onSearch={onSearch} pageSize={pageSize} />
-        </div>
-      ) : null}
-      {open && !onSearch ? (
-        <div className="absolute z-20 mt-1 max-h-72 w-56 overflow-auto rounded-md border bg-popover p-1 text-popover-foreground shadow-md">
-          {groups.map((g) => {
-            const grouped = groups.length > 1 || g.label !== ''
-            const allOn = g.options.every((o) => selected.has(o.value))
-            return (
-              <div key={g.label} className="mb-1 last:mb-0">
-                {grouped ? (
-                  <button type="button"
-                    onClick={() => toggleGroup(g)}
-                    className="flex w-full items-center justify-between px-2 py-1 text-[10px] uppercase tracking-wide text-muted-foreground hover:text-foreground"
-                  >
-                    {g.label}
-                    <span>{allOn ? 'clear' : 'all'}</span>
-                  </button>
-                ) : null}
-                {g.options.map((o) => (
-                  <OptionRow key={o.value} label={o.label} checked={selected.has(o.value)} onClick={() => toggle(o.value)} />
-                ))}
-              </div>
-            )
-          })}
-        </div>
-      ) : null}
-    </div>
+    <Popover
+      label={label}
+      className={cn('w-56', onSearch ? 'overflow-hidden' : 'max-h-72 overflow-auto')}
+      trigger={(triggerProps) => (
+        <button
+          {...triggerProps}
+          className={cn(
+            'inline-flex items-center gap-1.5 rounded-md border px-2 py-1 text-xs transition-colors',
+            selected.size > 0 ? 'bg-accent text-accent-foreground' : 'text-muted-foreground hover:bg-accent/40',
+          )}
+        >
+          {trigger}
+          <ChevronDown className="h-3 w-3" />
+        </button>
+      )}
+    >
+      {onSearch ? (
+        <AsyncOptions selected={selected} toggle={toggle} onSearch={onSearch} pageSize={pageSize} />
+      ) : (
+        groups.map((g) => {
+          const grouped = groups.length > 1 || g.label !== ''
+          const allOn = g.options.every((o) => selected.has(o.value))
+          return (
+            <div key={g.label} className="mb-1 last:mb-0">
+              {grouped ? (
+                <button type="button"
+                  onClick={() => toggleGroup(g)}
+                  className="flex w-full items-center justify-between rounded px-2 py-1 text-[10px] uppercase tracking-wide text-muted-foreground hover:text-foreground focus-visible:-outline-offset-2"
+                >
+                  {g.label}
+                  <span>{allOn ? 'clear' : 'all'}</span>
+                </button>
+              ) : null}
+              {g.options.map((o) => (
+                <OptionRow key={o.value} label={o.label} checked={selected.has(o.value)} onClick={() => toggle(o.value)} />
+              ))}
+            </div>
+          )
+        })
+      )}
+    </Popover>
   )
 }
 
@@ -119,8 +108,10 @@ function OptionRow({
 }): React.JSX.Element {
   return (
     <button type="button"
+      role="checkbox"
+      aria-checked={checked}
       onClick={onClick}
-      className="flex w-full items-center gap-2 rounded px-2 py-1 text-left text-xs hover:bg-accent/40"
+      className="flex w-full items-center gap-2 rounded px-2 py-1 text-left text-xs hover:bg-accent/40 focus-visible:-outline-offset-2"
     >
       <span
         className={cn(
@@ -194,6 +185,7 @@ function AsyncOptions<T extends string>({
         value={query}
         onChange={(e) => setQuery(e.target.value)}
         placeholder="Search users…"
+        aria-label="Search users"
         className="mb-1 w-full rounded border bg-transparent px-2 py-1 text-xs outline-none focus:ring-1 focus:ring-ring"
       />
       <div className="max-h-64 overflow-auto">
@@ -211,7 +203,7 @@ function AsyncOptions<T extends string>({
           <button type="button"
             onClick={loadMore}
             disabled={loading}
-            className="w-full rounded px-2 py-1 text-center text-[11px] text-muted-foreground hover:bg-accent/40 disabled:opacity-50"
+            className="w-full rounded px-2 py-1 text-center text-xs text-muted-foreground hover:bg-accent/40 disabled:opacity-50"
           >
             {loading ? 'Loading…' : 'Load more'}
           </button>

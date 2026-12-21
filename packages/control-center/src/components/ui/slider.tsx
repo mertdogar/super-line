@@ -17,7 +17,7 @@ export const Slider = React.forwardRef<
     {(props.value ?? props.defaultValue ?? []).map((_, i) => (
       <SliderPrimitive.Thumb
         key={i}
-        className="block h-3.5 w-3.5 rounded-full border border-primary/60 bg-background shadow transition-colors focus-visible:outline-none focus-visible:ring-1 focus-visible:ring-ring"
+        className="block h-3.5 w-3.5 rounded-full border border-primary/60 bg-background shadow transition-colors"
       />
     ))}
   </SliderPrimitive.Root>

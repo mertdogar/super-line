@@ -1,10 +1,11 @@
 import http from 'node:http'
-import type { AddressInfo } from 'node:net'
+import { connect, type AddressInfo, type Socket } from 'node:net'
 import { afterEach, describe, expect, it } from 'vitest'
 import { WebSocket } from 'ws'
 import { INSPECTOR_SUBPROTOCOL, SuperLineError, type AuthOutcome, type Handshake, type RawConn, type ReservedConnection } from '@super-line/core'
 import { webSocketServerTransport, webSocketClientTransport, type WebSocketClientTransportOptions } from '../src/index.js'
-import { waitFor } from '../../core/test/wait.js'
+import { unhandledDuring } from '../../core/test/unhandled.js'
+import { tick, waitFor } from '../../core/test/wait.js'
 
 const dec = new TextDecoder()
 const cleanups: Array<() => Promise<void> | void> = []
@@ -217,5 +218,95 @@ describe('websocket transport', () => {
     )
     await waitFor(() => closes.length > 0)
     expect(closes).toEqual([1006])
+  })
+})
+
+describe('websocket transport, hostile peers', () => {
+  const upgradeRequest = (target: string, protocol?: string): string =>
+    [
+      `GET ${target} HTTP/1.1`,
+      'Host: x',
+      'Connection: Upgrade',
+      'Upgrade: websocket',
+      'Sec-WebSocket-Version: 13',
+      'Sec-WebSocket-Key: dGhlIHNhbXBsZSBub25jZQ==',
+      ...(protocol ? [`Sec-WebSocket-Protocol: ${protocol}`] : []),
+      '',
+      '',
+    ].join('\r\n')
+  const invalidWebSocketFrame = Buffer.from([0xf1, 0x80, 0, 0, 0, 0])
+
+  async function openSocket(url: string): Promise<Socket> {
+    const socket = connect(Number(new URL(url).port), '127.0.0.1').on('error', () => {})
+    await new Promise<void>((resolve) => socket.once('connect', () => resolve()))
+    cleanups.unshift(() => void socket.destroy())
+    return socket
+  }
+
+  it('closes a connection that breaks the WebSocket protocol, and only that one', async () => {
+    const closes: number[] = []
+    const { url } = await listen(async () => ({ role: 'user', ctx: {} }), (raw) => raw.onClose((code) => closes.push(code)))
+    const unhandled = await unhandledDuring(async () => {
+      const socket = await openSocket(url)
+      socket.write(upgradeRequest('/'))
+      await new Promise((resolve) => socket.once('data', resolve))
+      socket.write(invalidWebSocketFrame)
+      await waitFor(() => closes.length === 1)
+    })
+    expect(unhandled).toEqual([])
+  })
+
+  it('survives a refused connection that breaks the protocol while it is being closed', async () => {
+    const { url } = await listen(
+      async () => {
+        throw new SuperLineError('UNAUTHORIZED', 'no')
+      },
+      () => {},
+    )
+    const unhandled = await unhandledDuring(async () => {
+      const socket = await openSocket(url)
+      socket.write(upgradeRequest('/'))
+      await new Promise((resolve) => socket.once('data', resolve))
+      socket.write(invalidWebSocketFrame)
+    })
+    expect(unhandled).toEqual([])
+  })
+
+  it('survives a socket reset while authenticate is pending', async () => {
+    let pending = 0
+    const { url } = await listen(
+      async () => {
+        pending++
+        await tick(100)
+        return { role: 'user', ctx: {} }
+      },
+      () => {},
+    )
+    const unhandled = await unhandledDuring(async () => {
+      const socket = await openSocket(url)
+      socket.write(upgradeRequest('/'))
+      await waitFor(() => pending === 1)
+      socket.resetAndDestroy()
+      await tick(200)
+    })
+    expect(unhandled).toEqual([])
+  })
+
+  it('drops an upgrade whose request target is not a URL', async () => {
+    const server = http.createServer()
+    const transport = webSocketServerTransport({ server, path: '/ws' })
+    await transport.start({ authenticate: async () => ({ role: 'user', ctx: {} }), onConnection: () => {} })
+    await new Promise<void>((resolve) => server.listen(0, '127.0.0.1', resolve))
+    cleanups.push(async () => {
+      await transport.stop()
+      await new Promise<void>((resolve) => server.close(() => resolve()))
+    })
+    const unhandled = await unhandledDuring(async () => {
+      const socket = await openSocket(`ws://127.0.0.1:${(server.address() as AddressInfo).port}`)
+      const closed = new Promise((resolve) => socket.once('close', resolve))
+      socket.write(upgradeRequest('//'))
+      await closed
+    })
+    expect(unhandled).toEqual([])
   })
 })

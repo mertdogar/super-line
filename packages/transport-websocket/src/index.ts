@@ -13,6 +13,11 @@ import {
 } from '@super-line/core'
 
 const logAuth = getLogger(['super-line', 'transport-websocket', 'auth'])
+const logSocket = getLogger(['super-line', 'transport-websocket', 'socket'])
+
+// An `error` event nobody listens for throws out of the socket and ends the process. A peer can cause one at will
+// (a reset, a broken frame), and the socket closes by itself afterwards, so all that is left to do is report it.
+const reportSocketError = (error: Error): void => logSocket.debug('socket error {error}', { error })
 
 /** Backpressure policy for the WS server: what to do when a connection's send buffer grows too large. */
 export interface Backpressure {
@@ -84,10 +89,15 @@ export function webSocketServerTransport(opts: WebSocketServerTransportOptions =
       const { pathname } = new URL(req.url ?? '/', 'http://localhost')
       if (pathname !== opts.path) return
     }
-    const accept = (auth: AuthOutcome): void => {
+    socket.on('error', reportSocketError)
+    const completeUpgrade = (use: (ws: WsServerSocket) => void): void => {
       wss.handleUpgrade(req, socket, head, (ws) => {
-        hooks!.onConnection(wsServerRawConn(ws, opts.backpressure), auth)
+        ws.on('error', reportSocketError)
+        use(ws)
       })
+    }
+    const accept = (auth: AuthOutcome): void => {
+      completeUpgrade((ws) => hooks!.onConnection(wsServerRawConn(ws, opts.backpressure), auth))
     }
     const reserved = reservedFor(req)
     if (reserved) {
@@ -104,7 +114,7 @@ export function webSocketServerTransport(opts: WebSocketServerTransportOptions =
           // Complete the upgrade and close 4401 instead — `onConnection` never fires, so the core never sees it.
           logAuth.warning('reserved connection rejected for role={role} {error}', { role: reserved.role, error: err })
           const reason = err instanceof Error && err.message ? err.message : 'unauthorized'
-          wss.handleUpgrade(req, socket, head, (ws) => ws.close(4401, truncateReason(reason)))
+          completeUpgrade((ws) => ws.close(4401, truncateReason(reason)))
           return
         }
       }
@@ -126,7 +136,7 @@ export function webSocketServerTransport(opts: WebSocketServerTransportOptions =
       // the client can stop retrying it. Anything else may be transient (a down auth store), so it stays a 401
       // the client keeps retrying.
       if (err instanceof SuperLineError && err.code === 'UNAUTHORIZED') {
-        wss.handleUpgrade(req, socket, head, (ws) => ws.close(4401, truncateReason(err.message || 'unauthorized')))
+        completeUpgrade((ws) => ws.close(4401, truncateReason(err.message || 'unauthorized')))
         return
       }
       socket.write('HTTP/1.1 401 Unauthorized\r\nConnection: close\r\n\r\n')
@@ -145,7 +155,10 @@ export function webSocketServerTransport(opts: WebSocketServerTransportOptions =
       hooks = h
       if (opts.server) {
         upgradeHandler = (req, socket, head) => {
-          void handleUpgrade(req, socket, head)
+          handleUpgrade(req, socket, head).catch((error: unknown) => {
+            logSocket.warning('upgrade failed {error}', { error }) // e.g. a request target that is not a URL
+            socket.destroy()
+          })
         }
         opts.server.on('upgrade', upgradeHandler)
       }

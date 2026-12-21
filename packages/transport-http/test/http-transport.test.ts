@@ -1,9 +1,10 @@
 import http from 'node:http'
-import type { AddressInfo } from 'node:net'
+import { connect, type AddressInfo } from 'node:net'
 import { afterEach, describe, expect, it } from 'vitest'
 import type { AuthOutcome, Handshake, RawConn } from '@super-line/core'
 import { httpServerTransport, httpClientTransport } from '../src/index.js'
-import { waitForWith } from '../../core/test/wait.js'
+import { unhandledDuring } from '../../core/test/unhandled.js'
+import { tick, waitForWith } from '../../core/test/wait.js'
 
 const waitFor = waitForWith(3000)
 
@@ -162,5 +163,35 @@ describe('http transport — lifecycle', () => {
     expect(events.closes).toEqual([1000])
     await waitFor(() => accepted[0]!.closes.length === 1)
     expect(accepted[0]!.closes).toEqual([1000])
+  })
+})
+
+describe('http transport — hostile requests', () => {
+  it.each(['null', '{}', '{"frames":null}', '{"frames":1}', '{"frames":[1]}', '{"frames":[{"length":1e9}]}', '{'])(
+    'answers 400 to a /send body of %s and keeps the session',
+    async (body) => {
+      const { url, accepted } = await listen(ok)
+      const { sid } = (await (await fetch(`${url}/superline/handshake`)).json()) as { sid: string }
+      let status = 0
+      const unhandled = await unhandledDuring(async () => {
+        status = (await fetch(`${url}/superline/send?sid=${sid}`, { method: 'POST', body })).status
+      })
+      expect(unhandled).toEqual([])
+      expect(status).toBe(400)
+
+      await fetch(`${url}/superline/send?sid=${sid}`, { method: 'POST', body: JSON.stringify({ frames: [btoa('hi')] }) })
+      await waitFor(() => accepted[0]!.messages.length === 1)
+    },
+  )
+
+  it('leaves a request whose target is not a URL to other handlers', async () => {
+    const { url } = await listen(ok)
+    const unhandled = await unhandledDuring(async () => {
+      const socket = connect(Number(new URL(url).port), '127.0.0.1')
+      socket.write('GET // HTTP/1.1\r\nHost: x\r\n\r\n')
+      await tick(100)
+      socket.destroy()
+    })
+    expect(unhandled).toEqual([])
   })
 })

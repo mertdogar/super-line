@@ -5,7 +5,8 @@ import { noise } from '@chainsafe/libp2p-noise'
 import { yamux } from '@chainsafe/libp2p-yamux'
 import type { AuthOutcome, Handshake, RawConn } from '@super-line/core'
 import { libp2pServerTransport, libp2pClientTransport } from '../src/index.js'
-import { wrap } from '../src/framing.js'
+import { encodeAuth, wrap } from '../src/framing.js'
+import { unhandledDuring } from '../../core/test/unhandled.js'
 import { waitForWith } from '../../core/test/wait.js'
 
 const waitFor = waitForWith(5000)
@@ -212,5 +213,24 @@ describe('libp2p transport', () => {
     accepted[0]!.raw.send('C')
     await waitFor(() => received.length === 2)
     expect(received).toEqual(['A', 'C']) // B threw but the loop kept reading
+  })
+
+  it('survives a client that resets while the server is closing a backlogged stream', async () => {
+    const { serverNode, accepted } = await listen(ok)
+    const clientNode = await makeNode(false)
+    cleanups.push(() => clientNode.stop())
+    const stream = await clientNode.dialProtocol(serverNode.getMultiaddrs(), '/super-line/1.0.0')
+    stream.pause()
+    await wrap(stream).write(encodeAuth({ role: 'user', params: {} }))
+    await waitFor(() => accepted.length === 1)
+    const unhandled = await unhandledDuring(async () => {
+      accepted[0]!.raw.send(new Uint8Array(3_000_000))
+      await tick()
+      accepted[0]!.raw.close()
+      await tick()
+      stream.abort(new Error('reset'))
+      await waitFor(() => accepted[0]!.closes.length === 1)
+    })
+    expect(unhandled).toHaveLength(0) // not toEqual: the rejection carries the whole stream, which prints for ages
   })
 })

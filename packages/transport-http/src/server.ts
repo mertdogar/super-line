@@ -264,9 +264,12 @@ export function httpServerTransport(opts: HttpServerTransportOptions): ServerTra
     session.lastSeen = Date.now()
     const body = await readBody(req, res)
     if (body === undefined) return // 413 already sent
-    let frames: string[]
+    let frames: Uint8Array[]
     try {
-      frames = (JSON.parse(body) as { frames: string[] }).frames
+      frames = (JSON.parse(body) as { frames: unknown[] }).frames.map((b64) => {
+        if (typeof b64 !== 'string') throw new TypeError('a frame must be a base64 string')
+        return decodeFrame(b64)
+      })
     } catch {
       res.writeHead(400)
       res.end()
@@ -275,7 +278,7 @@ export function httpServerTransport(opts: HttpServerTransportOptions): ServerTra
     setCors(res)
     res.writeHead(204)
     res.end()
-    for (const b64 of frames) session.onMessage?.(decodeFrame(b64))
+    for (const frame of frames) session.onMessage?.(frame)
   }
 
   async function handleClose(req: IncomingMessage, res: ServerResponse, url: URL): Promise<void> {
@@ -288,7 +291,12 @@ export function httpServerTransport(opts: HttpServerTransportOptions): ServerTra
   }
 
   function onRequest(req: IncomingMessage, res: ServerResponse): void {
-    const url = new URL(req.url ?? '/', 'http://localhost')
+    let url: URL
+    try {
+      url = new URL(req.url ?? '/', 'http://localhost')
+    } catch {
+      return // e.g. `//`: not under basePath, so it passes through like any other request that isn't ours
+    }
     // pass-through on a path boundary: `/superline` and `/superline/...` are ours; `/superline-admin` is NOT
     if (url.pathname !== basePath && !url.pathname.startsWith(basePath + '/')) return
     if (res.headersSent) return // a co-mounted handler already answered this request

@@ -80,7 +80,7 @@ function serverRawConn(stream: Stream, lp: Lp): RawConn {
       stream.addEventListener('drain', () => cb())
     },
     close() {
-      void stream.close()
+      void stream.close().catch(() => {}) // rejects when the peer resets first; 'close' reports that
     },
     terminate() {
       stream.abort(new Error('terminate'))

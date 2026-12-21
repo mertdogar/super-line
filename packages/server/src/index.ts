@@ -123,7 +123,7 @@ type PersonalEnvelope =
   | { p: 'emit'; f: EvtFrame }
   | { p: 'close' }
   | { p: 'env'; d: unknown } // vend/update the target conn(s)' client-visible env (ADR-0012)
-  | { p: 'req'; o: string; i: number; m: string; d: unknown } // server→client request from origin node `o`
+  | { p: 'req'; o: string; i: number; m: string; d: unknown; ms?: number } // server→client request from origin node `o`, which waits `ms`
 // Reply to a server→client request, routed back to the origin node on its REPLY channel.
 type ReplyEnvelope =
   | { i: number; ok: true; d: unknown }
@@ -837,7 +837,9 @@ export function createSuperLineServer<
   let nextSReq = 1
   type Waiter = { resolve: (v: unknown) => void; reject: (e: unknown) => void; timer?: ReturnType<typeof setTimeout> }
   const originWaiters = new Map<number, Waiter>() // requests THIS node originated, awaiting a reply
-  const ownerRouting = new Map<number, { origin: string; corrId: number; name: string }>() // sreq sent to a local client on behalf of `origin`
+  // sreqs sent to a local client on behalf of `origin`, by the connection asked: only it may answer, and they go when it does
+  type AskedRequests = Map<number, { origin: string; corrId: number; name: string; expiresAt: number }>
+  const ownerRouting = new WeakMap<Conn, AskedRequests>()
 
   function buildDescriptor(conn: Conn): ConnDescriptor {
     const userId = opts.identify?.(conn)
@@ -949,8 +951,14 @@ export function createSuperLineServer<
     if (env.p === 'req') {
       // owner side: forward to the local client under a fresh local id, remember where to reply
       const localId = nextSReq++
-      ownerRouting.set(localId, { origin: env.o, corrId: env.i, name: env.m })
-      for (const conn of set) conn.send({ t: 'sreq', i: localId, m: env.m, d: env.d })
+      const now = Date.now()
+      const expiresAt = env.ms !== undefined && env.ms > 0 ? now + env.ms : Infinity
+      for (const conn of set) {
+        const asked = ownerRouting.get(conn) ?? (new Map() as AskedRequests)
+        for (const [id, route] of asked) if (route.expiresAt <= now) asked.delete(id) // its origin stopped waiting
+        ownerRouting.set(conn, asked.set(localId, { origin: env.o, corrId: env.i, name: env.m, expiresAt }))
+        conn.send({ t: 'sreq', i: localId, m: env.m, d: env.d })
+      }
       return
     }
     const frame = serializer.encode(env.f)
@@ -983,9 +991,10 @@ export function createSuperLineServer<
     localId: number,
     result: { ok: true; d: unknown } | { ok: false; code: string; m: string; d?: unknown },
   ): Promise<void> {
-    const r = ownerRouting.get(localId)
+    const asked = ownerRouting.get(conn)
+    const r = asked?.get(localId)
     if (!r) return
-    ownerRouting.delete(localId)
+    asked!.delete(localId)
     let env: ReplyEnvelope
     if (result.ok) {
       try {
@@ -1794,7 +1803,7 @@ export function createSuperLineServer<
       )
       if (taps.length)
         emitTap({ type: 'msg.serverRequest', target: id, name, input, reqId })
-      const env: PersonalEnvelope = { p: 'req', o: instanceId, i: reqId, m: name, d: input }
+      const env: PersonalEnvelope = { p: 'req', o: instanceId, i: reqId, m: name, d: input, ms }
       const channel = CONN + id
       if (localConnChannel(channel)) deliverPersonal(channel, env)
       else void adapter.publish(channel, serializer.encode(env))

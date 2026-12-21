@@ -1,8 +1,8 @@
 import { afterEach, describe, expect, it, vi } from 'vitest'
 import * as z from 'zod'
-import { defineContract, defineContractPlugin, INSPECTOR_SUBPROTOCOL } from '@super-line/core'
-import type { InspectedContract, Schema } from '@super-line/core'
-import { MemoryBus, createInMemoryAdapter } from '@super-line/server'
+import { defineContract, defineContractPlugin, INSPECTOR_SUBPROTOCOL, SuperLineError } from '@super-line/core'
+import type { InspectedContract, Schema, TapEvent } from '@super-line/core'
+import { MemoryBus, createInMemoryAdapter, type SuperLinePlugin } from '@super-line/server'
 import { inspector } from '@super-line/plugin-inspector'
 import { connectInspector, createHarness, tick, waitFor } from './harness.js'
 
@@ -609,6 +609,130 @@ describe('inspector message events (T3.2)', () => {
     expect(req.byteSize).toBeGreaterThan(0)
     expect(req.byteSize).toBeLessThan(big.length)
     u.close()
+    insp.close()
+  })
+})
+
+describe('inspector events for requests that fail', () => {
+  type UntypedCalls = Record<string, (input?: unknown) => Promise<unknown>>
+
+  async function serveFailures(use?: SuperLinePlugin['use']) {
+    const handled: unknown[] = []
+    const tapped: TapEvent[] = []
+    const { srv, url } = await h.server(msgContract, {
+      authenticate: () => ({ role: 'user' as const, ctx: {} }),
+      plugins: [inspector({ redact: ['secret'] }), { name: 'tap', use, onEvent: (event) => tapped.push(event) }],
+    })
+    srv.implement({
+      user: {
+        echo: async (input) => {
+          handled.push(input)
+          return { ok: true }
+        },
+        boom: async () => {},
+      },
+    })
+    const insp = await connectInspector(url)
+    await insp.subscribeEvents()
+    const calls = h.client(msgContract, { url, role: 'user' }) as unknown as UntypedCalls
+    const responses = () => insp.events.filter((e) => e.type === 'msg.response')
+    const messages = () => insp.events.filter((e) => e.type === 'msg.request' || e.type === 'msg.response')
+    return { insp, calls, handled, tapped, responses, messages }
+  }
+
+  it('reports the input of a request that fails validation, redacted, and never hands it to the handler', async () => {
+    const { insp, calls, handled, tapped, responses, messages } = await serveFailures()
+    const input = { text: 1, secret: 's3cr3t', extra: { secret: 'nested' } }
+    await expect(calls.echo!(input)).rejects.toMatchObject({ code: 'VALIDATION' })
+
+    await waitFor(() => responses().length === 1)
+    const [request, response] = messages()
+    expect(messages()).toHaveLength(2)
+    expect(request).toMatchObject({
+      type: 'msg.request',
+      name: 'echo',
+      role: 'user',
+      input: { text: 1, secret: '[Redacted]', extra: { secret: '[Redacted]' } },
+    })
+    expect(response).toMatchObject({
+      type: 'msg.response',
+      ok: false,
+      error: { code: 'VALIDATION', message: 'Validation failed' },
+      connId: request!.connId,
+      reqId: request!.reqId,
+    })
+    expect(handled).toEqual([])
+    expect(tapped.find((e) => e.type === 'msg.request')).toMatchObject({ input })
+    insp.close()
+  })
+
+  it('caps the depth and array length of input that fails validation', async () => {
+    const { insp, calls, responses, messages } = await serveFailures()
+    const input = {
+      items: Array.from({ length: 1500 }, (_, i) => i),
+      a: { b: { c: { d: { e: { f: { g: 'too deep' } } } } } },
+    }
+    await calls.echo!(input).catch(() => {})
+
+    await waitFor(() => responses().length === 1)
+    const reported = messages()[0]!.input as { items: unknown[]; a: unknown }
+    expect(reported.items).toHaveLength(1000)
+    expect(reported.a).toEqual({ b: { c: { d: { e: { f: '[MaxDepth]' } } } } })
+    insp.close()
+  })
+
+  it('reports an unknown method as a failed request, with its name cut to a bounded length', async () => {
+    const { insp, calls, responses, messages } = await serveFailures()
+    await expect(calls.missing!({ secret: 's3cr3t' })).rejects.toMatchObject({ code: 'NOT_FOUND' })
+    await calls['x'.repeat(100_000)]!({}).catch(() => {})
+
+    await waitFor(() => responses().length === 2)
+    const [request, response, longRequest, longResponse] = messages()
+    expect(request).toMatchObject({ type: 'msg.request', name: 'missing', input: { secret: '[Redacted]' } })
+    expect(response).toMatchObject({
+      name: 'missing',
+      ok: false,
+      error: { code: 'NOT_FOUND', message: 'Unknown message: missing' },
+      connId: request!.connId,
+      reqId: request!.reqId,
+    })
+    expect(longRequest!.name!.length).toBeLessThan(200)
+    expect(longResponse!.name).toBe(longRequest!.name)
+    expect(longResponse!.error!.message.length).toBeLessThan(200)
+    insp.close()
+  })
+
+  it('reports a request that middleware rejects before validation', async () => {
+    const { insp, calls, handled, responses, messages } = await serveFailures([
+      async () => {
+        throw new SuperLineError('FORBIDDEN', 'not today')
+      },
+    ])
+    await calls.echo!({ text: 'hi', secret: 's3cr3t' }).catch(() => {})
+
+    await waitFor(() => responses().length === 1)
+    const [request, response] = messages()
+    expect(request).toMatchObject({ type: 'msg.request', input: { text: 'hi', secret: '[Redacted]' } })
+    expect(response).toMatchObject({ ok: false, error: { code: 'FORBIDDEN', message: 'not today' }, reqId: request!.reqId })
+    expect(handled).toEqual([])
+    insp.close()
+  })
+
+  it('reports a request that middleware leaves unanswered', async () => {
+    const { insp, calls, messages } = await serveFailures([async () => {}])
+    calls.echo!({ text: 'hi', secret: 's3cr3t' }).catch(() => {})
+
+    await waitFor(() => messages().length === 1)
+    expect(messages()[0]).toMatchObject({ type: 'msg.request', name: 'echo', input: { text: 'hi' } })
+    insp.close()
+  })
+
+  it('still reports the parsed input, once, when the handler ran', async () => {
+    const { insp, calls, responses, tapped } = await serveFailures()
+    await calls.echo!({ text: 'hi', secret: 's3cr3t', extra: 'stripped by the schema' })
+
+    await waitFor(() => responses().length === 1)
+    expect(tapped.filter((e) => e.type === 'msg.request').map((e) => e.input)).toEqual([{ text: 'hi', secret: 's3cr3t' }])
     insp.close()
   })
 })

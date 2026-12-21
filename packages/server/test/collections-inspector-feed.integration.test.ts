@@ -79,9 +79,32 @@ describe('collection inspector events (feed)', () => {
 
     await waitFor(() => insp.events.some((e) => e.type === 'collection.write' && e.ok === false))
     const ev = insp.events.find((e) => e.type === 'collection.write' && e.ok === false)!
-    expect(ev.error?.code).toBe('FORBIDDEN')
+    expect(ev.error).toEqual({ code: 'FORBIDDEN', message: expect.stringContaining('notes') })
     // the denied op did NOT commit, so no collection.change was fanned
     expect(insp.events.some((e) => e.type === 'collection.change')).toBe(false)
+    insp.close()
+  })
+})
+
+describe('failed collection.sub', () => {
+  it('carries the error code and message', async () => {
+    const { url } = await h.server(contract, {
+      authenticate,
+      collections: memoryCollections(),
+      crdtCollections: crdtMemoryCollections(),
+      plugins: [inspector()],
+    })
+    const insp = await connectInspector(url)
+    await insp.subscribeEvents()
+
+    const client = h.client(contract, { url, role: 'user', params: { uid: 'ada' } })
+    await client.collection('notes').subscribe({}).ready.catch(() => {})
+
+    await waitFor(() => insp.events.some((e) => e.type === 'collection.sub'))
+    expect(insp.events.find((e) => e.type === 'collection.sub')).toMatchObject({
+      ok: false,
+      error: { code: 'FORBIDDEN', message: 'Read denied: notes' },
+    })
     insp.close()
   })
 })

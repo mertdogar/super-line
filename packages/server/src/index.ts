@@ -114,6 +114,7 @@ const CONN = 'c:' // personal channel per connection (targeted cross-node send)
 const USER = 'u:' // personal channel per user key (cross-node fan-out)
 const REPLY = 'reply:' // per-node channel carrying server→client request replies back to the origin
 const PLUGIN = 'x:' // reserved prefix for plugin-private channels: `x:<plugin>:<name>`
+const MAX_UNKNOWN_NAME_LENGTH = 128 // an unknown method's name is client-controlled text; taps get this much of it
 // `d:` (per-document fan-out) and `cbatch` (relayed row batches) belong to the Collection runtime, which is
 // their only user — see ./collections. They are imported here purely so the adapter demux can route to it.
 
@@ -324,6 +325,8 @@ export interface SuperLinePlugin<S extends Directional = {}> {
    * Node-local tap fired synchronously at each emit site with LIVE payload references (an observer
    * must not mutate them). Reuses the {@link TapEvent} taxonomy; zero cost when no plugin taps. A
    * throwing tap is isolated and routed to `onError` — it never fails the underlying operation.
+   * `msg.request` carries the parsed input when the handler ran, and the client's raw, unvalidated input
+   * when the request failed before it (validation, middleware, unknown method).
    */
   onEvent?: (event: TapEvent) => void
   /** Middleware run before request/subscribe handlers, after the host chain, in plugin array order. */
@@ -1432,7 +1435,7 @@ export function createSuperLineServer<
     id: number,
     info: MiddlewareInfo,
     terminal: () => Promise<void>,
-    // Collection/CRDT ops pass their own dedicated error tap here; it replaces the generic `msg.response`.
+    // each kind of op reports its failure as its own tap event; called only while something is tapping
     onError?: (error: MessageError) => void,
   ): Promise<void> {
     let responded = false
@@ -1445,17 +1448,7 @@ export function createSuperLineServer<
       fireError(err, info)
       const e = err instanceof SuperLineError ? err : new SuperLineError('INTERNAL', 'Internal server error')
       if (!responded) conn.send({ t: 'err', i: id, code: e.code, m: e.message, d: e.data })
-      if (!taps.length) return
-      if (onError) onError({ code: e.code, message: e.message })
-      else if (info.kind === 'request')
-        emitTap({
-          type: 'msg.response',
-          connId: conn.id,
-          name: info.name,
-          ok: false,
-          error: { code: e.code, message: e.message },
-          reqId: id,
-        })
+      if (taps.length) onError?.({ code: e.code, message: e.message })
     }
   }
 
@@ -1468,36 +1461,47 @@ export function createSuperLineServer<
       connId: conn.id,
       role: conn.role,
     })
+    let requestTapped = false
+    const tapRequest = (name: string, input: unknown): void => {
+      if (requestTapped || !taps.length) return
+      requestTapped = true
+      emitTap({ type: 'msg.request', connId: conn.id, role: conn.role, name, input, reqId: frame.i })
+    }
+    const tapFailure = (name: string, error: MessageError): void => {
+      tapRequest(name, frame.d)
+      emitTap({ type: 'msg.response', connId: conn.id, name, ok: false, error, reqId: frame.i })
+    }
     const def = c.roles[conn.role]?.clientToServer?.[frame.m] ?? c.shared?.clientToServer?.[frame.m]
     const handler = impl[conn.role]?.[frame.m] ?? impl.shared?.[frame.m] ?? pluginHandlers[frame.m]
     if (!def || !handler) {
       logDispatch.debug('unknown request {name} from role={role}', { name: frame.m, role: conn.role })
       conn.send({ t: 'err', i: frame.i, code: 'NOT_FOUND', m: `Unknown message: ${frame.m}` })
+      const name = String(frame.m).slice(0, MAX_UNKNOWN_NAME_LENGTH)
+      tapFailure(name, { code: 'NOT_FOUND', message: `Unknown message: ${name}` })
       return
     }
-    await dispatchOp(conn, frame.i, { kind: 'request', name: frame.m, conn }, async () => {
-      const input = await validate(def.input, frame.d)
-      if (taps.length)
-        emitTap({
-          type: 'msg.request',
-          connId: conn.id,
-          role: conn.role,
-          name: frame.m,
-          input,
-          reqId: frame.i,
-        })
-      const output = await handler(input, conn.ctx, conn)
-      if (taps.length)
-        emitTap({
-          type: 'msg.response',
-          connId: conn.id,
-          name: frame.m,
-          ok: true,
-          output,
-          reqId: frame.i,
-        })
-      conn.send({ t: 'res', i: frame.i, d: output })
-    })
+    await dispatchOp(
+      conn,
+      frame.i,
+      { kind: 'request', name: frame.m, conn },
+      async () => {
+        const input = await validate(def.input, frame.d)
+        tapRequest(frame.m, input)
+        const output = await handler(input, conn.ctx, conn)
+        if (taps.length)
+          emitTap({
+            type: 'msg.response',
+            connId: conn.id,
+            name: frame.m,
+            ok: true,
+            output,
+            reqId: frame.i,
+          })
+        conn.send({ t: 'res', i: frame.i, d: output })
+      },
+      (error) => tapFailure(frame.m, error),
+    )
+    tapRequest(frame.m, frame.d) // middleware that neither calls next() nor throws leaves the caller unanswered
   }
 
   async function handleSub(conn: Conn, frame: { i: number; c: string }): Promise<void> {

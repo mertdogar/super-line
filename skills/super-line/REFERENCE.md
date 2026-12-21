@@ -1374,6 +1374,8 @@ Note the name: the server plugin's tap is `onEvent` and carries the server's voc
 
 `inspector(opts?: { redact?: string[]; revealEnvKeys?: string[]; auth?: InspectorAuth }): SuperLinePlugin` from `@super-line/plugin-inspector` is the **only** way to enable the Control Center — pass it in `plugins: [inspector()]`. The server no longer takes an `inspector` option and the WS transport no longer takes an `inspector` field. It taps every event (safe-snapshot + field-redact), publishes cluster-wide on its plugin channel, and serves the `InspectorContract` (`getContract` / `getTopology` / `listConnections` / `getNode` / `getConn` / `listCollections` / `queryCollection` + an `events` topic) over a reserved connection class. `redact` is a DENY-list masking named fields in `ctx`/`data`/payload snapshots; `revealEnvKeys` is the OPPOSITE — an ALLOW-list, because `env` is masked (`•••`) by default. Dev / trusted-network only.
 
+**Failed requests.** Every inbound request fires `msg.request`, and a failed one is followed by `msg.response` with `ok: false`, `error: { code, message }` and the same `connId` + `reqId`. `input` is the parsed value when the handler ran, and the client's raw, unvalidated input when the request failed before it (validation, middleware, unknown method; an unknown `name` is cut to 128 characters). A server plugin's `onEvent` tap receives the same events unredacted, so treat that input and name as untrusted.
+
 **Locking it.** Inspector connections bypass the host's `authenticate` (the reserved role isn't a contract role), so the plugin authorizes them itself. Unconfigured it admits **anyone who can reach the port** — and `queryCollection` bypasses row policies — so it warns at boot on `['super-line','plugin-inspector','auth']`.
 
 ```ts

@@ -49,6 +49,10 @@ The tap costs nothing when no plugin registers one. It is *node-local*: it only 
 `TapEvent` is the inspector's taxonomy — `msg.request` / `msg.response` / `msg.event` / `msg.broadcast` / `msg.publish`, `connect` / `disconnect`, `room.add` / `room.remove`, `topic.sub` / `topic.unsub`, plus the node-to-node `msg.serverRequest` / `msg.serverReply`. Narrow on `e.type` and the rest of the fields type-narrow with it.
 :::
 
+::: warning A request that failed carries raw input
+Every inbound request fires `msg.request`. When the handler runs, `input` is the parsed value it receives. When the request fails first (validation, a middleware rejection, or an unknown method), `input` is what the client sent, unvalidated, and an unknown method's `name` is client-chosen text cut to 128 characters. Treat both as untrusted, and don't key an unbounded map on `name`. The failed `msg.response` that follows has the same `connId` and `reqId`.
+:::
+
 ## 2 · Add middleware & lifecycle
 
 A plugin can add its own `use`, `onConnection`, `onDisconnect`, and `onError` beside the host's, so two concerns share each hook: the host runs first, then every plugin in array order, each listener error-isolated.

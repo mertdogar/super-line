@@ -1,5 +1,4 @@
 import * as React from 'react'
-import { Eye, EyeOff } from 'lucide-react'
 import type { CollectionInfo } from '@super-line/core'
 import type { InspectorClient } from '@/lib/inspector-client'
 import { useCollectionRow } from '@/hooks/use-collection-snapshot'
@@ -7,6 +6,7 @@ import { CollectionError } from '@/components/collection-error'
 import { DetailPanel } from '@/components/detail-panel'
 import { Json } from '@/components/json-view'
 import { RouteLink } from '@/components/route-link'
+import { SecretNotice } from '@/components/secret-notice'
 import { Button } from '@/components/ui/button'
 import { cellOf, isKeySecret, isStoreField, MASK, maskSecrets, type Field, type Row } from '@/lib/collection-fields'
 import { formatDuration } from '@/lib/events'
@@ -65,27 +65,8 @@ function RowBody({
     <>
       <RowFacts row={maskedRow} fields={fields} />
       {masked.length > 0 ? (
-        <div className="mt-3 rounded-md border p-3 text-xs">
-          <div className="flex items-start justify-between gap-2">
-            <p className="min-w-0 break-words">
-              {revealed ? 'Showing' : 'Masked'}{' '}
-              <span className="font-mono">{masked.join(', ')}</span>
-            </p>
-            <Button
-              size="xs"
-              variant="outline"
-              className="shrink-0"
-              onClick={() => setRevealed((wasRevealed) => !wasRevealed)}
-              aria-pressed={revealed}
-            >
-              {revealed ? <EyeOff className="h-3.5 w-3.5" aria-hidden="true" /> : <Eye className="h-3.5 w-3.5" aria-hidden="true" />}
-              {revealed ? 'Hide' : 'Reveal'}
-            </Button>
-          </div>
-          <p className="mt-2 text-muted-foreground">
-            Only this page hides it: the value already reached the browser. To keep it on the server, set{' '}
-            <code>{`inspector({ redact: [${masked.map((name) => `'${name}'`).join(', ')}] })`}</code>.
-          </p>
+        <div className="mt-3">
+          <SecretNotice names={masked} revealed={revealed} onToggle={() => setRevealed((wasRevealed) => !wasRevealed)} />
         </div>
       ) : null}
       <div className="mt-3">

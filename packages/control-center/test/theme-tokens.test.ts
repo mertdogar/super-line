@@ -109,7 +109,8 @@ const MARK_PAIRS: [front: string, back: string][] = [
   ['muted-foreground', 'accent/60'],
   ['graph-edge', 'background'],
   ...['wire-websocket', 'wire-http', 'wire-libp2p', 'wire-other'].map((mark): [string, string] => [mark, 'accent/60']),
-  ...[1, 2, 3, 4, 5].map((step): [string, string] => [`heat-${step}`, 'secondary']),
+  ['muted-foreground', 'secondary'],
+  ['destructive', 'secondary'],
 ]
 
 describe.each<Theme>(['light', 'dark'])('%s theme contrast', (theme) => {

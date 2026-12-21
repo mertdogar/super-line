@@ -1,14 +1,13 @@
 import * as React from 'react'
-import { ChevronRight, CircleAlert, Download, Pause, Play, SlidersHorizontal, X } from 'lucide-react'
-import type { ConnDescriptor, InspectorEnvelope, InspectorEvent, NodeStat } from '@super-line/core'
+import { CircleAlert, Download, Pause, Play, SlidersHorizontal, X } from 'lucide-react'
+import type { ConnDescriptor, NodeStat } from '@super-line/core'
+import type { FeedViewState } from '@/hooks/use-feed-view'
+import { setRouteParams, useRoute, useTextParam } from '@/hooks/use-navigation'
 import {
   ALL_EVENT_TYPES,
-  barFraction,
-  emptyFilters,
+  describeEvent,
   eventCategory,
-  eventColor,
-  eventPayload,
-  eventWire,
+  eventSearchText,
   eventWireFamilies,
   exportCsv,
   exportJson,
@@ -16,31 +15,36 @@ import {
   exportRecord,
   filtersActive,
   formatBytes,
-  formatDuration,
+  formatSpan,
   formatTime,
-  isErrorEvent,
-  latencyColor,
   latencyMsToSlider,
   latencyOf,
   matchesFilters,
+  requestKey,
+  requestsIn,
   sizeBytesToSlider,
-  sizeColor,
   sliderToLatencyFilter,
   sliderToSizeFilter,
-  requestTimes,
   summarizeEvent,
   TIME_WINDOWS,
   windowAnchor,
   type FeedCategory,
   type FeedFilters,
-  type FeedResolver,
 } from '@/lib/events'
+import { describeReach, type FeedEntry } from '@/lib/feed-buffer'
+import { CLEARED_FILTER_PARAMS, filterParams, filtersFromParams } from '@/lib/feed-filters'
+import { maskEvent, maskEventIds } from '@/lib/feed-secrets'
+import { arrivedWhilePaused, sortBy, togglePause, type SortColumn } from '@/lib/feed-view'
+import { rowTop, scrollToShow, visibleRows, type RowList } from '@/lib/feed-window'
+import { shortId } from '@/lib/identity'
+import { feedAction } from '@/lib/shortcuts'
 import { transportsOf, type TransportFamily } from '@/lib/transport'
-import { MiniBar } from '@/components/mini-bar'
+import { FeedRow, FeedRowDetail, ROW_HEIGHT } from '@/components/feed-row'
 import { MultiSelect, type MultiSelectGroup } from '@/components/multi-select'
+import { Popover } from '@/components/ui/popover'
 import { Slider } from '@/components/ui/slider'
-import { Json } from '@/components/json-view'
-import { clickable, cn } from '@/lib/utils'
+import { ColumnHeader, TableHeader } from '@/components/ui/table'
+import { cn } from '@/lib/utils'
 
 const CATEGORIES: { id: FeedCategory; label: string }[] = [
   { id: 'lifecycle', label: 'Lifecycle' },
@@ -49,6 +53,13 @@ const CATEGORIES: { id: FeedCategory; label: string }[] = [
   { id: 'collections', label: 'Collections' },
   { id: 'env', label: 'Env' },
 ]
+const TYPE_GROUPS: MultiSelectGroup[] = CATEGORIES.map((category) => ({
+  label: category.label,
+  options: ALL_EVENT_TYPES.filter((type) => eventCategory(type) === category.id).map((type) => ({
+    value: type,
+    label: type,
+  })),
+}))
 
 const WIRE_LABELS: Record<TransportFamily, string> = {
   websocket: 'WebSocket',
@@ -58,12 +69,12 @@ const WIRE_LABELS: Record<TransportFamily, string> = {
   unknown: 'unknown',
 }
 
-const fmtMs = (ms: number): string =>
-  ms < 1000 ? `${Math.round(ms)}ms` : ms < 60_000 ? `${(ms / 1000).toFixed(1)}s` : `${Math.round(ms / 60_000)}m`
+const TOOLBAR_BUTTON = 'inline-flex items-center gap-1.5 rounded-md border px-2 py-1 text-xs transition-colors'
+const TOOLBAR_BUTTON_IDLE = 'text-muted-foreground hover:bg-accent/40'
 
-// shared toolbar chip: consistent shape + the brand cyan focus ring (per-button hover/active layered on)
-const CHIP_BTN =
-  'inline-flex items-center gap-1.5 rounded-md border px-2 py-1 text-xs transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring'
+const OVERSCAN = 8
+/** Stands in for the height of an unfolded row until it is measured. */
+const DETAIL_HEIGHT_GUESS = 200
 
 /** Options for a dynamic filter, with any selected-but-vanished values kept so they stay uncheckable. */
 function optionsWithSelected<T extends string>(
@@ -74,29 +85,6 @@ function optionsWithSelected<T extends string>(
   const present = new Set(options.map((o) => o.value))
   const stale = [...selected].filter((v) => !present.has(v)).map((v) => ({ value: v, label: labelFor(v) }))
   return [...options, ...stale]
-}
-
-function WireChip({ event, resolver }: { event: InspectorEvent; resolver: FeedResolver }): React.JSX.Element | null {
-  const wire = eventWire(event, resolver)
-  if (!wire) return null
-  if (wire.kind === 'one') {
-    return (
-      <span className="inline-flex items-center gap-1 text-[10px] text-muted-foreground">
-        <span className="h-1.5 w-1.5 rounded-full" style={{ background: wire.color }} />
-        {wire.label}
-      </span>
-    )
-  }
-  return (
-    <span className="inline-flex items-center gap-1.5 text-[10px] text-muted-foreground">
-      {wire.parts.map((p) => (
-        <span key={p.short} className="inline-flex items-center gap-0.5">
-          <span className="h-1.5 w-1.5 rounded-full" style={{ background: p.color }} />
-          {p.short}×{p.count}
-        </span>
-      ))}
-    </span>
-  )
 }
 
 const EXPORT_FORMATS = ['json', 'jsonl', 'csv'] as const
@@ -118,42 +106,77 @@ function ExportMenu({
   disabled: boolean
   onExport: (format: ExportFormat) => void
 }): React.JSX.Element {
-  const [open, setOpen] = React.useState(false)
-  const ref = React.useRef<HTMLDivElement>(null)
-  React.useEffect(() => {
-    if (!open) return
-    const onDoc = (e: MouseEvent): void => {
-      if (ref.current && !ref.current.contains(e.target as Node)) setOpen(false)
-    }
-    document.addEventListener('mousedown', onDoc)
-    return () => document.removeEventListener('mousedown', onDoc)
-  }, [open])
   return (
-    <div ref={ref} className="relative">
-      <button type="button"
-        disabled={disabled}
-        onClick={() => setOpen((v) => !v)}
-        className={cn(CHIP_BTN, disabled ? 'cursor-not-allowed opacity-50' : 'text-muted-foreground hover:bg-accent/40')}
-      >
-        <Download className="h-3.5 w-3.5" />
-        Export
-      </button>
-      {open ? (
-        <div className="absolute right-0 z-20 mt-1 w-28 rounded-md border bg-popover p-1 text-popover-foreground shadow-md">
-          {EXPORT_FORMATS.map((f) => (
-            <button type="button"
-              key={f}
+    <Popover
+      label="Export format"
+      align="right"
+      className="w-48"
+      trigger={(triggerProps) => (
+        <button
+          {...triggerProps}
+          disabled={disabled}
+          className={cn(TOOLBAR_BUTTON, TOOLBAR_BUTTON_IDLE, 'disabled:pointer-events-none disabled:opacity-50')}
+        >
+          <Download className="h-3.5 w-3.5" aria-hidden="true" />
+          Export
+        </button>
+      )}
+    >
+      {(close) => (
+        <>
+          <p className="px-2 py-1 text-xs text-muted-foreground">The listed events, with likely secrets masked.</p>
+          {EXPORT_FORMATS.map((format) => (
+            <button
+              type="button"
+              key={format}
               onClick={() => {
-                setOpen(false)
-                onExport(f)
+                close()
+                onExport(format)
               }}
-              className="w-full rounded px-2 py-1 text-left text-xs uppercase hover:bg-accent/40"
+              className="w-full rounded px-2 py-1 text-left text-xs uppercase hover:bg-accent/40 focus-visible:-outline-offset-2"
             >
-              {f}
+              {format}
             </button>
           ))}
-        </div>
-      ) : null}
+        </>
+      )}
+    </Popover>
+  )
+}
+
+type Range = [number, number]
+
+function RangeSlider({
+  label,
+  position,
+  describe,
+  onCommit,
+}: {
+  label: string
+  position: Range
+  describe: (position: Range) => string
+  onCommit: (position: Range) => void
+}): React.JSX.Element {
+  // the filter lives in the URL, which can't take a write per pixel, so a drag applies when it ends
+  const [dragged, setDragged] = React.useState<Range | null>(null)
+  const shown = dragged ?? position
+  return (
+    <div role="group" aria-label={label}>
+      <div className="mb-1.5 flex items-center justify-between text-xs text-muted-foreground">
+        <span>{label}</span>
+        <span className="tabular-nums">{describe(shown)}</span>
+      </div>
+      <Slider
+        value={shown}
+        min={0}
+        max={1000}
+        step={1}
+        onValueChange={(next) => setDragged(next as Range)}
+        onValueCommit={(next) => {
+          setDragged(null)
+          onCommit(next as Range)
+        }}
+      />
     </div>
   )
 }
@@ -162,242 +185,267 @@ function ExportMenu({
 function RangePopover({
   latency,
   size,
-  latPos,
-  sizePos,
-  onLatency,
-  onSize,
+  onChange,
 }: {
-  latency: [number, number] | null
-  size: [number, number] | null
-  latPos: [number, number]
-  sizePos: [number, number]
-  onLatency: (v: number[]) => void
-  onSize: (v: number[]) => void
+  latency: Range | null
+  size: Range | null
+  onChange: (patch: Partial<FeedFilters>) => void
 }): React.JSX.Element {
-  const [open, setOpen] = React.useState(false)
-  const ref = React.useRef<HTMLDivElement>(null)
-  React.useEffect(() => {
-    if (!open) return
-    const onDoc = (e: MouseEvent): void => {
-      if (ref.current && !ref.current.contains(e.target as Node)) setOpen(false)
-    }
-    document.addEventListener('mousedown', onDoc)
-    return () => document.removeEventListener('mousedown', onDoc)
-  }, [open])
   const active = latency !== null || size !== null
+  const positionOf = (range: Range | null, toSlider: (value: number) => number): Range =>
+    range ? [Math.round(toSlider(range[0]) * 1000), Math.round(toSlider(range[1]) * 1000)] : [0, 1000]
   return (
-    <div ref={ref} className="relative">
-      <button
-        type="button"
-        onClick={() => setOpen((v) => !v)}
-        className={cn(CHIP_BTN, 'hover:bg-accent/40', active ? 'text-foreground' : 'text-muted-foreground')}
-      >
-        <SlidersHorizontal className="h-3.5 w-3.5" />
-        Range
-        {active ? <span className="h-1.5 w-1.5 rounded-full bg-primary" /> : null}
-      </button>
-      {open ? (
-        <div className="absolute left-0 z-20 mt-1 w-72 rounded-md border bg-popover p-3 text-popover-foreground shadow-md">
-          <div className="mb-3">
-            <div className="mb-1.5 flex items-center justify-between text-[11px] uppercase tracking-wide text-muted-foreground">
-              <span>Latency</span>
-              <span className="tabular-nums normal-case">{latency ? `${fmtMs(latency[0])}–${fmtMs(latency[1])}` : 'any'}</span>
-            </div>
-            <Slider value={latPos} min={0} max={1000} step={1} onValueChange={onLatency} />
-          </div>
-          <div>
-            <div className="mb-1.5 flex items-center justify-between text-[11px] uppercase tracking-wide text-muted-foreground">
-              <span>Size</span>
-              <span className="tabular-nums normal-case">
-                {size ? `${formatBytes(Math.round(size[0]))}–${formatBytes(Math.round(size[1]))}` : 'any'}
-              </span>
-            </div>
-            <Slider value={sizePos} min={0} max={1000} step={1} onValueChange={onSize} />
-          </div>
-        </div>
-      ) : null}
-    </div>
-  )
-}
-
-const COL_COUNT = 7
-
-function FeedRow({
-  env,
-  resolver,
-  summary,
-  latency,
-  maxBytes,
-  maxLatency,
-}: {
-  env: InspectorEnvelope
-  resolver: FeedResolver
-  summary: string
-  latency?: number
-  maxBytes: number
-  maxLatency: number
-}): React.JSX.Element {
-  const event = env.event
-  const [open, setOpen] = React.useState(false)
-  const payload = eventPayload(event)
-  const hasPayload = payload !== undefined
-  const isError = isErrorEvent(event)
-
-  return (
-    <>
-      <tr
-        {...clickable(() => hasPayload && setOpen((v) => !v))}
-        className={cn(
-          'border-b last:border-0',
-          isError ? 'bg-destructive/10 hover:bg-destructive/15' : hasPayload && 'hover:bg-accent/40',
-          hasPayload && 'cursor-pointer',
-        )}
-      >
-        <td className="px-3 py-1.5">
-          <span className="inline-flex items-center gap-1.5">
-            {hasPayload ? (
-              <ChevronRight
-                className={cn('h-3 w-3 shrink-0 text-muted-foreground transition-transform', open && 'rotate-90')}
-              />
-            ) : (
-              <span className="w-3 shrink-0"></span>
-            )}
-            <span className={cn('h-2 w-2 shrink-0 rounded-full', eventColor(event))} />
-            <span className="font-mono text-xs text-muted-foreground">{event.type}</span>
-          </span>
-        </td>
-        <td className="px-3 py-1.5 font-mono text-xs">
-          <span className="block max-w-88 truncate">{summary}</span>
-        </td>
-        <td className="px-3 py-1.5 text-xs text-muted-foreground">{resolver.nodeName(env.originNodeId)}</td>
-        <td className="whitespace-nowrap px-3 py-1.5 text-xs text-muted-foreground">
-          {formatTime(env.ts)} <span className="opacity-60">· {formatDuration(env.ts)}</span>
-        </td>
-        <td className="px-3 py-1.5">
-          {env.byteSize === undefined ? (
-            <span className="text-xs text-muted-foreground">—</span>
-          ) : (
-            <MiniBar
-              fraction={barFraction(env.byteSize, maxBytes)}
-              color={sizeColor(env.byteSize)}
-              label={formatBytes(env.byteSize)}
-            />
-          )}
-        </td>
-        <td className="px-3 py-1.5">
-          {latency === undefined ? (
-            <span className="text-xs text-muted-foreground">—</span>
-          ) : (
-            <MiniBar fraction={barFraction(latency, maxLatency)} color={latencyColor(latency)} label={`${latency} ms`} />
-          )}
-        </td>
-        <td className="whitespace-nowrap px-3 py-1.5">
-          <WireChip event={event} resolver={resolver} />
-        </td>
-      </tr>
-      {open && hasPayload ? (
-        <tr className="border-b last:border-0">
-          <td colSpan={COL_COUNT} className="px-3 pb-2">
-            <Json data={payload} className="max-h-60" />
-          </td>
-        </tr>
-      ) : null}
-    </>
-  )
-}
-
-type SortCol = 'time' | 'size' | 'latency'
-type Sort = { col: SortCol; dir: 'asc' | 'desc' }
-
-function SortTh({
-  col,
-  label,
-  sort,
-  onSort,
-  align = 'right',
-}: {
-  col: SortCol
-  label: string
-  sort: Sort | null
-  onSort: (col: SortCol) => void
-  align?: 'left' | 'right'
-}): React.JSX.Element {
-  const active = sort?.col === col
-  return (
-    <th
-      {...clickable(() => onSort(col))}
-      className={cn(
-        'cursor-pointer select-none px-3 py-2 font-medium hover:text-foreground',
-        align === 'right' && 'text-right',
+    <Popover
+      label="Latency and size range"
+      className="flex w-72 flex-col gap-3 p-3"
+      trigger={(triggerProps) => (
+        <button
+          {...triggerProps}
+          className={cn(TOOLBAR_BUTTON, active ? 'bg-accent text-accent-foreground' : TOOLBAR_BUTTON_IDLE)}
+        >
+          <SlidersHorizontal className="h-3.5 w-3.5" aria-hidden="true" />
+          Range
+        </button>
       )}
     >
-      {label}
-      {active ? (sort.dir === 'asc' ? ' ↑' : ' ↓') : ''}
-    </th>
+      <RangeSlider
+        label="Latency"
+        position={positionOf(latency, latencyMsToSlider)}
+        describe={(position) => {
+          const range = sliderToLatencyFilter(...position)
+          return range ? `${formatSpan(range[0])}–${formatSpan(range[1])}` : 'any'
+        }}
+        onCommit={(position) => onChange({ latency: sliderToLatencyFilter(...position) })}
+      />
+      <RangeSlider
+        label="Size"
+        position={positionOf(size, sizeBytesToSlider)}
+        describe={(position) => {
+          const range = sliderToSizeFilter(...position)
+          return range ? `${formatBytes(Math.round(range[0]))}–${formatBytes(Math.round(range[1]))}` : 'any'
+        }}
+        onCommit={(position) => onChange({ size: sliderToSizeFilter(...position) })}
+      />
+    </Popover>
   )
 }
 
 export function LiveFeed({
-  events,
-  connections = [],
-  topology = [],
-}: {
-  events: InspectorEnvelope[]
-  connections?: ConnDescriptor[]
-  topology?: NodeStat[]
+  feed,
+  view,
+  onViewChange,
+  resolver,
+  secrets,
+  connections,
+  topology,
+}: FeedViewState & {
+  connections: ConnDescriptor[]
+  topology: NodeStat[]
 }): React.JSX.Element {
-  const [paused, setPaused] = React.useState(false)
-  const [frozen, setFrozen] = React.useState<InspectorEnvelope[]>([])
-  const [frozenAt, setFrozenAt] = React.useState<number | null>(null)
-  const [filters, setFilters] = React.useState<FeedFilters>(emptyFilters)
-  const [sort, setSort] = React.useState<Sort | null>(null)
-  const patch = (p: Partial<FeedFilters>): void => setFilters((f) => ({ ...f, ...p }))
+  const { params } = useRoute()
+  const [text, setText] = useTextParam('text')
+  const filters = React.useMemo(() => ({ ...filtersFromParams(params), text: text.trim() }), [params, text])
+  const changeFilters = (patch: Partial<FeedFilters>): void => setRouteParams(filterParams(patch))
 
-  // freeze the view AND the time-window anchor, so a paused "last 15s" doesn't drain as real time passes
-  const freeze = (): void => {
-    setFrozen(events)
-    setFrozenAt(Date.now())
-    setPaused(true)
-  }
-  const togglePause = (): void => {
-    if (paused) setPaused(false)
-    else freeze()
-  }
-  // sorting only makes sense on a frozen view (live order is newest-first), so a sort click also pauses.
-  // desc → asc → off; clicking a new column starts at desc (size-desc is the headline use)
-  const onSort = (col: SortCol): void => {
-    if (!paused) freeze()
-    setSort((prev) => (prev?.col !== col ? { col, dir: 'desc' } : prev.dir === 'desc' ? { col, dir: 'asc' } : null))
-  }
+  const paused = view.frozen !== null
+  const source = view.frozen?.feed ?? feed
+  const arrived = arrivedWhilePaused(view, feed)
 
-  // stable per-event key: index keys would mis-bind row expansion state when events prepend
-  const keys = React.useRef(new WeakMap<InspectorEnvelope, number>())
-  const nextKey = React.useRef(0)
-  const keyOf = (en: InspectorEnvelope): number => {
-    let k = keys.current.get(en)
-    if (k === undefined) {
-      k = nextKey.current++
-      keys.current.set(en, k)
+  // while live with a relative time window, advance the wall-clock anchor on a timer even if no new
+  // events arrive — otherwise a stalled feed freezes "last 15s" at the last event's render time
+  const [, forceTick] = React.useState(0)
+  const windowing = !paused && filters.windowMs !== null
+  React.useEffect(() => {
+    if (!windowing) return
+    const id = setInterval(() => forceTick((n) => n + 1), 1000)
+    return () => clearInterval(id)
+  }, [windowing])
+  const now = Date.now()
+  const nowAnchor = windowAnchor(paused, view.frozen?.at ?? null, now) // live → real now; paused → freeze time
+  const filterAnchor = windowing ? nowAnchor : (view.frozen?.at ?? 0)
+
+  // requests over the whole buffer, so a response can pair even if its request is filtered out
+  const requests = React.useMemo(() => requestsIn(source.entries.map((entry) => entry.envelope)), [source])
+  // an event's text only changes with the names, and is what makes filtering thousands of rows slow
+  const searchTexts = React.useMemo(() => new WeakMap<FeedEntry, string>(), [resolver, secrets])
+  const rows = React.useMemo(() => {
+    const matching = source.entries.filter((entry) =>
+      matchesFilters(entry.envelope, filters, {
+        get searchText() {
+          let searchText = searchTexts.get(entry)
+          if (searchText === undefined) {
+            searchText = eventSearchText(maskEventIds(entry.envelope.event, secrets), resolver)
+            searchTexts.set(entry, searchText)
+          }
+          return searchText
+        },
+        get latency() {
+          return latencyOf(entry.envelope, requests)
+        },
+        get families() {
+          return eventWireFamilies(entry.envelope.event, resolver)
+        },
+        nowAnchor: filterAnchor,
+      }),
+    )
+    const { sort } = view
+    if (!sort) return matching
+    const valueOf = ({ envelope }: FeedEntry): number =>
+      sort.column === 'time'
+        ? envelope.ts
+        : ((sort.column === 'size' ? envelope.byteSize : latencyOf(envelope, requests)) ?? -1)
+    return matching.sort((a, b) => (valueOf(a) - valueOf(b)) * (sort.direction === 'asc' ? 1 : -1))
+  }, [source, filters, requests, resolver, secrets, searchTexts, filterAnchor, view.sort])
+  // in-view maxes the bars scale against (relative length)
+  const { maxBytes, maxLatency } = React.useMemo(() => {
+    let maxBytes = 0
+    let maxLatency = 0
+    for (const { envelope } of rows) {
+      maxBytes = Math.max(maxBytes, envelope.byteSize ?? 0)
+      maxLatency = Math.max(maxLatency, latencyOf(envelope, requests) ?? 0)
     }
-    return k
+    return { maxBytes, maxLatency }
+  }, [rows, requests])
+
+  // Only the rows in view are rendered. The table says how many there are, and spacers stand in for the rest.
+  const scrollRef = React.useRef<HTMLDivElement>(null)
+  const headerRef = React.useRef<HTMLDivElement>(null)
+  const [scrollTop, setScrollTop] = React.useState(0)
+  const [viewportHeight, setViewportHeight] = React.useState(0)
+  const [openIds, setOpenIds] = React.useState<ReadonlySet<number>>(new Set())
+  const [detailHeights, setDetailHeights] = React.useState<ReadonlyMap<number, number>>(new Map())
+  const [activeId, setActiveId] = React.useState<number | null>(null)
+  const pendingFocus = React.useRef<number | null>(null)
+
+  const hasRows = rows.length > 0
+  React.useLayoutEffect(() => {
+    const scrollBox = scrollRef.current
+    if (!scrollBox) return
+    const measure = (): void => setViewportHeight(scrollBox.clientHeight - (headerRef.current?.offsetHeight ?? ROW_HEIGHT))
+    measure()
+    setScrollTop(scrollBox.scrollTop)
+    const observer = new ResizeObserver(measure)
+    observer.observe(scrollBox)
+    return () => observer.disconnect()
+  }, [hasRows])
+
+  const list = React.useMemo<RowList>(() => {
+    const unfolded: { index: number; height: number }[] = []
+    if (openIds.size > 0)
+      rows.forEach((entry, index) => {
+        if (openIds.has(entry.id)) unfolded.push({ index, height: detailHeights.get(entry.id) ?? DETAIL_HEIGHT_GUESS })
+      })
+    return { count: rows.length, rowHeight: ROW_HEIGHT, unfolded }
+  }, [rows, openIds, detailHeights])
+
+  // New rows arrive on top. Whoever scrolled down, unfolded a row or moved to one is reading, so that row stays put.
+  const heldRow = React.useRef<{ id: number; top: number } | null>(null)
+  const held = heldRow.current
+  const heldIndex = held ? rows.findIndex((entry) => entry.id === held.id) : -1
+  // part of this render already: a window at the old position would drop the row, and its focus, for one frame
+  const moved = held && heldIndex !== -1 ? rowTop(list, heldIndex) - held.top : 0
+  const viewport = { scrollTop: Math.max(0, scrollTop + moved), height: viewportHeight }
+  const rowWindow = visibleRows(list, { ...viewport, overscan: OVERSCAN })
+  const rendered = rows.slice(rowWindow.start, rowWindow.end)
+
+  const scrollTo = React.useCallback((top: number): void => {
+    if (!scrollRef.current) return
+    scrollRef.current.scrollTop = top
+    setScrollTop(scrollRef.current.scrollTop)
+  }, [])
+
+  // before the row to hold is chosen below, because that can be the focused one
+  React.useLayoutEffect(() => {
+    if (pendingFocus.current === null) return
+    const button = scrollRef.current?.querySelector<HTMLElement>(`[data-feed-row="${pendingFocus.current}"]`)
+    if (!button) return
+    pendingFocus.current = null
+    button.focus({ preventScroll: true })
+  })
+
+  React.useLayoutEffect(() => {
+    if (held && moved !== 0) {
+      heldRow.current = { id: held.id, top: held.top + moved }
+      scrollTo(scrollRef.current!.scrollTop + moved)
+      return
+    }
+    const focusedRow = (document.activeElement as HTMLElement | null)?.dataset.feedRow
+    const readIndex =
+      scrollTop > 0
+        ? rowWindow.first
+        : rows.findIndex(
+            (entry, index) =>
+              index < rowWindow.end && (openIds.has(entry.id) || String(entry.id) === focusedRow),
+          )
+    const read = rows[readIndex]
+    heldRow.current = read ? { id: read.id, top: rowTop(list, readIndex) } : null
+  })
+
+  const backToTop = (): void => {
+    heldRow.current = null
+    scrollTo(0)
+  }
+  const onPauseToggle = (): void => {
+    onViewChange(togglePause(view, feed, Date.now()))
+    if (paused) backToTop()
+  }
+  const onSort = (column: SortColumn): void => {
+    onViewChange(sortBy(view, column, feed, Date.now()))
+    backToTop()
+  }
+  const toggleRow = React.useCallback((id: number): void => {
+    setActiveId(id)
+    setOpenIds((previous) => {
+      const next = new Set(previous)
+      if (!next.delete(id)) next.add(id)
+      return next
+    })
+  }, [])
+  const onDetailHeight = React.useCallback(
+    (id: number, height: number): void =>
+      setDetailHeights((previous) => (previous.get(id) === height ? previous : new Map(previous).set(id, height))),
+    [],
+  )
+
+  const goToRow = (index: number): void => {
+    const target = rows[Math.max(0, Math.min(rows.length - 1, index))]
+    if (!target) return
+    setActiveId(target.id)
+    pendingFocus.current = target.id
+    scrollTo(scrollToShow(list, rows.indexOf(target), viewport))
+  }
+  const moveBy = (step: 1 | -1): void => {
+    const activeIndex = rows.findIndex((entry) => entry.id === activeId)
+    goToRow(activeIndex === -1 ? rowWindow.first : activeIndex + step)
+  }
+  const onRowKeyDown = (event: React.KeyboardEvent): void => {
+    if (!(event.target as HTMLElement).dataset.feedRow) return
+    if (event.key === 'ArrowDown') moveBy(1)
+    else if (event.key === 'ArrowUp') moveBy(-1)
+    else if (event.key === 'Home') goToRow(0)
+    else if (event.key === 'End') goToRow(rows.length - 1)
+    else return
+    event.preventDefault()
   }
 
-  const resolver = React.useMemo<FeedResolver>(() => {
-    const byId = new Map(connections.map((c) => [c.id, c]))
-    const nodeNames = new Map(connections.map((c) => [c.nodeId, c.nodeName]))
-    return {
-      conn: (id) => byId.get(id),
-      nodeName: (nodeId) => nodeNames.get(nodeId) ?? nodeId.slice(0, 8),
-      roomWires: (room) => transportsOf(connections.filter((c) => c.rooms.includes(room))),
+  const onShortcut = React.useRef<(event: KeyboardEvent) => void>(() => {})
+  React.useLayoutEffect(() => {
+    onShortcut.current = (event) => {
+      const action = feedAction(event, event.target instanceof Element ? event.target : null)
+      if (!action) return
+      event.preventDefault()
+      if (action === 'pause') onPauseToggle()
+      else if (action === 'errors') changeFilters({ errorsOnly: !filters.errorsOnly })
+      else moveBy(action === 'next' ? 1 : -1)
     }
-  }, [connections])
+  })
+  React.useEffect(() => {
+    const listener = (event: KeyboardEvent): void => onShortcut.current(event)
+    window.addEventListener('keydown', listener)
+    return () => window.removeEventListener('keydown', listener)
+  }, [])
 
-  // filter option sources: types are fixed (grouped by category); nodes from topology; wires from live conns.
   // Node/wire option lists keep any selected-but-vanished value so a stale filter stays uncheckable.
-  const typeGroups: MultiSelectGroup[] = CATEGORIES.map((c) => ({
-    label: c.label,
-    options: ALL_EVENT_TYPES.filter((t) => eventCategory(t) === c.id).map((t) => ({ value: t, label: t })),
-  }))
   const nodeGroups: MultiSelectGroup[] = [
     {
       label: '',
@@ -419,194 +467,229 @@ export function LiveFeed({
       ),
     },
   ]
+  const filteredConnection = filters.conn === null ? undefined : resolver.conn(filters.conn)
+  const filteredConnectionName =
+    filteredConnection && describeEvent({ type: 'connect', descriptor: filteredConnection }, resolver).who
 
-  // while live with a relative time window, advance the wall-clock anchor on a timer even if no new
-  // events arrive — otherwise a stalled feed freezes "last 15s" at the last event's render time
-  const [, forceTick] = React.useState(0)
-  const windowing = !paused && filters.windowMs !== null
-  React.useEffect(() => {
-    if (!windowing) return
-    const id = setInterval(() => forceTick((n) => n + 1), 1000)
-    return () => clearInterval(id)
-  }, [windowing])
-
-  const source = paused ? frozen : events
-  // request emit-times over the whole window, so a response can pair even if its request is filtered out
-  const reqTimes = React.useMemo(() => requestTimes(source), [source])
-  const nowAnchor = windowAnchor(paused, frozenAt, Date.now()) // live → real now; paused → freeze time
-
-  const rows = source
-    .map((en) => ({
-      en,
-      summary: summarizeEvent(en.event, resolver),
-      latency: latencyOf(en, reqTimes),
-      families: eventWireFamilies(en.event, resolver),
-    }))
-    .filter((r) =>
-      matchesFilters(r.en, filters, {
-        summary: r.summary,
-        latency: r.latency,
-        families: r.families,
-        nowAnchor,
-      }),
-    )
-  if (sort && paused) {
-    const val = (r: (typeof rows)[number]): number =>
-      sort.col === 'time' ? r.en.ts : sort.col === 'size' ? r.en.byteSize ?? -1 : r.latency ?? -1
-    rows.sort((a, b) => (val(a) - val(b)) * (sort.dir === 'asc' ? 1 : -1))
-  }
-  // in-view maxes the bars scale against (relative length); recomputed as filters/data change
-  const maxBytes = rows.reduce((m, r) => Math.max(m, r.en.byteSize ?? 0), 0)
-  const maxLatency = rows.reduce((m, r) => Math.max(m, r.latency ?? 0), 0)
-
-  // export exactly the rows on screen (filters, pause and sort respected), in display order
+  // export exactly the rows of the list (filters, pause and sort respected), in display order
   const onExport = (format: ExportFormat): void => {
-    const records = rows.map((r) => exportRecord(r.en, r.summary, r.latency, resolver))
-    const now = new Date()
-    const stamp = now.toISOString().replace(/[:.]/g, '-')
+    const records = rows.map(({ envelope }) => {
+      const { event } = maskEvent(envelope.event, secrets)
+      return exportRecord({ ...envelope, event }, summarizeEvent(event, resolver), latencyOf(envelope, requests), resolver)
+    })
+    const exportedAt = new Date().toISOString()
+    const filename = `live-feed-${exportedAt.replace(/[:.]/g, '-')}.${format}`
     if (format === 'json') {
       const nodes = topology.map((n) => ({ nodeId: n.nodeId, nodeName: n.nodeName }))
-      const text = exportJson(records, { exportedAt: now.toISOString(), filters, nodes })
-      download(text, `live-feed-${stamp}.json`, 'application/json')
+      download(exportJson(records, { exportedAt, filters, nodes }), filename, 'application/json')
     } else if (format === 'jsonl') {
-      download(exportJsonl(records), `live-feed-${stamp}.jsonl`, 'application/x-ndjson')
+      download(exportJsonl(records), filename, 'application/x-ndjson')
     } else {
-      download(exportCsv(records), `live-feed-${stamp}.csv`, 'text/csv')
+      download(exportCsv(records), filename, 'text/csv')
     }
   }
 
-  // latency/size sliders work in 0..1000 positions mapped log-wise to value; full span = filter off
-  const latPos: [number, number] = filters.latency
-    ? [
-        Math.round(latencyMsToSlider(filters.latency[0]) * 1000),
-        Math.round(latencyMsToSlider(filters.latency[1]) * 1000),
-      ]
-    : [0, 1000]
-  const onLatency = (v: number[]): void => patch({ latency: sliderToLatencyFilter(v[0] ?? 0, v[1] ?? 1000) })
-  const sizePos: [number, number] = filters.size
-    ? [Math.round(sizeBytesToSlider(filters.size[0]) * 1000), Math.round(sizeBytesToSlider(filters.size[1]) * 1000)]
-    : [0, 1000]
-  const onSize = (v: number[]): void => patch({ size: sliderToSizeFilter(v[0] ?? 0, v[1] ?? 1000) })
+  const sortable = (column: SortColumn): { sort: 'asc' | 'desc' | null; onSort: () => void } => ({
+    sort: view.sort?.column === column ? view.sort.direction : null,
+    onSort: () => onSort(column),
+  })
+  const sortTitle = paused ? undefined : 'Sorting pauses the feed'
+  const tabbableId = rendered.some((entry) => entry.id === activeId) ? activeId : rows[rowWindow.first]?.id
 
   return (
     <div className="flex h-full flex-col gap-2">
       <div className="flex flex-wrap items-center gap-1.5">
         {/* facets */}
         <input
-          value={filters.text}
-          onChange={(e) => patch({ text: e.target.value })}
+          value={text}
+          onChange={(e) => setText(e.target.value)}
           placeholder="Filter…"
-          className="w-36 rounded-md border bg-transparent px-2 py-1 text-xs outline-none focus:ring-1 focus:ring-ring"
+          aria-label="Filter events"
+          title="Matches the type, summary, names, ids and error messages"
+          className="w-36 rounded-md border bg-transparent px-2 py-1 text-xs"
         />
-        <MultiSelect label="Types" groups={typeGroups} selected={filters.types} onChange={(s) => patch({ types: s })} />
+        {filters.conn !== null ? (
+          <button
+            type="button"
+            onClick={() => changeFilters({ conn: null })}
+            title={`Only connection ${filters.conn}. Click to show all connections`}
+            className={cn(TOOLBAR_BUTTON, 'bg-accent text-accent-foreground')}
+          >
+            Connection: {filteredConnectionName ? `${filteredConnectionName} · ` : ''}
+            <span className="font-mono">{shortId(filters.conn)}</span>
+            <X className="h-3 w-3" aria-hidden="true" />
+          </button>
+        ) : null}
+        <MultiSelect
+          label="Types"
+          groups={TYPE_GROUPS}
+          selected={filters.types}
+          onChange={(types) => changeFilters({ types })}
+        />
         {topology.length > 1 || filters.nodes.size > 0 ? (
-          <MultiSelect label="Nodes" groups={nodeGroups} selected={filters.nodes} onChange={(s) => patch({ nodes: s })} />
+          <MultiSelect
+            label="Nodes"
+            groups={nodeGroups}
+            selected={filters.nodes}
+            onChange={(nodes) => changeFilters({ nodes })}
+          />
         ) : null}
         {wireFamilies.length > 1 || filters.wires.size > 0 ? (
-          <MultiSelect label="Wires" groups={wireGroups} selected={filters.wires} onChange={(s) => patch({ wires: s })} />
+          <MultiSelect
+            label="Wires"
+            groups={wireGroups}
+            selected={filters.wires}
+            onChange={(wires) => changeFilters({ wires })}
+          />
         ) : null}
         <button
           type="button"
-          onClick={() => patch({ errorsOnly: !filters.errorsOnly })}
+          onClick={() => changeFilters({ errorsOnly: !filters.errorsOnly })}
           aria-pressed={filters.errorsOnly}
+          aria-keyshortcuts="e"
+          title="Show only errors (press e)"
           className={cn(
-            CHIP_BTN,
-            filters.errorsOnly ? 'border-destructive/50 bg-destructive/15 text-destructive' : 'text-muted-foreground hover:bg-accent/40',
+            TOOLBAR_BUTTON,
+            filters.errorsOnly ? 'border-destructive/50 bg-destructive/15 text-destructive' : TOOLBAR_BUTTON_IDLE,
           )}
         >
-          <CircleAlert className="h-3.5 w-3.5" />
+          <CircleAlert className="h-3.5 w-3.5" aria-hidden="true" />
           Errors
         </button>
 
         <span className="mx-0.5 hidden h-5 w-px shrink-0 bg-border sm:block" aria-hidden="true" />
 
         {/* time window + range */}
-        <div className="inline-flex overflow-hidden rounded-md border text-xs">
+        <div role="group" aria-label="Time window" className="inline-flex overflow-hidden rounded-md border text-xs">
           {TIME_WINDOWS.map((w) => (
             <button
               type="button"
               key={w.label}
-              onClick={() => patch({ windowMs: w.ms })}
+              onClick={() => changeFilters({ windowMs: w.ms })}
+              aria-pressed={filters.windowMs === w.ms}
+              title={w.ms === null ? 'Everything the feed still has' : `The last ${w.label}`}
               className={cn(
-                'px-2 py-1 transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-ring',
-                filters.windowMs === w.ms ? 'bg-accent text-accent-foreground' : 'text-muted-foreground hover:bg-accent/40',
+                'px-2 py-1 transition-colors focus-visible:-outline-offset-2',
+                filters.windowMs === w.ms ? 'bg-accent text-accent-foreground' : TOOLBAR_BUTTON_IDLE,
               )}
             >
               {w.label}
             </button>
           ))}
         </div>
-        <RangePopover
-          latency={filters.latency}
-          size={filters.size}
-          latPos={latPos}
-          sizePos={sizePos}
-          onLatency={onLatency}
-          onSize={onSize}
-        />
+        <RangePopover latency={filters.latency} size={filters.size} onChange={changeFilters} />
 
         {/* actions — pinned right */}
         <div className="ml-auto flex items-center gap-1.5">
           {filtersActive(filters) ? (
             <button
               type="button"
-              onClick={() => setFilters(emptyFilters())}
-              className={cn(CHIP_BTN, 'text-muted-foreground hover:bg-accent/40')}
+              onClick={() => {
+                setText('')
+                setRouteParams(CLEARED_FILTER_PARAMS)
+              }}
+              className={cn(TOOLBAR_BUTTON, TOOLBAR_BUTTON_IDLE)}
             >
-              <X className="h-3 w-3" />
+              <X className="h-3 w-3" aria-hidden="true" />
               Reset
             </button>
           ) : null}
-          <ExportMenu disabled={rows.length === 0} onExport={onExport} />
+          <ExportMenu disabled={!hasRows} onExport={onExport} />
           <button
             type="button"
-            onClick={togglePause}
-            aria-pressed={paused}
+            onClick={onPauseToggle}
+            aria-keyshortcuts="Space"
+            title={paused ? 'Resume the live feed (press Space)' : 'Hold these rows still (press Space)'}
             className={cn(
-              CHIP_BTN,
+              TOOLBAR_BUTTON,
               // paused is a held/active toggle, not "live" — cyan is reserved for the live signal
-              paused ? 'bg-accent text-accent-foreground' : 'text-muted-foreground hover:bg-accent/40',
+              paused ? 'bg-accent tabular-nums text-accent-foreground' : TOOLBAR_BUTTON_IDLE,
             )}
           >
-            {paused ? <Play className="h-3.5 w-3.5" /> : <Pause className="h-3.5 w-3.5" />}
-            {paused ? 'Paused' : 'Pause'}
+            {paused ? <Play className="h-3.5 w-3.5" aria-hidden="true" /> : <Pause className="h-3.5 w-3.5" aria-hidden="true" />}
+            {paused ? `Resume · ${arrived.toLocaleString()} new` : 'Pause'}
           </button>
         </div>
       </div>
 
-      {rows.length === 0 ? (
-        <p className="text-sm text-muted-foreground">
-          {events.length === 0 ? 'Waiting for events…' : 'No events match the filter.'}
-        </p>
-      ) : (
-        <div className="min-h-0 flex-1 overflow-auto rounded-md border">
-          <table className="w-full border-collapse text-sm">
-            <thead>
-              <tr className="border-b bg-card/50 text-left text-[11px] uppercase tracking-wide text-muted-foreground">
-                <th className="px-3 py-2 font-medium">type</th>
-                <th className="px-3 py-2 font-medium">summary</th>
-                <th className="px-3 py-2 font-medium">node</th>
-                <SortTh col="time" label="time" sort={sort} onSort={onSort} align="left" />
-                <SortTh col="size" label="size" sort={sort} onSort={onSort} align="left" />
-                <SortTh col="latency" label="latency" sort={sort} onSort={onSort} align="left" />
-                <th className="px-3 py-2 font-medium">wire</th>
-              </tr>
-            </thead>
-            <tbody>
-              {rows.map((r) => (
-                <FeedRow
-                  key={keyOf(r.en)}
-                  env={r.en}
-                  resolver={resolver}
-                  summary={r.summary}
-                  latency={r.latency}
-                  maxBytes={maxBytes}
-                  maxLatency={maxLatency}
-                />
+      <p className="text-xs text-muted-foreground">
+        <span className="tabular-nums text-foreground">
+          {filtersActive(filters)
+            ? `${rows.length.toLocaleString()} of ${source.entries.length.toLocaleString()} events`
+            : source.entries.length === 1
+              ? '1 event'
+              : `${source.entries.length.toLocaleString()} events`}
+        </span>
+        {view.frozen ? ` · Paused at ${formatTime(view.frozen.at)}` : ''} ·{' '}
+        {describeReach(source, nowAnchor, filters.windowMs)}
+      </p>
+
+      {hasRows ? (
+        <div
+          ref={scrollRef}
+          onScroll={(event) => setScrollTop(event.currentTarget.scrollTop)}
+          className="min-h-0 overflow-auto rounded-md border [overflow-anchor:none]"
+        >
+          <table
+            aria-rowcount={rows.length + 1}
+            className="w-full min-w-6xl table-fixed border-separate border-spacing-0 text-sm"
+          >
+            <TableHeader>
+              <ColumnHeader className="w-44">
+                <div ref={headerRef}>type</div>
+              </ColumnHeader>
+              <ColumnHeader>what</ColumnHeader>
+              <ColumnHeader className="w-28">who</ColumnHeader>
+              <ColumnHeader className="w-20">
+                <span title="The node that reported the event. A row change is reported by every node that applies it">node</span>
+              </ColumnHeader>
+              <ColumnHeader className="w-36" {...sortable('time')}>
+                <span title={sortTitle}>time</span>
+              </ColumnHeader>
+              <ColumnHeader className="w-26 text-right" {...sortable('size')}>
+                <span title={sortTitle}>size</span>
+              </ColumnHeader>
+              <ColumnHeader className="w-26 text-right" {...sortable('latency')}>
+                <span title={sortTitle}>latency</span>
+              </ColumnHeader>
+              <ColumnHeader className="w-28">wire</ColumnHeader>
+            </TableHeader>
+            <tbody onKeyDown={onRowKeyDown}>
+              <tr aria-hidden="true" style={{ height: rowWindow.before }} />
+              {rendered.map((entry, offset) => (
+                <React.Fragment key={entry.id}>
+                  <FeedRow
+                    entry={entry}
+                    rowIndex={rowWindow.start + offset + 2}
+                    resolver={resolver}
+                    secrets={secrets}
+                    latency={latencyOf(entry.envelope, requests)}
+                    maxBytes={maxBytes}
+                    maxLatency={maxLatency}
+                    now={now}
+                    open={openIds.has(entry.id)}
+                    tabbable={entry.id === tabbableId}
+                    onToggle={toggleRow}
+                  />
+                  {openIds.has(entry.id) ? (
+                    <FeedRowDetail
+                      entry={entry}
+                      request={requests.get(requestKey(entry.envelope.event) ?? '')?.event}
+                      resolver={resolver}
+                      secrets={secrets}
+                      onHeight={onDetailHeight}
+                    />
+                  ) : null}
+                </React.Fragment>
               ))}
+              <tr aria-hidden="true" style={{ height: rowWindow.after }} />
             </tbody>
           </table>
         </div>
+      ) : (
+        <p className="text-sm text-muted-foreground">
+          {source.entries.length === 0 ? 'Waiting for events…' : 'No events match these filters.'}
+        </p>
       )}
     </div>
   )

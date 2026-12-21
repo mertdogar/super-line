@@ -16,6 +16,7 @@ import {
 } from 'lucide-react'
 import { useInspector, type InspectorCredentials } from '@/hooks/use-inspector'
 import { useCluster } from '@/hooks/use-cluster'
+import { useFeedView } from '@/hooks/use-feed-view'
 import { useDirectory } from '@/hooks/use-directory'
 import { navigate, setRouteParams, useRoute } from '@/hooks/use-navigation'
 import { Badge } from '@/components/ui/badge'
@@ -45,7 +46,7 @@ import {
   type RouteParams,
   type View,
 } from '@/lib/navigation'
-import { digitForView, viewForDigit, viewShortcut } from '@/lib/shortcuts'
+import { digitForView, FEED_SHORTCUTS, viewForDigit, viewShortcut } from '@/lib/shortcuts'
 import { queueLensActive } from '@/lib/queue'
 import { version } from '../package.json'
 import { matchesHighlight, rolesOf, roomsOf } from '@/lib/topology'
@@ -129,7 +130,7 @@ export default function App(): React.JSX.Element {
   const [reconnect, setReconnect] = React.useState(0)
   const { client, status, authReason } = useInspector(url, credentials, reconnect)
   const cluster = useCluster(url, client, status)
-  const { topology, connections, contract, node: nodeView, feed } = cluster
+  const { topology, connections, contract, node: nodeView } = cluster
 
   React.useEffect(() => {
     if (cluster.loaded) rememberEndpoint(cluster.url)
@@ -236,6 +237,8 @@ export default function App(): React.JSX.Element {
   }, [])
 
   const directory = useDirectory(cluster.client, contract, connections)
+  const feedView = useFeedView(cluster, directory)
+  const events = React.useMemo(() => cluster.feed.entries.map(({ envelope }) => envelope), [cluster.feed])
   const users = React.useMemo(() => connectedUsers(connections, directory), [connections, directory])
 
   const totalConns = topology.reduce((sum, n) => sum + n.connections, 0)
@@ -326,9 +329,6 @@ export default function App(): React.JSX.Element {
           <div className="flex shrink-0 items-center gap-2 text-sm">
             <activeItem.icon className="h-4 w-4 text-muted-foreground" aria-hidden="true" />
             <h1 className="font-semibold">{activeItem.label}</h1>
-            {view === 'feed' && cluster.loaded ? (
-              <span className="text-xs text-muted-foreground">{plural(feed.length, 'event')}</span>
-            ) : null}
           </div>
           <div className="flex min-w-0 items-center gap-3">
             <a
@@ -401,7 +401,7 @@ export default function App(): React.JSX.Element {
                     topology={topology}
                     connections={connections}
                     node={nodeView}
-                    feed={feed}
+                    feed={events}
                     live={cluster.current}
                     highlight={highlight}
                     directory={directory}
@@ -459,7 +459,7 @@ export default function App(): React.JSX.Element {
                   ))}
                 {view === 'plugins' && <PluginsPage contract={contract} />}
                 {view === 'collections' && <CollectionsExplorer client={cluster.client} contract={contract} />}
-                {view === 'feed' && <LiveFeed events={feed} connections={connections} topology={topology} />}
+                {view === 'feed' && <LiveFeed {...feedView} connections={connections} topology={topology} />}
                 {view === 'queues' &&
                   (contract && !queueLensActive(contract) ? (
                     <p className="text-sm text-muted-foreground">This server does not run the queue plugin.</p>
@@ -484,7 +484,7 @@ export default function App(): React.JSX.Element {
                 client={cluster.client}
                 connId={selectedConnId}
                 connections={connections}
-                feed={feed}
+                feed={events}
                 inspectedNode={nodeView}
                 directory={directory}
                 onClose={closeDetail}
@@ -506,7 +506,7 @@ export default function App(): React.JSX.Element {
       </div>
       {showShortcuts ? (
         <ShortcutsSheet
-          shortcuts={[viewShortcut(visibleNav), ...SHORTCUTS]}
+          shortcuts={[viewShortcut(visibleNav), ...SHORTCUTS, ...FEED_SHORTCUTS]}
           onClose={() => setShowShortcuts(false)}
         />
       ) : null}

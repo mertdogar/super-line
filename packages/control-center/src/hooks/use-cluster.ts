@@ -2,8 +2,10 @@ import * as React from 'react'
 import type { ConnDescriptor, InspectedContract, InspectorEnvelope, NodeStat, NodeView } from '@super-line/core'
 import type { InspectorClient, InspectorStatus } from '@/lib/inspector-client'
 import { createRefreshScheduler, partsChangedBy, type ClusterPart } from '@/lib/cluster-refresh'
+import { appendToFeed, emptyFeed, feedConnected, type Feed } from '@/lib/feed-buffer'
 
-const FEED_LIMIT = 200
+// one render for a burst of events, not one each
+const FEED_FLUSH_MS = 100
 // a node that joins without a connection, or dies without closing one, emits no event
 const PRESENCE_POLL_MS = 5000
 
@@ -22,7 +24,7 @@ export interface Cluster extends ClusterParts {
    * that depends on it re-queries after a drop; it stays set while disconnected, so pages keep their rows.
    */
   client: InspectorClient | null
-  feed: InspectorEnvelope[]
+  feed: Feed
   /** Something has loaded from this endpoint. */
   loaded: boolean
   /** The data comes from the connection that is open now. False from a drop until the reload lands. */
@@ -39,7 +41,7 @@ const emptyCluster = (url: string): Cluster => ({
   connections: [],
   node: null,
   contract: null,
-  feed: [],
+  feed: emptyFeed(Date.now()),
   loaded: false,
   current: false,
   lostAt: null,
@@ -54,6 +56,7 @@ export function useCluster(url: string, client: InspectorClient | null, status: 
   React.useEffect(() => {
     if (!client || status !== 'open') return
     let live = true
+    const connectedAt = Date.now()
     const update = (change: (previous: Cluster) => Partial<Cluster>): void => {
       if (!live) return
       setCluster((previous) => (previous.url === url ? { ...previous, ...change(previous) } : previous))
@@ -79,16 +82,27 @@ export function useCluster(url: string, client: InspectorClient | null, status: 
         ),
       )
 
-    update(() => ({ client: { ...client } }))
+    update(({ feed }) => ({ client: { ...client }, feed: feedConnected(feed, connectedAt) }))
     void load(['topology', 'connections', 'node', 'contract']).then(() => update(() => ({ current: true })))
 
     const scheduler = createRefreshScheduler({ refresh: (parts) => void load(parts) })
+    let arrived: InspectorEnvelope[] = []
+    let flushTimer: ReturnType<typeof setTimeout> | undefined
+    const flushFeed = (): void => {
+      clearTimeout(flushTimer)
+      flushTimer = undefined
+      const batch = arrived
+      arrived = []
+      update(({ feed }) => ({ feed: appendToFeed(feed, batch) }))
+    }
     const offEvent = client.onEvent((envelope) => {
-      update(({ feed }) => ({ feed: [envelope, ...feed].slice(0, FEED_LIMIT) }))
+      arrived.push(envelope)
+      flushTimer ??= setTimeout(flushFeed, FEED_FLUSH_MS)
       scheduler.request(partsChangedBy(envelope.event))
     })
     const poll = setInterval(() => void load(['topology', 'connections']), PRESENCE_POLL_MS)
     return () => {
+      flushFeed()
       update(() => ({ current: false, lostAt: Date.now() }))
       live = false
       offEvent()

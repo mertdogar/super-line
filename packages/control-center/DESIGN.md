@@ -169,7 +169,6 @@ The bright cyan and red are too pale to read on white, so light has a deeper one
 ### Data colors
 These encode data, never emphasis, and each sits beside a label or a number:
 - **Wire** (`--wire-websocket`, `--wire-http`, `--wire-libp2p`, `--wire-other`): the dot for a transport family. WebSocket, the common one, is neutral.
-- **Heat** (`--heat-1` to `--heat-5`): the latency and size bars, from fast or small to slow or large.
 - **Graph** (`--graph-grid`, `--graph-edge`, `--graph-attribution`, `--graph-node-hover`): the topology canvas.
 
 ### How themes work

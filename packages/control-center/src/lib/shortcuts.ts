@@ -22,3 +22,25 @@ export function viewShortcut(items: readonly ViewItem[]): { keys: string; label:
     label: `Switch view (${reachable[0]?.label} → ${reachable.at(-1)?.label})`,
   }
 }
+
+export const FEED_SHORTCUTS = [
+  { keys: 'Space', label: 'Live feed: pause or resume' },
+  { keys: 'e', label: 'Live feed: show only errors, or all' },
+  { keys: 'j / k', label: 'Live feed: next or previous event' },
+]
+
+export type FeedAction = 'pause' | 'errors' | 'next' | 'previous'
+
+/** What a key does on the Live feed page. `target` is the element that has the focus. */
+export function feedAction(
+  event: Pick<KeyboardEvent, 'key' | 'metaKey' | 'ctrlKey' | 'altKey' | 'shiftKey' | 'repeat'>,
+  target: { closest(selector: string): unknown } | null,
+): FeedAction | undefined {
+  if (event.metaKey || event.ctrlKey || event.altKey || event.shiftKey) return undefined
+  if (target?.closest('input,textarea,select,[contenteditable="true"],[role="dialog"]')) return undefined
+  if (event.key === 'j') return 'next'
+  if (event.key === 'k') return 'previous'
+  if (event.repeat) return undefined
+  if (event.key === 'e') return 'errors'
+  return event.key === ' ' && !target?.closest('button,a') ? 'pause' : undefined
+}

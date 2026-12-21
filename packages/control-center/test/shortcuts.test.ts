@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest'
-import { digitForView, viewForDigit, viewShortcut } from '../src/lib/shortcuts.js'
+import { digitForView, feedAction, viewForDigit, viewShortcut } from '../src/lib/shortcuts.js'
 
 const all = [
   { id: 'topology', label: 'Topology' },
@@ -28,5 +28,39 @@ describe('view digits', () => {
 
   it('describe the visible range', () => {
     expect(viewShortcut(withoutQueues)).toEqual({ keys: '1–2', label: 'Switch view (Topology → Live feed)' })
+  })
+})
+
+describe('feed keys', () => {
+  const key = (name: string, over: Partial<KeyboardEvent> = {}) =>
+    ({ key: name, metaKey: false, ctrlKey: false, altKey: false, shiftKey: false, repeat: false, ...over }) as KeyboardEvent
+  const inside = (tag: string) => ({ closest: (selector: string) => (selector.split(',').includes(tag) ? {} : null) })
+
+  it('act anywhere on the page', () => {
+    expect([' ', 'e', 'j', 'k', 'x'].map((name) => feedAction(key(name), null))).toEqual([
+      'pause',
+      'errors',
+      'next',
+      'previous',
+      undefined,
+    ])
+  })
+
+  it('are left alone while typing, in a popover and with a modifier', () => {
+    for (const tag of ['input', 'textarea', 'select', '[contenteditable="true"]', '[role="dialog"]'])
+      for (const name of [' ', 'e', 'j', 'k']) expect(feedAction(key(name), inside(tag))).toBeUndefined()
+    expect(feedAction(key('e', { metaKey: true }), null)).toBeUndefined()
+    expect(feedAction(key(' ', { shiftKey: true }), null)).toBeUndefined()
+  })
+
+  it('Space still presses the focused button, and the letters still work on it', () => {
+    expect(feedAction(key(' '), inside('button'))).toBeUndefined()
+    expect(feedAction(key('j'), inside('button'))).toBe('next')
+  })
+
+  it('a held key moves on, but toggles once', () => {
+    expect(feedAction(key('j', { repeat: true }), null)).toBe('next')
+    expect(feedAction(key('e', { repeat: true }), null)).toBeUndefined()
+    expect(feedAction(key(' ', { repeat: true }), null)).toBeUndefined()
   })
 })

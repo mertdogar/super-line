@@ -1,4 +1,14 @@
-import { eventPayload, type ConnDescriptor, type InspectorEnvelope, type InspectorEvent, type MessageFlavor } from '@super-line/core'
+import {
+  eventPayload,
+  type ConnDescriptor,
+  type InspectorEnvelope,
+  type InspectorEvent,
+  type MessageError,
+  type MessageFlavor,
+} from '@super-line/core'
+import { MASK } from './collection-fields'
+import { shortId } from './identity'
+import { routeTo, type RouteTarget } from './navigation'
 import {
   familyColor,
   familyShort,
@@ -8,11 +18,12 @@ import {
   type TransportFamily,
 } from './transport'
 
-export { eventPayload }
-
 /** Resolves a connId / nodeId to friendly labels, so the feed shows names not hashes. */
 export interface FeedResolver {
+  /** A connection the feed has seen, also after it closed. */
   conn(connId: string): ConnDescriptor | undefined
+  isConnected?(connId: string): boolean
+  userName?(userId: string): string | undefined
   nodeName(nodeId: string): string
   /** Wire-family breakdown of the connections currently in `room` (for broadcast attribution). */
   roomWires?(room: string): { family: TransportFamily; count: number }[]
@@ -93,69 +104,199 @@ export function eventWire(event: InspectorEvent, r?: FeedResolver): WireAttribut
   }
 }
 
-function nameOf(role: string, id: string, userId?: string): string {
-  return userId ? `${userId} (${role})` : `${role} ${id.slice(0, 8)}`
+/** The connection an event is about: the caller, or the target of a server push. A `toUser` push targets a user id. */
+export function eventConnId(event: InspectorEvent): string | undefined {
+  if (event.type === 'connect') return event.descriptor.id
+  if ('connId' in event) return event.connId
+  return 'target' in event ? event.target : undefined
 }
 
-function who(connId: string, r?: FeedResolver): string {
-  const d = r?.conn(connId)
-  return d ? nameOf(d.role, d.id, d.userId) : connId.slice(0, 8)
+/** The display name, else the id: whole when a person could have written it, else its short form. */
+function userLabel(userId: string, r?: FeedResolver): string {
+  return r?.userName?.(userId) ?? (userId.length > 16 ? shortId(userId) : userId)
 }
 
-/** A short human summary of a live inspector event, for the feed. Pass a resolver to show names. */
-export function summarizeEvent(event: InspectorEvent, r?: FeedResolver): string {
+function connectionLabel(descriptor: ConnDescriptor, r?: FeedResolver): string {
+  return descriptor.userId ? userLabel(descriptor.userId, r) : `${descriptor.role} ${shortId(descriptor.id)}`
+}
+
+/** Who an event is about, short: the display name, else a short id. Undefined when the event names nobody. */
+function eventWho(event: InspectorEvent, r?: FeedResolver): string | undefined {
+  if (event.type === 'connect') return connectionLabel(event.descriptor, r)
+  if (event.type === 'disconnect' && event.userId) return userLabel(event.userId, r)
+  // a write's origin is the writer's principal: a user id, else a connection id, or 'server' for a co-write
+  const connId = eventConnId(event) ?? ('origin' in event ? event.origin : undefined)
+  if (connId === undefined) return undefined
+  const descriptor = r?.conn(connId)
+  return descriptor ? connectionLabel(descriptor, r) : userLabel(connId, r)
+}
+
+/** `insert messages/m1`, or `3 writes to messages, users`. The ops are what the client sent, valid or not. */
+function describeOps(ops: unknown): string {
+  const writes = (Array.isArray(ops) ? ops : []) as ({ op?: string; n?: string; id?: string } | null)[]
+  if (writes.length === 1) return `${writes[0]?.op} ${writes[0]?.n}/${writes[0]?.id}`
+  const collections = new Set(writes.flatMap((write) => write?.n ?? []))
+  return writes.length === 0 ? 'no writes' : `${writes.length} writes to ${[...collections].join(', ')}`
+}
+
+function describeAction(event: InspectorEvent, r?: FeedResolver): string {
   switch (event.type) {
-    case 'connect': {
-      const d = event.descriptor
-      return `${nameOf(d.role, d.id, d.userId)} on ${d.nodeName}`
-    }
-    case 'disconnect': {
-      const label = event.userId ?? who(event.connId, r)
-      return `${label} on ${r?.nodeName(event.nodeId) ?? event.nodeId.slice(0, 8)}`
-    }
+    case 'connect':
+      return `connected to ${event.descriptor.nodeName}`
+    case 'disconnect':
+      return `disconnected from ${r?.nodeName(event.nodeId) ?? shortId(event.nodeId)}`
     case 'room.add':
+      return `joined ${event.room}`
     case 'room.remove':
-      return `${who(event.connId, r)} · ${event.room}`
+      return `left ${event.room}`
     case 'topic.sub':
+      return `subscribed to ${event.topic}`
     case 'topic.unsub':
-      return `${who(event.connId, r)} · ${event.topic}`
+      return `unsubscribed from ${event.topic}`
     case 'msg.request':
-      return `${who(event.connId, r)} → ${event.name}`
     case 'msg.response':
-      return `${who(event.connId, r)} ← ${event.name} · ${event.ok ? 'ok' : event.error?.code ?? 'error'}`
     case 'msg.event':
-      return `→ ${who(event.target, r)} · ${event.name}`
+    case 'msg.serverRequest':
+    case 'msg.serverReply':
+      return event.name
     case 'msg.broadcast':
-      return `${event.room} ⇒ ${event.name}`
+      return `${event.name} to ${event.room}`
     case 'msg.publish':
       return event.topic
-    case 'msg.serverRequest':
-      return `→ ${who(event.target, r)} · ${event.name}`
-    case 'msg.serverReply':
-      return `← ${who(event.target, r)} · ${event.name} · ${event.ok ? 'ok' : event.error?.code ?? 'error'}`
     case 'collection.sub':
-      return `${who(event.connId, r)} ⊙ ${event.n}${event.ok ? ` · ${event.count ?? 0} rows` : ` · ✗ ${event.error?.code ?? 'error'}`}`
     case 'collection.unsub':
-      return `${who(event.connId, r)} ⊘ ${event.n}`
-    case 'collection.write': {
-      const count = Array.isArray(event.ops) ? event.ops.length : 0
-      return `${who(event.connId, r)} ⊕ ${count} op${count === 1 ? '' : 's'} · ${event.ok ? 'ok' : `✗ ${event.error?.code ?? 'error'}`}`
-    }
+      return event.n
+    case 'collection.write':
+      return describeOps(event.ops)
     case 'collection.change':
-      return `${event.n} ⇒ ${event.op} · ${event.id}`
+      return `${event.op} ${event.n}/${event.id}`
     case 'crdt.open':
-      return `${who(event.connId, r)} ⊙ ${event.n}/${event.id}${event.ok ? '' : ` · ✗ ${event.error?.code ?? 'error'}`}`
     case 'crdt.write':
-      return `${who(event.connId, r)} → ${event.n}/${event.id} · ${event.ok ? 'ok' : `✗ ${event.error?.code ?? 'error'}`}`
     case 'crdt.close':
-      return `${who(event.connId, r)} ⊘ ${event.n}/${event.id}`
     case 'crdt.change':
-      return `${event.n}/${event.id} ⇐ ${event.origin}`
     case 'crdt.delete':
-      return `${event.n}/${event.id} · deleted`
+      return `${event.n}/${event.id}`
     case 'env.set':
-      return `→ ${who(event.connId, r)} · env`
+      return 'env updated'
   }
+}
+
+export interface EventSummary {
+  /** What happened: a method, a room joined, a row changed. */
+  action: string
+  /** How it went, for events that can fail: the error code, a row count, or `ok`. */
+  result?: string
+  who?: string
+}
+
+export function describeEvent(event: InspectorEvent, r?: FeedResolver): EventSummary {
+  const error = eventError(event)
+  const success =
+    event.type === 'collection.sub' ? `${event.count ?? 0} row${event.count === 1 ? '' : 's'}` : 'ok'
+  return {
+    action: describeAction(event, r),
+    result: error ? error.code : 'ok' in event ? success : undefined,
+    who: eventWho(event, r),
+  }
+}
+
+/** {@link describeEvent} as one line, for tooltips and exports. */
+export function summarizeEvent(event: InspectorEvent, r?: FeedResolver): string {
+  const { action, result, who } = describeEvent(event, r)
+  return [action, result, who].filter((part) => part !== undefined).join(' · ')
+}
+
+/** Everything the text filter looks in: what the row shows, the full ids behind it, and the error message. */
+export function eventSearchText(event: InspectorEvent, r?: FeedResolver): string {
+  const connId = eventConnId(event)
+  return [
+    event.type,
+    summarizeEvent(event, r),
+    connId,
+    event.type === 'disconnect' ? event.userId : connId && r?.conn(connId)?.userId,
+    'origin' in event ? event.origin : undefined,
+    eventError(event)?.message,
+  ]
+    .join(' ')
+    .toLowerCase()
+}
+
+/** The page about what an event touched: the contract entry it used, or the row or document it changed. */
+export function eventSubject(
+  event: InspectorEvent,
+  r?: FeedResolver,
+): { label: string; text: string; to: RouteTarget } | undefined {
+  const connId = eventConnId(event)
+  const role = connId === undefined ? undefined : r?.conn(connId)?.role
+  // a masked id leads nowhere, and the real one must not end up in the URL
+  if ('n' in event && 'id' in event && event.id === MASK)
+    return { label: 'Collection', text: event.n, to: routeTo.collection(event.n) }
+  switch (event.type) {
+    case 'msg.request':
+    case 'msg.response':
+      return {
+        label: 'Contract',
+        text: event.name,
+        to: routeTo.contractEntry({ name: event.name, direction: 'clientToServer', role }),
+      }
+    case 'msg.event':
+    case 'msg.broadcast':
+    case 'msg.serverRequest':
+    case 'msg.serverReply':
+      return {
+        label: 'Contract',
+        text: event.name,
+        to: routeTo.contractEntry({ name: event.name, direction: 'serverToClient', role }),
+      }
+    case 'msg.publish':
+      return {
+        label: 'Contract',
+        text: event.topic,
+        to: routeTo.contractEntry({ name: event.topic, direction: 'serverToClient' }),
+      }
+    case 'collection.sub':
+    case 'collection.unsub':
+    case 'crdt.delete':
+      return { label: 'Collection', text: event.n, to: routeTo.collection(event.n) }
+    case 'collection.change':
+      return event.op === 'delete'
+        ? { label: 'Collection', text: event.n, to: routeTo.collection(event.n) }
+        : { label: 'Row', text: `${event.n}/${event.id}`, to: routeTo.collection(event.n, event.id) }
+    case 'crdt.open':
+    case 'crdt.write':
+    case 'crdt.close':
+    case 'crdt.change':
+      return { label: 'Document', text: `${event.n}/${event.id}`, to: routeTo.collection(event.n, event.id) }
+    default:
+      return undefined
+  }
+}
+
+const PAYLOAD_LABELS: Partial<Record<InspectorEvent['type'], string>> = {
+  'msg.request': 'Input',
+  'msg.serverRequest': 'Input',
+  'msg.response': 'Output',
+  'msg.serverReply': 'Output',
+  'collection.sub': 'Query',
+  'collection.write': 'Operations',
+  'collection.change': 'Row',
+  'crdt.open': 'Snapshot',
+  'crdt.write': 'Snapshot',
+  'env.set': 'Env',
+}
+
+/** The value to show for an unfolded event. A failed response carries no output, so it shows its request's input. */
+export function eventDetail(
+  event: InspectorEvent,
+  request?: InspectorEvent,
+): { label: string; value: unknown } | undefined {
+  if (event.type === 'connect') return { label: 'Connection', value: event.descriptor }
+  const payload = eventPayload(event)
+  if (isErrorEvent(event) && payload === eventRawError(event)) {
+    const input = request && eventPayload(request)
+    return input === undefined ? undefined : { label: 'Input', value: input }
+  }
+  return payload === undefined ? undefined : { label: PAYLOAD_LABELS[event.type] ?? 'Data', value: payload }
 }
 
 /** Coarse feed category, for the live-feed filter toggles. */
@@ -172,17 +313,15 @@ export function eventCategory(type: InspectorEvent['type']): FeedCategory {
 
 /** Whether an event represents a failure — a rejected op or non-ok response. Drives feed error escalation. */
 export function isErrorEvent(event: InspectorEvent): boolean {
-  switch (event.type) {
-    case 'msg.response':
-    case 'msg.serverReply':
-    case 'collection.sub':
-    case 'collection.write':
-    case 'crdt.open':
-    case 'crdt.write':
-      return event.ok === false
-    default:
-      return false
-  }
+  return 'ok' in event && event.ok === false
+}
+
+const eventRawError = (event: InspectorEvent): MessageError | undefined => ('error' in event ? event.error : undefined)
+
+/** Why an event failed, or undefined when it didn't. */
+export function eventError(event: InspectorEvent): MessageError | undefined {
+  if (!isErrorEvent(event)) return undefined
+  return eventRawError(event) ?? { code: 'error', message: 'The server sent no details.' }
 }
 
 /**
@@ -239,35 +378,11 @@ export function formatSpan(ms: number): string {
   return `${Math.floor(h / 24)}d ${h % 24}h`
 }
 
-/** A heatmap band: applies to values strictly below `max`; the last band (max=Infinity) catches the rest. */
-type HeatBand = { max: number; color: string }
+/** A round trip a person waits for: past a second it no longer feels like a response. */
+export const SLOW_MS = 1000
+/** One payload of a megabyte holds up every other frame on its connection. */
+export const LARGE_BYTES = 1024 * 1024
 
-// green→red ramp
-const LATENCY_BANDS: HeatBand[] = [
-  { max: 10, color: 'var(--heat-1)' },
-  { max: 30, color: 'var(--heat-2)' },
-  { max: 100, color: 'var(--heat-3)' },
-  { max: 500, color: 'var(--heat-4)' },
-  { max: Infinity, color: 'var(--heat-5)' },
-]
-const SIZE_BANDS: HeatBand[] = [
-  { max: 512, color: 'var(--heat-1)' },
-  { max: 4096, color: 'var(--heat-2)' },
-  { max: 32_768, color: 'var(--heat-3)' },
-  { max: 262_144, color: 'var(--heat-4)' },
-  { max: Infinity, color: 'var(--heat-5)' },
-]
-function bandColor(bands: HeatBand[], v: number): string {
-  return (bands.find((b) => v < b.max) ?? bands[bands.length - 1]!).color
-}
-/** Heatmap color for a round-trip latency (ms): green (fast) → red (slow). */
-export function latencyColor(ms: number): string {
-  return bandColor(LATENCY_BANDS, ms)
-}
-/** Heatmap color for a payload size (bytes): green (small) → red (fat). */
-export function sizeColor(bytes: number): string {
-  return bandColor(SIZE_BANDS, bytes)
-}
 /** Bar fill fraction (0..1) of a value against the in-view max; 0 when max is 0/absent. */
 export function barFraction(value: number, max: number): number {
   return max > 0 ? Math.max(0, Math.min(1, value / max)) : 0
@@ -282,7 +397,7 @@ export function formatBytes(n?: number): string {
 }
 
 /** Correlation key pairing a response/reply with its request, or undefined for unpaired events. */
-function pairKey(event: InspectorEvent): string | undefined {
+export function requestKey(event: InspectorEvent): string | undefined {
   switch (event.type) {
     case 'msg.request':
     case 'msg.response':
@@ -295,24 +410,19 @@ function pairKey(event: InspectorEvent): string | undefined {
   }
 }
 
-/** Emit times of the request/serverRequest envelopes in `envs`, keyed for pairing. */
-export function requestTimes(envs: InspectorEnvelope[]): Map<string, number> {
-  const m = new Map<string, number>()
-  for (const en of envs) {
-    if (en.event.type === 'msg.request' || en.event.type === 'msg.serverRequest') {
-      const k = pairKey(en.event)
-      if (k) m.set(k, en.ts)
-    }
-  }
-  return m
+/** The request/serverRequest envelopes in `envs`, keyed for pairing. */
+export function requestsIn(envs: Iterable<InspectorEnvelope>): Map<string, InspectorEnvelope> {
+  const requests = new Map<string, InspectorEnvelope>()
+  for (const en of envs)
+    if (en.event.type === 'msg.request' || en.event.type === 'msg.serverRequest') requests.set(requestKey(en.event)!, en)
+  return requests
 }
 
-/** Round-trip ms for a response/reply envelope, or undefined if its request isn't in `reqTimes`. */
-export function latencyOf(en: InspectorEnvelope, reqTimes: Map<string, number>): number | undefined {
+/** Round-trip ms for a response/reply envelope, or undefined if its request isn't in `requests`. */
+export function latencyOf(en: InspectorEnvelope, requests: ReadonlyMap<string, InspectorEnvelope>): number | undefined {
   if (en.event.type !== 'msg.response' && en.event.type !== 'msg.serverReply') return undefined
-  const k = pairKey(en.event)
-  const t0 = k === undefined ? undefined : reqTimes.get(k)
-  return t0 === undefined ? undefined : Math.max(0, en.ts - t0)
+  const request = requests.get(requestKey(en.event)!)
+  return request && Math.max(0, en.ts - request.ts)
 }
 
 /** The wire families a row is attributable to ([] when none — publish/server-axis). */
@@ -402,6 +512,8 @@ export function sliderToSizeFilter(aPos: number, bPos: number): [number, number]
  */
 export interface FeedFilters {
   text: string
+  /** Only the events of this connection. */
+  conn: string | null
   types: Set<string>
   nodes: Set<string>
   wires: Set<TransportFamily>
@@ -413,13 +525,14 @@ export interface FeedFilters {
 }
 
 export function emptyFilters(): FeedFilters {
-  return { text: '', types: new Set(), nodes: new Set(), wires: new Set(), windowMs: null, latency: null, size: null, errorsOnly: false }
+  return { text: '', conn: null, types: new Set(), nodes: new Set(), wires: new Set(), windowMs: null, latency: null, size: null, errorsOnly: false }
 }
 
 /** Whether any filter is engaged (drives the Reset affordance + count badge). */
 export function filtersActive(f: FeedFilters): boolean {
   return (
     f.text !== '' ||
+    f.conn !== null ||
     f.types.size > 0 ||
     f.nodes.size > 0 ||
     f.wires.size > 0 ||
@@ -439,9 +552,10 @@ export function windowAnchor(paused: boolean, frozenAt: number | null, now: numb
   return paused && frozenAt !== null ? frozenAt : now
 }
 
-/** Per-row data the predicate needs, precomputed once by the caller. */
+/** Per-row data the predicate needs. The caller may pass getters: each is read only by the filter that needs it. */
 export interface RowMatch {
-  summary: string
+  /** See {@link eventSearchText}. */
+  searchText: string
   latency?: number
   families: TransportFamily[]
   nowAnchor: number // see windowAnchor — wall-clock now (live) or freeze time (paused)
@@ -450,25 +564,24 @@ export interface RowMatch {
 /** True if an envelope passes every engaged filter (AND across dimensions, OR within a multi-select). */
 export function matchesFilters(en: InspectorEnvelope, f: FeedFilters, row: RowMatch): boolean {
   if (f.errorsOnly && !isErrorEvent(en.event)) return false
-  if (f.text) {
-    const q = f.text.toLowerCase()
-    if (!`${en.event.type} ${row.summary}`.toLowerCase().includes(q)) return false
-  }
+  if (f.conn !== null && eventConnId(en.event) !== f.conn) return false
   if (f.types.size > 0 && !f.types.has(en.event.type)) return false
   if (f.nodes.size > 0 && !f.nodes.has(en.originNodeId)) return false
   if (f.wires.size > 0) {
-    if (row.families.length === 0) return false // restrict: no-wire rows drop when the filter is engaged
+    // restrict: no-wire rows drop when the filter is engaged
     if (!row.families.some((fam) => f.wires.has(fam))) return false
   }
   if (f.windowMs !== null && en.ts < row.nowAnchor - f.windowMs) return false
   if (f.latency) {
-    if (row.latency === undefined) return false // restrict: only latency-bearing rows
-    if (row.latency < f.latency[0] || row.latency > f.latency[1]) return false
+    const { latency } = row
+    if (latency === undefined) return false // restrict: only latency-bearing rows
+    if (latency < f.latency[0] || latency > f.latency[1]) return false
   }
   if (f.size) {
     if (en.byteSize === undefined) return false // restrict: only rows with a payload
     if (en.byteSize < f.size[0] || en.byteSize > f.size[1]) return false
   }
+  if (f.text && !row.searchText.includes(f.text.toLowerCase())) return false
   return true
 }
 
@@ -539,6 +652,7 @@ export function exportJson(
       count: records.length,
       filters: {
         text: f.text,
+        conn: f.conn,
         types: [...f.types],
         nodes: [...f.nodes],
         wires: [...f.wires],

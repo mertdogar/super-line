@@ -4,8 +4,13 @@ import {
   barFraction,
   emptyFilters,
   eventCategory,
+  describeEvent,
   eventColor,
-  eventPayload,
+  eventConnId,
+  eventDetail,
+  eventError,
+  eventSearchText,
+  eventSubject,
   eventWire,
   eventWireFamilies,
   exportCsv,
@@ -17,15 +22,14 @@ import {
   formatBytes,
   formatDuration,
   isErrorEvent,
-  latencyColor,
-  sizeColor,
   latencyMsToSlider,
   latencyOf,
   latencySliderToMs,
   matchesFilters,
   MAX_LATENCY_MS,
   MAX_SIZE_BYTES,
-  requestTimes,
+  requestKey,
+  requestsIn,
   sizeBytesToSlider,
   sizeSliderToBytes,
   sliderToLatencyFilter,
@@ -56,42 +60,124 @@ const descriptor: ConnDescriptor = {
 }
 
 describe('event helpers', () => {
-  it('summarizes each event variant', () => {
-    expect(summarizeEvent({ type: 'connect', descriptor })).toContain('ada (user)')
-    expect(summarizeEvent({ type: 'connect', descriptor })).toContain('node-1') // friendly node name
-    expect(summarizeEvent({ type: 'disconnect', connId: 'abcdef12', nodeId: 'node1234' })).toContain('abcdef12')
-    expect(summarizeEvent({ type: 'room.add', connId: 'abcdef12', room: 'lobby' })).toContain('lobby')
-    expect(summarizeEvent({ type: 'topic.sub', connId: 'abcdef12', topic: 'feed' })).toContain('feed')
-  })
+  const ID = '3ffd3383-1111-4222-8333-444455556666'
+  const USER = '9a0b1c2d-1111-4222-8333-444455556666'
+  const linus: ConnDescriptor = { ...descriptor, id: ID, userId: USER }
+  const named: FeedResolver = {
+    conn: (id) => (id === ID ? linus : undefined),
+    userName: (id) => (id === USER ? 'Linus' : undefined),
+    nodeName: (id) => (id === 'node1234' ? 'node-1' : id.slice(0, 8)),
+  }
 
-  it('resolves connId/nodeId to friendly names when given a resolver', () => {
-    const resolver = {
-      conn: (id: string) => (id === descriptor.id ? descriptor : undefined),
-      nodeName: (nodeId: string) => (nodeId === 'node1234' ? 'node-1' : nodeId.slice(0, 8)),
-    }
-    expect(summarizeEvent({ type: 'room.add', connId: 'abcdef1234', room: 'lobby' }, resolver)).toBe(
-      'ada (user) · lobby',
+  it('leads with what happened and how it went, then a short who', () => {
+    const summary = (event: InspectorEvent): string => summarizeEvent(event, named)
+    const error = { code: 'VALIDATION', message: 'label is required' }
+    expect(summary({ type: 'msg.request', connId: ID, role: 'user', name: 'send', input: {}, reqId: 1 })).toBe('send · Linus')
+    expect(summary({ type: 'msg.response', connId: ID, name: 'send', ok: true, reqId: 1 })).toBe('send · ok · Linus')
+    expect(summary({ type: 'msg.response', connId: ID, name: 'enqueueReport', ok: false, error, reqId: 1 })).toBe(
+      'enqueueReport · VALIDATION · Linus',
     )
-    // disconnect carries userId on the event even after the conn is purged
-    expect(
-      summarizeEvent({ type: 'disconnect', connId: 'gone', nodeId: 'node1234', userId: 'grace' }, resolver),
-    ).toBe('grace on node-1')
+    expect(summary({ type: 'msg.serverReply', target: ID, name: 'confirm', ok: true, reqId: 1 })).toBe('confirm · ok · Linus')
+    expect(summary({ type: 'msg.event', target: ID, name: 'notice', data: {} })).toBe('notice · Linus')
+    expect(summary({ type: 'msg.broadcast', room: 'lobby', name: 'message', data: {} })).toBe('message to lobby')
+    expect(summary({ type: 'msg.publish', topic: 'presence', data: {} })).toBe('presence')
+    expect(summary({ type: 'connect', descriptor: linus })).toBe('connected to node-1 · Linus')
+    expect(summary({ type: 'disconnect', connId: 'gone', nodeId: 'node1234', userId: USER })).toBe('disconnected from node-1 · Linus')
+    expect(summary({ type: 'room.add', connId: ID, room: 'lobby' })).toBe('joined lobby · Linus')
+    expect(summary({ type: 'topic.unsub', connId: ID, topic: 'feed' })).toBe('unsubscribed from feed · Linus')
+    expect(summary({ type: 'env.set', connId: ID, nodeId: 'node1234', env: {} })).toBe('env updated · Linus')
+    const query = { type: 'collection.sub', connId: ID, role: 'user', n: 'tasks', sid: 1, query: {} } as const
+    expect(summary({ ...query, ok: true, count: 12 })).toBe('tasks · 12 rows · Linus')
+    expect(summary({ ...query, ok: true, count: 1 })).toBe('tasks · 1 row · Linus')
+    expect(summary({ ...query, ok: false, error: { code: 'FORBIDDEN', message: '' } })).toBe('tasks · FORBIDDEN · Linus')
+    expect(summary({ type: 'crdt.change', n: 'scenes', id: 's1', origin: 'server', deltaBytes: 3 })).toBe('scenes/s1 · server')
   })
 
-  it('heatmap colors bucket latency and size by absolute magnitude', () => {
-    // latency: <10 green, 10–30 lime, 30–100 yellow, 100–500 orange, ≥500 red (boundaries are band starts)
-    expect(latencyColor(5)).toBe('var(--heat-1)')
-    expect(latencyColor(10)).toBe('var(--heat-2)')
-    expect(latencyColor(50)).toBe('var(--heat-3)')
-    expect(latencyColor(300)).toBe('var(--heat-4)')
-    expect(latencyColor(500)).toBe('var(--heat-5)')
-    expect(latencyColor(9999)).toBe('var(--heat-5)')
-    // size: <512 / 4K / 32K / 256K
-    expect(sizeColor(100)).toBe('var(--heat-1)')
-    expect(sizeColor(512)).toBe('var(--heat-2)')
-    expect(sizeColor(10_000)).toBe('var(--heat-3)')
-    expect(sizeColor(100_000)).toBe('var(--heat-4)')
-    expect(sizeColor(1_000_000)).toBe('var(--heat-5)')
+  it('names the rows of a write, whatever the client sent', () => {
+    const action = (ops: unknown): string =>
+      describeEvent({ type: 'collection.write', connId: ID, role: 'user', ops, ok: true }, named).action
+    expect(action([{ op: 'insert', n: 'tasks', id: 't1' }])).toBe('insert tasks/t1')
+    expect(action([{ op: 'update', n: 'tasks', id: 't1' }, { op: 'delete', n: 'users', id: 'u1' }, null])).toBe(
+      '3 writes to tasks, users',
+    )
+    expect(action('junk')).toBe('no writes')
+  })
+
+  it('names the writer of a row change by its origin: a user, a connection, or the server', () => {
+    const who = (origin: string | undefined): string | undefined =>
+      describeEvent({ type: 'collection.change', n: 'tasks', op: 'update', id: 't1', origin }, named).who
+    expect(who(USER)).toBe('Linus')
+    expect(who(ID)).toBe('Linus')
+    expect(who('server')).toBe('server')
+    expect(who(undefined)).toBeUndefined()
+  })
+
+  it('falls back to short ids when it knows no name', () => {
+    const joined: InspectorEvent = { type: 'room.add', connId: ID, room: 'lobby' }
+    expect(describeEvent(joined).who).toBe('3ffd3383')
+    expect(describeEvent(joined, { ...named, userName: () => undefined }).who).toBe('9a0b1c2d')
+    const anonymous = { ...linus, role: 'guest', userId: undefined }
+    expect(describeEvent(joined, { ...named, conn: () => anonymous }).who).toBe('guest 3ffd3383')
+  })
+
+  it('is searchable by name, by full id and by error message', () => {
+    const text = eventSearchText(
+      { type: 'msg.response', connId: ID, name: 'send', ok: false, error: { code: 'BOOM', message: 'Disk is full' }, reqId: 1 },
+      named,
+    )
+    for (const part of ['msg.response', 'linus', 'boom', 'disk is full', ID, USER]) expect(text).toContain(part)
+    const change: InspectorEvent = { type: 'collection.change', n: 'tasks', op: 'update', id: 't1', origin: USER }
+    expect(eventSearchText(change, named)).toContain('linus')
+    expect(eventSearchText({ type: 'msg.publish', topic: 't', data: null }, named)).not.toContain('undefined')
+  })
+
+  it('knows the connection an event is about', () => {
+    expect(eventConnId({ type: 'connect', descriptor: linus })).toBe(ID)
+    expect(eventConnId({ type: 'room.add', connId: ID, room: 'r' })).toBe(ID)
+    expect(eventConnId({ type: 'msg.event', target: ID, name: 'n', data: 0 })).toBe(ID)
+    expect(eventConnId({ type: 'msg.publish', topic: 't', data: 0 })).toBeUndefined()
+  })
+
+  it('links to the contract entry, row or document it touched', () => {
+    expect(eventSubject({ type: 'msg.response', connId: ID, name: 'send', ok: true, reqId: 1 }, named)?.to).toEqual({
+      view: 'contract',
+      params: { name: 'send', direction: 'clientToServer', role: 'user' },
+    })
+    expect(eventSubject({ type: 'msg.publish', topic: 'news', data: 0 }, named)?.to.params).toMatchObject({
+      name: 'news',
+      direction: 'serverToClient',
+    })
+    const change = { type: 'collection.change', n: 'tasks', id: 't1' } as const
+    expect(eventSubject({ ...change, op: 'update' })?.to.params).toEqual({ collection: 'tasks', row: 't1' })
+    expect(eventSubject({ ...change, op: 'delete' })?.to.params).toEqual({ collection: 'tasks', row: undefined }) // the row is gone
+    expect(eventSubject({ type: 'connect', descriptor: linus })).toBeUndefined()
+  })
+
+  describe('failures', () => {
+    const error = { code: 'VALIDATION', message: 'label is required' }
+
+    it('explains a failed event and nothing else', () => {
+      const write = { type: 'collection.write', connId: ID, role: 'user', ops: [{ op: 'insert' }] } as const
+      expect(eventError({ ...write, ok: false, error })).toEqual(error)
+      expect(eventError({ ...write, ok: false })?.code).toBe('error')
+      expect(eventError({ ...write, ok: true })).toBeUndefined()
+      expect(eventError({ type: 'connect', descriptor })).toBeUndefined()
+      expect(eventDetail({ ...write, ok: false, error })).toEqual({ label: 'Operations', value: write.ops })
+    })
+
+    it('shows the raw input of a request that failed before its handler', () => {
+      // what handleReq in packages/server/src/index.ts emits for a validation error or an unknown method
+      const request: InspectorEvent = { type: 'msg.request', connId: ID, role: 'user', name: 'enqueueReport', input: { label: '' }, reqId: 7 }
+      const response: InspectorEvent = { type: 'msg.response', connId: ID, name: 'enqueueReport', ok: false, error, reqId: 7 }
+      expect(requestsIn([envelope(response, 104), envelope(request, 100)]).get(requestKey(response)!)?.event).toBe(request)
+      expect(eventError(response)).toEqual(error)
+      expect(eventDetail(response, request)).toEqual({ label: 'Input', value: { label: '' } })
+      expect(eventDetail(response)).toBeUndefined() // the error is already shown; don't repeat it
+      expect(eventDetail({ ...response, ok: true, output: { jobId: 'j1' }, error: undefined }, request)).toEqual({
+        label: 'Output',
+        value: { jobId: 'j1' },
+      })
+    })
   })
 
   it('barFraction clamps to 0..1 and guards an empty/zero max', () => {
@@ -116,14 +202,14 @@ describe('event helpers', () => {
       envelope({ type: 'msg.response', connId: c, name: 'echo', ok: true, reqId: 2 }, 210),
       envelope({ type: 'msg.response', connId: c, name: 'echo', ok: true, reqId: 1 }, 200),
     ]
-    const reqTimes = requestTimes(envs)
-    expect(latencyOf(envs[3]!, reqTimes)).toBe(100) // reqId 1: 200 − 100
-    expect(latencyOf(envs[2]!, reqTimes)).toBe(60) // reqId 2: 210 − 150, not cross-paired
-    expect(latencyOf(envs[0]!, reqTimes)).toBeUndefined() // a request row has no latency
+    const requests = requestsIn(envs)
+    expect(latencyOf(envs[3]!, requests)).toBe(100) // reqId 1: 200 − 100
+    expect(latencyOf(envs[2]!, requests)).toBe(60) // reqId 2: 210 − 150, not cross-paired
+    expect(latencyOf(envs[0]!, requests)).toBeUndefined() // a request row has no latency
 
     // a response whose request isn't in the window → unknown latency
     const orphan = envelope({ type: 'msg.response', connId: c, name: 'echo', ok: true, reqId: 9 }, 300)
-    expect(latencyOf(orphan, requestTimes([orphan]))).toBeUndefined()
+    expect(latencyOf(orphan, requestsIn([orphan]))).toBeUndefined()
   })
 
   it('pairs the server→client direction by target+reqId, not crossing the client reqId space', () => {
@@ -133,9 +219,9 @@ describe('event helpers', () => {
       envelope({ type: 'msg.request', connId: 'connX', role: 'user', name: 'echo', input: {}, reqId: 1 }, 120),
       envelope({ type: 'msg.serverReply', target: 'connX', name: 'sync', ok: true, reqId: 1 }, 175),
     ]
-    const reqTimes = requestTimes(envs)
+    const requests = requestsIn(envs)
     // serverReply pairs to the serverRequest (s:connX:1 = ts 100), not the client request (c:connX:1 = ts 120)
-    expect(latencyOf(envs[2]!, reqTimes)).toBe(75)
+    expect(latencyOf(envs[2]!, requests)).toBe(75)
   })
 
   it('formats elapsed durations compactly', () => {
@@ -144,24 +230,6 @@ describe('event helpers', () => {
     expect(formatDuration(now - 14 * 60_000, now)).toBe('14m')
     expect(formatDuration(now - (2 * 3600_000 + 3 * 60_000), now)).toBe('2h 3m')
     expect(formatDuration(now + 5_000, now)).toBe('0s') // clamps future to 0
-  })
-
-  it('summarizes message events and exposes their payloads', () => {
-    const resolver = {
-      conn: (id: string) => (id === descriptor.id ? descriptor : undefined),
-      nodeName: () => 'node-1',
-    }
-    const req = { type: 'msg.request', connId: descriptor.id, role: 'user', name: 'send', input: { text: 'hi' }, reqId: 1 } as const
-    expect(summarizeEvent(req, resolver)).toBe('ada (user) → send')
-    expect(eventPayload(req)).toEqual({ text: 'hi' })
-
-    const res = { type: 'msg.response', connId: descriptor.id, name: 'send', ok: false, error: { code: 'BOOM', message: 'x' }, reqId: 1 } as const
-    expect(summarizeEvent(res, resolver)).toContain('BOOM')
-    expect(eventPayload(res)).toEqual({ code: 'BOOM', message: 'x' })
-
-    expect(summarizeEvent({ type: 'msg.broadcast', room: 'lobby', name: 'message', data: {} })).toBe('lobby ⇒ message')
-    expect(summarizeEvent({ type: 'msg.publish', topic: 'presence', data: {} })).toBe('presence')
-    expect(eventPayload({ type: 'connect', descriptor })).toBeUndefined() // lifecycle: nothing to expand
   })
 
   it('attributes feed rows to a wire (and leaves the unattributable ones blank)', () => {
@@ -234,7 +302,7 @@ describe('event helpers', () => {
 describe('feed filters', () => {
   const anchor = 1_000_000
   const row = (over: Partial<RowMatch> = {}): RowMatch => ({
-    summary: '',
+    searchText: '',
     families: [],
     nowAnchor: anchor,
     ...over,
@@ -286,15 +354,21 @@ describe('feed filters', () => {
     expect(matchesFilters(reqEnv, f, row())).toBe(true)
   })
 
-  it('text filter matches event type + summary, case-insensitively', () => {
-    expect(matchesFilters(reqEnv, { ...emptyFilters(), text: 'send' }, row({ summary: 'ada → send' }))).toBe(true)
-    expect(matchesFilters(connectEnv, { ...emptyFilters(), text: 'send' }, row({ summary: 'ada on n1' }))).toBe(false)
-    expect(matchesFilters(connectEnv, { ...emptyFilters(), text: 'CONNECT' }, row())).toBe(true) // matches type, any case
+  it('text filter looks in the search text, case-insensitively', () => {
+    expect(matchesFilters(reqEnv, { ...emptyFilters(), text: 'Linus' }, row({ searchText: 'msg.request send · linus' }))).toBe(true)
+    expect(matchesFilters(connectEnv, { ...emptyFilters(), text: 'send' }, row({ searchText: 'connect ada' }))).toBe(false)
+  })
+
+  it('connection filter keeps only that connection', () => {
+    expect(matchesFilters(reqEnv, { ...emptyFilters(), conn: descriptor.id }, row())).toBe(true)
+    expect(matchesFilters(reqEnv, { ...emptyFilters(), conn: 'other' }, row())).toBe(false)
+    expect(matchesFilters(envelope({ type: 'msg.publish', topic: 't', data: 0 }, anchor), { ...emptyFilters(), conn: 'other' }, row())).toBe(false)
   })
 
   it('filtersActive flags any engaged dimension', () => {
     expect(filtersActive(emptyFilters())).toBe(false)
     expect(filtersActive({ ...emptyFilters(), text: 'x' })).toBe(true)
+    expect(filtersActive({ ...emptyFilters(), conn: 'c1' })).toBe(true)
     expect(filtersActive({ ...emptyFilters(), types: new Set(['msg.request']) })).toBe(true)
     expect(filtersActive({ ...emptyFilters(), wires: new Set<TransportFamily>(['websocket']) })).toBe(true)
     expect(filtersActive({ ...emptyFilters(), windowMs: 60_000 })).toBe(true)
@@ -450,6 +524,7 @@ describe('export', () => {
     expect(out.count).toBe(1)
     expect(out.filters).toEqual({
       text: '',
+      conn: null,
       types: ['msg.request'],
       nodes: [],
       wires: [],

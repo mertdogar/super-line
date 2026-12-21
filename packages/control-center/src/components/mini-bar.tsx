@@ -1,25 +1,25 @@
 import * as React from 'react'
+import { cn } from '@/lib/utils'
 
-/**
- * A magnitude bar for the size/latency columns: an always-on muted track, a fill whose width is the
- * value's fraction of the in-view max and whose color is the absolute-magnitude heatmap, and the
- * formatted value beside it. Length compares within the view; color flags absolute severity.
- */
+/** A value with a bar beside it: the bar is its share of the largest value in view, red when `alarm` says why. */
 export function MiniBar({
   fraction,
-  color,
   label,
+  alarm,
 }: {
   fraction: number
-  color: string
   label: string
+  alarm?: string
 }): React.JSX.Element {
   return (
-    <span className="inline-flex items-center gap-2">
-      <span className="h-1.5 w-16 shrink-0 overflow-hidden rounded-full bg-secondary">
-        <span className="block h-full rounded-full" style={{ width: `${fraction * 100}%`, background: color }} />
+    <span className="flex items-center gap-2" title={alarm}>
+      <span className="h-1 min-w-0 flex-1 overflow-hidden rounded-full bg-secondary">
+        <span
+          className={cn('block h-full rounded-full', alarm ? 'bg-destructive' : 'bg-muted-foreground')}
+          style={{ width: `${fraction * 100}%` }}
+        />
       </span>
-      <span className="w-14 text-right text-xs tabular-nums text-muted-foreground">{label}</span>
+      <span className="shrink-0 text-right tabular-nums">{label}</span>
     </span>
   )
 }

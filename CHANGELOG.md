@@ -3,6 +3,43 @@
 Generated from conventional commits by [git-cliff](https://git-cliff.org) —
 run `pnpm changelog` rather than editing by hand.
 
+## Unreleased
+
+### Features
+
+- **control-center:** Readable Collections with real columns, masked secrets and honest counts ([5922d92])
+
+## 2026-12-21
+
+### Features
+
+- **control-center:** Searchable contract with TypeScript types, linked plugins, help per view ([997c8ca])
+- **control-center:** Add a light theme, chosen in Settings ([5d05fbf])
+- **control-center:** Linkable views, data kept through a drop, and far fewer inspector requests ([51a0984])
+- **server:** Report requests that fail before their handler to taps and the inspector ([02e10f9])
+- **arduino:** ReplyBase64 answers a server request from a source, without holding it in memory ([aa8dd54])
+
+### Bug Fixes
+
+- **transport-http:** A client that leaves during authenticate no longer leaves a session behind ([d8298c9])
+- **server:** Only the client that was asked can answer a server request ([314b57a])
+- **transports:** A bad request, frame or socket reset can no longer crash the process ([5e673f8])
+- **server:** A malformed client frame can no longer crash the process ([d96f5cf])
+- **control-center:** Rebuild the Queues page on the shared table and report true job states ([4600a17])
+
+### Build
+
+- **control-center:** Typecheck against the package's own React types ([871254a])
+
+### Documentation
+
+- Add the 4401 refusal, Arduino server requests and the missing examples ([562de35])
+- Refresh stale plugin, transport and client inventories ([dee5139])
+- Correct behaviour claims and broken anchors ([1258982])
+- Fix the remaining examples that don't compile ([4239101])
+- Fix examples that don't compile or mislead ([bf6f09a])
+- **changelog:** Root aggregate for core 0.24.1, server 0.26.0 ([11ed162])
+
 ## 2026-12-13
 
 ### Documentation

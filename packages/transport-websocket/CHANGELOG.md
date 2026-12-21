@@ -3,6 +3,12 @@
 Generated from conventional commits by [git-cliff](https://git-cliff.org) —
 run `pnpm changelog` rather than editing by hand.
 
+## [transport-websocket-v0.11.1] — 2026-12-21
+
+### Bug Fixes
+
+- **transports:** A bad request, frame or socket reset can no longer crash the process ([5e673f8])
+
 ## [transport-websocket-v0.11.0] — 2026-11-30
 
 ### Features

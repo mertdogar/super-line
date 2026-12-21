@@ -3,6 +3,17 @@
 Generated from conventional commits by [git-cliff](https://git-cliff.org) —
 run `pnpm changelog` rather than editing by hand.
 
+## [server-v0.27.0] — 2026-12-21
+
+### Features
+
+- **server:** Report requests that fail before their handler to taps and the inspector ([02e10f9])
+
+### Bug Fixes
+
+- **server:** Only the client that was asked can answer a server request ([314b57a])
+- **server:** A malformed client frame can no longer crash the process ([d96f5cf])
+
 ## [server-v0.26.0] — 2026-12-13
 
 ### Features

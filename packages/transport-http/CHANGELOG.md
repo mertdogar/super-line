@@ -3,6 +3,18 @@
 Generated from conventional commits by [git-cliff](https://git-cliff.org) —
 run `pnpm changelog` rather than editing by hand.
 
+## [transport-http-v0.6.1] — 2026-12-21
+
+### Bug Fixes
+
+- **transport-http:** A client that leaves during authenticate no longer leaves a session behind ([d8298c9])
+- **transports:** A bad request, frame or socket reset can no longer crash the process ([5e673f8])
+- **test:** Bind test servers to 127.0.0.1, the address their clients dial ([6727757])
+
+### Testing
+
+- One polling wait with backoff, and teardown that cannot hang ([e86664a])
+
 ## [transport-http-v0.6.0] — 2026-07-23
 
 ### Features

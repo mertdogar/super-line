@@ -56,6 +56,9 @@ function host(over: Partial<CollectionHost> = {}): CollectionHost & { published:
     channels: { join: () => {}, leave: () => {}, membersOf: () => undefined },
     tap: () => {},
     encode: (f) => jsonSerializer.encode(f),
+    reportError: (error) => {
+      throw error
+    },
     ...over,
   } as CollectionHost & { published: Array<{ channel: string; frame: object }> }
 }

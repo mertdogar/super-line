@@ -100,6 +100,8 @@ export interface CollectionHost {
    * encoded here deliberately carries no node id, because it was never published.
    */
   encode(frame: object): string | Uint8Array
+  /** Route a failure that belongs to one connection, outside any op of its own, to the host's error hook. */
+  reportError(error: unknown, name: string, conn: CollectionConn): void
 }
 
 /**

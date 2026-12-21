@@ -329,22 +329,31 @@ export function createRowCollections(config: CollectionRuntimeConfig, host: Coll
     if (!targets || targets.size === 0) return
     const fixed = store?.fixedFields?.(change.n) ?? []
     for (const conn of targets) {
-      const state = connState.get(conn)
-      const subs = state?.subs.get(change.n)
-      if (!state || !subs || subs.size === 0) continue
-      const eff = andFilters(state.policy.get(change.n), orFilters([...subs.values()].map((q) => q.filter)))
-      const inPrev = change.prev !== undefined && matchesFilter(eff, change.prev)
-      const inNext = change.next !== undefined && matchesFilter(eff, change.next)
-      if (inPrev || inNext) {
-        conn.send({ t: 'cchg', n: change.n, k: change.k, id: change.id, d: change.next } satisfies CChangeFrame)
-      } else if (change.k !== 'insert' && change.prev === undefined) {
-        // A `self` backend surfaces deletes and updates via its feed WITHOUT the prior row, so this subscriber may
-        // hold it: a delete, or an update that left its filter. Send it data-less to every subscriber (the row
-        // would leak past the filter) and let the client remove-if-present. Relay changes always carry `prev`. A
-        // filter that rules the row out on fields fixed for its key never matched any version of it: skip.
-        if (change.next !== undefined && excludesOn(eff, change.next, fixed)) continue
-        conn.send({ t: 'cchg', n: change.n, k: 'delete', id: change.id } satisfies CChangeFrame)
+      try {
+        routeTo(conn, change, fixed)
+      } catch (error) {
+        // a client's filter is unvalidated, so it can throw here: that is its problem, not the writer's
+        host.reportError(error, `collection:${change.n}`, conn)
       }
+    }
+  }
+
+  function routeTo(conn: CollectionConn, change: RowChange, fixed: readonly string[]): void {
+    const state = connState.get(conn)
+    const subs = state?.subs.get(change.n)
+    if (!state || !subs || subs.size === 0) return
+    const eff = andFilters(state.policy.get(change.n), orFilters([...subs.values()].map((q) => q.filter)))
+    const inPrev = change.prev !== undefined && matchesFilter(eff, change.prev)
+    const inNext = change.next !== undefined && matchesFilter(eff, change.next)
+    if (inPrev || inNext) {
+      conn.send({ t: 'cchg', n: change.n, k: change.k, id: change.id, d: change.next } satisfies CChangeFrame)
+    } else if (change.k !== 'insert' && change.prev === undefined) {
+      // A `self` backend surfaces deletes and updates via its feed WITHOUT the prior row, so this subscriber may
+      // hold it: a delete, or an update that left its filter. Send it data-less to every subscriber (the row
+      // would leak past the filter) and let the client remove-if-present. Relay changes always carry `prev`. A
+      // filter that rules the row out on fields fixed for its key never matched any version of it: skip.
+      if (change.next !== undefined && excludesOn(eff, change.next, fixed)) return
+      conn.send({ t: 'cchg', n: change.n, k: 'delete', id: change.id } satisfies CChangeFrame)
     }
   }
 

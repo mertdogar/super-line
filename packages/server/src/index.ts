@@ -165,7 +165,7 @@ export interface MiddlewareInfo {
    * event delivery, and lifecycle kinds mark a lifecycle-hook throw routed to `onError`.
    */
   kind: 'request' | 'subscribe' | 'event' | 'connect' | 'disconnect' | 'heartbeat'
-  /** The request/topic/event name (the hook name for lifecycle errors). */
+  /** The request/topic/event name (the hook name for lifecycle errors, the frame type for a malformed frame). */
   name: string
   /** The connection the operation is on, if any (`conn.role` available). Absent for bus events. */
   conn?: Conn
@@ -863,6 +863,13 @@ export function createSuperLineServer<
 
   // a frame arriving on a channel (from this node or another) is forwarded raw to local members
   adapter.onMessage((channel, payload) => {
+    try {
+      receiveFromAdapter(channel, payload)
+    } catch (err) {
+      fireError(err, { kind: 'event', name: channel }) // e.g. a payload one member's encoding cannot carry
+    }
+  })
+  function receiveFromAdapter(channel: string, payload: string | Uint8Array): void {
     if (channel === replyChannel) {
       handleReply(payload)
       return
@@ -887,7 +894,7 @@ export function createSuperLineServer<
     if (set) for (const conn of set) conn.sendRaw(payload)
     const busSet = busListeners.get(channel)
     if (busSet) deliverBus(payload, busSet)
-  })
+  }
 
   // Everything construction fires off that must land before the server is usable. `createSuperLineServer`
   // is synchronous, so without collecting these a caller has no way to know the node is listening — and a
@@ -989,6 +996,8 @@ export function createSuperLineServer<
         const e = err instanceof SuperLineError ? err : new SuperLineError('INTERNAL', 'Internal server error')
         env = { i: r.corrId, ok: false, code: e.code, m: e.message, d: e.data }
       }
+    } else if (typeof result.code !== 'string' || typeof result.m !== 'string') {
+      env = { i: r.corrId, ok: false, code: 'INTERNAL', m: 'Malformed error reply' } // the caller still needs an answer
     } else {
       env = { i: r.corrId, ok: false, code: result.code, m: result.m, d: result.d }
     }
@@ -1172,7 +1181,8 @@ export function createSuperLineServer<
   // Core owns the auth decision; each transport calls this at its native moment and rejects natively on throw.
   const authHook = async (handshake: Handshake): Promise<AuthOutcome> => {
     const encoding = opts.serializers ? handshake.query.encoding : undefined
-    if (encoding !== undefined && !opts.serializers?.[encoding]) throw new SuperLineError('BAD_REQUEST', `Unknown encoding: ${encoding}`)
+    if (encoding !== undefined && !Object.hasOwn(opts.serializers!, encoding))
+      throw new SuperLineError('BAD_REQUEST', `Unknown encoding: ${encoding}`)
     const auth = await opts.authenticate(handshake)
     return {
       role: auth.role,
@@ -1369,7 +1379,16 @@ export function createSuperLineServer<
     } catch {
       return
     }
-    await onFrame(conn, frame)
+    if (!frame) return // decoded to nothing: dropped, like bytes that do not decode
+    try {
+      await onFrame(conn, frame)
+    } catch (err) {
+      fireError(err, { kind: 'request', name: frame.t, conn })
+      if (frame.t === 'sres' || frame.t === 'serr') return // `i` is the server's own id there; the client awaits nothing
+      // only a numeric id is echoed: any other value can fail to encode, and nothing is left to catch that
+      if ('i' in frame && typeof frame.i === 'number')
+        conn.send({ t: 'err', i: frame.i, code: 'INTERNAL', m: 'Internal server error' })
+    }
   }
 
   async function onFrame(conn: Conn, frame: ClientFrame): Promise<void> {
@@ -1407,7 +1426,14 @@ export function createSuperLineServer<
     readyParts.push(
       transport.start({
         authenticate: authHook,
-        onConnection: (raw, auth) => void acceptConn(raw, auth, transport),
+        onConnection: (raw, auth) => {
+          try {
+            acceptConn(raw, auth, transport)
+          } catch (err) {
+            fireError(err, { kind: 'connect', name: 'accept' })
+            raw.close(1011, 'internal error')
+          }
+        },
         adoptConnection: (raw, snapshot) => adoptConn(raw, snapshot, transport),
         reserved,
       }),
@@ -1551,6 +1577,7 @@ export function createSuperLineServer<
         if (taps.length) emitTap(event())
       },
       encode: (frame) => serializer.encode(frame),
+      reportError: (error, name, conn) => fireError(error, { kind: 'event', name, conn: conn as Conn }),
     },
   )
   // a relay-mode row backend needs every node to receive every batch (any node may hold subscribers)

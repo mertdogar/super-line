@@ -8,6 +8,7 @@
     "noEmit": true,
     "paths": {
       "@/*": ["./src/*"],
+      "react": ["./node_modules/@types/react"],
       "@super-line/core": ["../core/src/index.ts"],
       "@super-line/server": ["../server/src/index.ts"],
       "@super-line/client": ["../client/src/index.ts"]

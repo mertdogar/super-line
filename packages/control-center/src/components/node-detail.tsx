@@ -5,12 +5,13 @@ import { breakdownLabel } from '@/lib/transport'
 import { Badge } from '@/components/ui/badge'
 import { Button } from '@/components/ui/button'
 import { DetailPanel } from '@/components/detail-panel'
+import { RouteLink } from '@/components/route-link'
 import { plural } from '@/lib/utils'
 
 function Section({ title, children }: { title: string; children: React.ReactNode }): React.JSX.Element {
   return (
     <div className="mt-4">
-      <div className="mb-1.5 text-[11px] font-semibold uppercase tracking-wide text-muted-foreground">{title}</div>
+      <h4 className="mb-1.5 text-xs font-semibold uppercase tracking-wide text-muted-foreground">{title}</h4>
       {children}
     </div>
   )
@@ -60,7 +61,7 @@ export function NodeDetail({
   const breakdown = breakdownLabel(conns)
 
   return (
-    <DetailPanel label={`Node ${shortId(nodeId)}`} onClose={onClose}>
+    <DetailPanel label={`Node ${shortId(nodeId)}`} onClose={onClose} placement="sibling">
       <div className="flex items-start justify-between gap-2">
           <div className="min-w-0">
             <div className="flex items-center gap-2">
@@ -68,10 +69,10 @@ export function NodeDetail({
               <Badge variant={alive ? 'default' : 'muted'}>{alive ? 'alive' : 'dead'}</Badge>
               {isInspected ? <Badge variant="muted">inspected</Badge> : null}
             </div>
-            <div className="mt-0.5 font-mono text-[11px] text-muted-foreground">Node {shortId(nodeId)}</div>
+            <div className="mt-0.5 font-mono text-xs text-muted-foreground" title={nodeId}>Node {shortId(nodeId)}</div>
           </div>
           <Button size="sm" variant="ghost" onClick={onClose}>
-            close
+            Close
           </Button>
         </div>
 
@@ -82,16 +83,18 @@ export function NodeDetail({
 
         {isInspected ? (
           <>
-            <Section title="rooms">
+            <Section title={`rooms on ${name}`}>
               <Chips items={node?.rooms ?? []} empty="no rooms on this node" />
             </Section>
-            <Section title="topics · this node">
+            <Section title={`topics on ${name}`}>
               <Chips items={node?.topics ?? []} empty="no topics on this node" />
             </Section>
           </>
         ) : (
-          <p className="mt-3 text-xs text-muted-foreground">
-            Point the Control Center at this node to inspect its rooms and topics.
+          <p className="mt-3 text-xs leading-relaxed text-muted-foreground">
+            Only {name} can list its rooms and topics, and the Control Center is connected to{' '}
+            {node?.nodeName ?? 'another node'}. To see them, enter the address of {name} in{' '}
+            <RouteLink to={{ view: 'settings' }}>Settings</RouteLink>.
           </p>
         )}
 
@@ -107,13 +110,11 @@ export function NodeDetail({
                     key={c.id}
                     type="button"
                     onClick={() => onSelectConn(c.id)}
-                    className="flex items-center justify-between gap-2 rounded-md border bg-card/40 px-3 py-2 text-left transition-colors hover:bg-accent/50"
+                    title={c.id}
+                    className="rounded-md border px-3 py-2 text-left transition-colors hover:bg-accent/50"
                   >
-                    <span className="min-w-0">
-                      <span className="block truncate text-sm font-medium">{title}</span>
-                      <span className="block truncate text-[11px] text-muted-foreground">{subtitle}</span>
-                    </span>
-                    <span className="shrink-0 font-mono text-[10px] text-muted-foreground">{c.id.slice(0, 6)}</span>
+                    <span className="block truncate text-sm font-medium">{title}</span>
+                    <span className="block truncate text-xs text-muted-foreground">{subtitle}</span>
                   </button>
                 )
               })}

@@ -1,175 +1,404 @@
 import * as React from 'react'
-import { Background, Controls, ReactFlow, type Edge, type Node } from '@xyflow/react'
+import {
+  Background,
+  ConnectionMode,
+  Controls,
+  Handle,
+  Panel,
+  Position,
+  ReactFlow,
+  useReactFlow,
+  useStore,
+  type Edge,
+  type Node,
+  type NodeProps,
+} from '@xyflow/react'
 import '@xyflow/react/dist/style.css'
-import type { ConnDescriptor, NodeStat, NodeView } from '@super-line/core'
-import { buildGraph, type GraphNode, type Highlight } from '@/lib/topology'
-import { connLabel, type Directory } from '@/lib/identity'
-import { transportColor, transportFamily } from '@/lib/transport'
+import { X } from 'lucide-react'
+import type { ConnDescriptor, InspectorEnvelope, NodeStat, NodeView } from '@super-line/core'
+import {
+  BUS_ID,
+  RENDER_CAP,
+  buildGraph,
+  graphBounds,
+  matchesHighlight,
+  viewportShowing,
+  type GraphNode,
+  type Highlight,
+} from '@/lib/topology'
+import {
+  ACTIVE_WINDOW_MS,
+  ERROR_WINDOW_MS,
+  RATE_WINDOW_MS,
+  formatRate,
+  sameTraffic,
+  trafficOf,
+  type Traffic,
+} from '@/lib/traffic'
+import { connLabel, displayNameOf, shortId, type Directory } from '@/lib/identity'
+import {
+  FAMILY_LABELS,
+  familyShort,
+  transportColor,
+  transportFamily,
+  transportsOf,
+  type TransportFamily,
+} from '@/lib/transport'
+import { cn, plural } from '@/lib/utils'
 
-function labelFor(n: GraphNode, directory: Directory): React.ReactNode {
-  if (n.kind === 'bus') return 'Adapter · bus'
-  if (n.kind === 'server') {
-    return (
-      <div className="text-center leading-tight">
-        <div className="font-semibold">{n.label}</div>
-        <div className="text-[10px] opacity-70">
-          {n.connCount} conns{n.breakdown ? ` · ${n.breakdown}` : ''}
-          {n.alive ? '' : ' · dead'}
-        </div>
-      </div>
-    )
-  }
-  // identity first when the auth lens has a name for this conn, otherwise the pre-lens role/id rendering
-  const { title, subtitle } = connLabel({ id: n.id, role: n.role ?? '', userId: n.userId }, directory)
-  // The wire is a small colored dot, not the whole node — cyan stays reserved for live/selection.
+/** At this zoom the 13px labels are 12px on screen. A bigger graph runs off the canvas instead. */
+const FIT_OPTIONS = { padding: '16px', minZoom: 12 / 13, maxZoom: 1.25 } as const
+
+type ServerData = { server: GraphNode; selected: boolean; eventsPerSecond?: number; errors: number }
+type ConnData = {
+  title: string
+  subtitle: string
+  transport?: string
+  tagWire: boolean
+  selected: boolean
+  highlighted: boolean
+}
+
+const BOX_CLASS =
+  'flex h-full flex-col justify-center rounded-md border bg-card px-2.5 text-[13px] leading-tight text-foreground'
+
+const BusNode = (): React.JSX.Element => (
+  <div className="flex h-full items-center justify-center rounded-full border bg-card text-[13px] font-medium">
+    <LineEnds />
+    Bus
+  </div>
+)
+
+function ServerNode({ data }: NodeProps<Node<ServerData>>): React.JSX.Element {
+  const { server, selected, eventsPerSecond, errors } = data
   return (
-    <div className="flex items-center gap-1.5 leading-tight">
-      <span
-        className="h-1.5 w-1.5 shrink-0 rounded-full"
-        style={{ background: transportColor(n.transport) }}
-        title={transportFamily(n.transport)}
-      />
-      <div>
-        <div className="font-medium">{title}</div>
-        <div className="text-[10px] opacity-70">{subtitle}</div>
+    <div className={cn(BOX_CLASS, 'gap-0.5', selected && 'ring-2 ring-primary')}>
+      <LineEnds />
+      <div className="flex items-baseline justify-between gap-2">
+        <span className="truncate font-semibold" title={server.label}>
+          {server.label}
+        </span>
+        {!server.alive ? (
+          <span className="text-destructive">dead</span>
+        ) : server.inspected ? (
+          <span className="text-muted-foreground" title="The Control Center is connected to this node">
+            inspected
+          </span>
+        ) : null}
+      </div>
+      <div className="truncate text-muted-foreground">
+        {server.breakdown?.includes('/') ? server.breakdown : plural(server.connCount ?? 0, 'connection')}
+      </div>
+      <div className="flex justify-between gap-2 whitespace-nowrap tabular-nums text-muted-foreground">
+        <span>{eventsPerSecond === undefined ? '— events/s' : `${formatRate(eventsPerSecond)} events/s`}</span>
+        {errors > 0 ? <span className="font-medium text-destructive">{plural(errors, 'error')}</span> : null}
       </div>
     </div>
   )
 }
 
-/** Does a conn node match the active highlight (by room membership, wire family, or user)? */
-function matches(n: GraphNode, h: Highlight): boolean {
-  if (h.kind === 'room') return !!n.rooms?.includes(h.value)
-  if (h.kind === 'user') return n.userId === h.value
-  return transportFamily(n.transport) === h.value
+function ConnNode({ data }: NodeProps<Node<ConnData>>): React.JSX.Element {
+  const { title, subtitle, transport, tagWire, selected, highlighted } = data
+  const family = transportFamily(transport)
+  return (
+    <div className={cn(BOX_CLASS, selected ? 'ring-2 ring-primary' : highlighted && 'ring-1 ring-primary')}>
+      <LineEnds />
+      <div className="flex items-center gap-1.5">
+        <span className="flex-1 truncate font-medium" title={title}>
+          {title}
+        </span>
+        <span
+          className="h-1.5 w-1.5 shrink-0 rounded-full"
+          style={{ background: transportColor(transport) }}
+          title={FAMILY_LABELS[family]}
+        />
+        {tagWire ? <span className="text-muted-foreground">{familyShort(family)}</span> : null}
+      </div>
+      <div className="truncate text-muted-foreground">{subtitle}</div>
+    </div>
+  )
 }
 
-function styleFor(n: GraphNode, highlight: Highlight | null): React.CSSProperties {
-  const dim = highlight !== null && n.kind === 'conn' && !matches(n, highlight)
-  const base: React.CSSProperties = { fontSize: 11, opacity: dim ? 0.16 : 1, transition: 'opacity 120ms' }
-  if (n.kind === 'bus') {
-    return {
-      ...base,
-      background: 'var(--color-card)',
-      border: '1px solid var(--color-primary)',
-      color: 'var(--color-primary)',
-      borderRadius: 999,
-      padding: '8px 16px',
-      fontWeight: 600,
-    }
-  }
-  if (n.kind === 'server') {
-    // The hub: the one node that reads as "live" — a cyan border + crisp 1px ring when alive. Flat by
-    // doctrine (lift, not a blurred glow), so the live signal stays legible without shouting.
-    return {
-      ...base,
-      background: 'var(--color-card)',
-      border: `1px solid ${n.alive ? 'color-mix(in oklch, var(--color-primary) 55%, var(--color-border))' : 'var(--color-border)'}`,
-      color: 'var(--color-foreground)',
-      borderRadius: 12,
-      padding: '10px 14px',
-      minWidth: 108,
-      fontWeight: 500,
-      boxShadow: n.alive ? '0 0 0 1px color-mix(in oklch, var(--color-primary) 30%, transparent)' : 'none',
-    }
-  }
-  // conn nodes are neutral slate; the wire shows as a dot in the label. Cyan is reserved for a lens match.
-  const highlighted = highlight !== null && n.kind === 'conn' && matches(n, highlight)
-  return {
-    ...base,
-    background: 'var(--color-card)',
-    border: `1px solid ${highlighted ? 'var(--color-primary)' : 'var(--color-border)'}`,
-    color: 'var(--color-foreground)',
-    borderRadius: 8,
-    padding: '5px 10px',
-    boxShadow: highlighted ? '0 0 0 1px var(--color-primary)' : 'none',
-  }
+/** Where lines attach. In loose mode a source handle also takes the end of a line. */
+const LineEnds = (): React.JSX.Element => (
+  <>
+    <Handle type="source" id="left" position={Position.Left} />
+    <Handle type="source" id="right" position={Position.Right} />
+  </>
+)
+
+const NODE_TYPES = { bus: BusNode, server: ServerNode, conn: ConnNode }
+
+/** The size is known up front, so React Flow does not hide a changed node until it has measured it. */
+function flowNode<Data extends Record<string, unknown>>(
+  { id, kind, x, y, width, height }: GraphNode,
+  data: Data,
+  extra: Partial<Node<Data>>,
+): Node<Data> {
+  return { id, type: kind, position: { x, y }, width, height, measured: { width, height }, data, ...extra }
+}
+
+const A11Y_LABELS = { 'node.a11yDescription.default': 'Press Enter or Space to open its details.' }
+
+const subscribeReducedMotion = (onChange: () => void): (() => void) => {
+  const query = window.matchMedia('(prefers-reduced-motion: reduce)')
+  query.addEventListener('change', onChange)
+  return () => query.removeEventListener('change', onChange)
+}
+const prefersReducedMotion = (): boolean => window.matchMedia('(prefers-reduced-motion: reduce)').matches
+
+/** Recomputed twice a second rather than per event, and also while nothing arrives, so rates and lines settle. */
+function useTraffic(feed: InspectorEnvelope[], connections: ConnDescriptor[]): Traffic {
+  const latest = React.useRef({ feed, connections })
+  React.useEffect(() => {
+    latest.current = { feed, connections }
+  })
+  const [traffic, setTraffic] = React.useState(() => trafficOf(feed, connections, Date.now()))
+  React.useEffect(() => {
+    const timer = setInterval(() => {
+      const next = trafficOf(latest.current.feed, latest.current.connections, Date.now())
+      setTraffic((previous) => (sameTraffic(previous, next) ? previous : next))
+    }, 500)
+    return () => clearInterval(timer)
+  }, [])
+  return traffic
+}
+
+/** Keeps the graph fitted until the user pans or zooms, and the selected node on screen always. */
+function ViewportKeeper({
+  nodes,
+  selectedId,
+  movedByUser,
+}: {
+  nodes: GraphNode[]
+  selectedId: string | null
+  movedByUser: React.RefObject<boolean>
+}): null {
+  const { fitView, getViewport, setViewport } = useReactFlow()
+  const width = useStore((state) => state.width)
+  const height = useStore((state) => state.height)
+  const bounds = JSON.stringify(graphBounds(nodes))
+
+  const showSelected = React.useCallback(() => {
+    const selected = nodes.find((node) => node.id === selectedId)
+    if (!selected || width === 0) return
+    const viewport = getViewport()
+    const showing = viewportShowing(selected, viewport, { width, height })
+    if (showing !== viewport) void setViewport(showing)
+  }, [nodes, selectedId, width, height, getViewport, setViewport])
+  const latestShowSelected = React.useRef(showSelected)
+  React.useEffect(() => {
+    latestShowSelected.current = showSelected
+  })
+
+  React.useEffect(() => {
+    if (width === 0 || height === 0) return
+    if (movedByUser.current) latestShowSelected.current()
+    else void fitView(FIT_OPTIONS).then(() => latestShowSelected.current())
+  }, [bounds, width, height, fitView, movedByUser])
+  React.useEffect(() => latestShowSelected.current(), [selectedId])
+  return null
+}
+
+function highlightText({ kind, value }: Highlight, directory: Directory): string {
+  if (kind === 'user') return displayNameOf(directory, value) ?? shortId(value)
+  if (kind === 'transport') return FAMILY_LABELS[value as TransportFamily] ?? value
+  return value
 }
 
 export function TopologyGraph({
   topology,
   connections,
   node,
+  feed,
+  live,
   highlight,
   directory,
   selectedId,
   onSelect,
+  onClearHighlight,
 }: {
   topology: NodeStat[]
   connections: ConnDescriptor[]
   node: NodeView | null
+  feed: InspectorEnvelope[]
+  /** False while the inspector is disconnected: there is no traffic to report then, not zero traffic. */
+  live: boolean
   highlight: Highlight | null
   directory: Directory
   selectedId: string | null
-  onSelect: (sel: { id: string; kind: GraphNode['kind'] } | null) => void
+  onSelect: (selection: { id: string; kind: GraphNode['kind'] } | null) => void
+  onClearHighlight: () => void
 }): React.JSX.Element {
-  const prefersReduced = React.useSyncExternalStore(
-    (cb) => {
-      const m = window.matchMedia('(prefers-reduced-motion: reduce)')
-      m.addEventListener('change', cb)
-      return () => m.removeEventListener('change', cb)
-    },
-    () => window.matchMedia('(prefers-reduced-motion: reduce)').matches,
-    () => false,
+  const reducedMotion = React.useSyncExternalStore(subscribeReducedMotion, prefersReducedMotion)
+  const traffic = useTraffic(feed, connections)
+  const movedByUser = React.useRef(false)
+
+  const graph = React.useMemo(() => buildGraph(topology, connections, node), [topology, connections, node])
+
+  const connNodes = React.useMemo(() => {
+    const tagWire = transportsOf(connections).length > 1
+    return graph.nodes.flatMap((graphNode) => {
+      const { connection } = graphNode
+      if (!connection) return []
+      const { title, subtitle } = connLabel(connection, directory)
+      const highlighted = highlight !== null && matchesHighlight(connection, highlight)
+      const selected = connection.id === selectedId
+      const data: ConnData = {
+        title,
+        subtitle,
+        transport: connection.transport,
+        tagWire,
+        selected,
+        highlighted,
+      }
+      return flowNode(graphNode, data, {
+        ariaRole: 'button',
+        ariaLabel: `Connection ${title}, ${subtitle}`,
+        domAttributes: { 'aria-pressed': selected },
+        className: cn('cc-node rounded-md', highlight && !highlighted && 'opacity-30'),
+      })
+    })
+  }, [graph, connections, directory, highlight, selectedId])
+
+  const hubNodes = React.useMemo(
+    () =>
+      graph.nodes.flatMap((graphNode) => {
+        if (graphNode.kind === 'bus') return flowNode(graphNode, {}, { focusable: false })
+        if (graphNode.kind !== 'server') return []
+        const counts = traffic.servers.get(graphNode.id)
+        const selected = graphNode.id === selectedId
+        const errors = counts?.errors ?? 0
+        const data: ServerData = {
+          server: graphNode,
+          selected,
+          eventsPerSecond: live ? (counts?.eventsPerSecond ?? 0) : undefined,
+          errors,
+        }
+        return flowNode(graphNode, data, {
+          ariaRole: 'button',
+          ariaLabel: [
+            `Node ${graphNode.label}`,
+            plural(graphNode.connCount ?? 0, 'connection'),
+            ...(errors > 0 ? [plural(errors, 'error')] : []),
+            ...(graphNode.alive ? [] : ['dead']),
+            ...(graphNode.inspected ? ['inspected'] : []),
+          ].join(', '),
+          domAttributes: { 'aria-pressed': selected },
+          className: 'cc-node rounded-md',
+        })
+      }),
+    [graph, traffic, live, selectedId],
+  )
+  const nodes = React.useMemo<Node[]>(() => [...hubNodes, ...connNodes], [hubNodes, connNodes])
+
+  // both looks of a line are built once, so an event re-renders only the lines it touches
+  const lines = React.useMemo(() => {
+    const dimmed = new Set(
+      connNodes.filter((connNode) => highlight && !connNode.data.highlighted).map((connNode) => connNode.id),
+    )
+    return graph.edges.map(({ id, source, sourceSide, target, targetSide, kind }) => {
+      const quiet: Edge = {
+        id,
+        source,
+        target,
+        sourceHandle: sourceSide,
+        targetHandle: targetSide,
+        type: 'straight',
+        style: { stroke: 'var(--graph-edge)', strokeOpacity: dimmed.has(source) ? 0.3 : 1 },
+      }
+      const active: Edge = {
+        ...quiet,
+        animated: !reducedMotion,
+        style: { ...quiet.style, stroke: 'var(--color-primary)', strokeWidth: 1.5 },
+      }
+      return { source, isBus: kind === 'bus', quiet, active }
+    })
+  }, [graph, connNodes, highlight, reducedMotion])
+  const edges = React.useMemo(
+    () =>
+      lines.map(({ source, isBus, quiet, active }) =>
+        live && (isBus ? traffic.activeServers : traffic.activeConnections).has(source) ? active : quiet,
+      ),
+    [lines, traffic, live],
   )
 
-  const { nodes, edges, truncated } = React.useMemo(() => {
-    const g = buildGraph(topology, connections, node)
-    const nodes: Node[] = g.nodes.map((n) => {
-      const base = styleFor(n, highlight)
-      return {
-        id: n.id,
-        position: { x: n.x, y: n.y },
-        data: { label: labelFor(n, directory), kind: n.kind },
-        style:
-          n.id === selectedId
-            ? { ...base, border: '1px solid var(--color-primary)', boxShadow: '0 0 0 2px var(--color-primary)' }
-            : base,
-        draggable: true,
-        connectable: false,
-        selectable: false,
-      }
-    })
-    // Edges are the wire: a faint cyan signal converging on the hub. Gently animated (the "realtime made
-    // visible" motif), held static under reduced-motion. The bus link is brighter — it carries every node.
-    const edges: Edge[] = g.edges.map((e) => {
-      const isBus = e.kind === 'bus'
-      return {
-        id: e.id,
-        source: e.source,
-        target: e.target,
-        animated: !prefersReduced,
-        style: {
-          stroke: 'var(--color-primary)',
-          strokeOpacity: isBus ? 0.6 : 0.3,
-          strokeWidth: isBus ? 1.5 : 1.25,
-        },
-      }
-    })
-    return { nodes, edges, truncated: g.truncated }
-  }, [topology, connections, node, highlight, directory, prefersReduced, selectedId])
+  const select = (id: string): void => {
+    const kind = graph.nodes.find((graphNode) => graphNode.id === id)?.kind
+    if (kind && id !== BUS_ID) onSelect({ id, kind })
+  }
 
   return (
-    <div className="relative h-full w-full">
+    <div
+      className="relative h-full w-full"
+      onKeyDown={(event) => {
+        const id = (event.target as HTMLElement).dataset.id
+        if (!id || (event.key !== 'Enter' && event.key !== ' ')) return
+        event.preventDefault()
+        select(id)
+      }}
+    >
       <ReactFlow
+        aria-label="Cluster graph"
         nodes={nodes}
         edges={edges}
+        nodeTypes={NODE_TYPES}
         fitView
-        fitViewOptions={{ padding: 0.28 }}
+        fitViewOptions={FIT_OPTIONS}
+        minZoom={0.1}
+        nodesDraggable={false}
         nodesConnectable={false}
+        elementsSelectable={false}
         edgesFocusable={false}
-        minZoom={0.2}
-        onNodeClick={(_, n) => onSelect({ id: n.id, kind: (n.data as { kind: GraphNode['kind'] }).kind })}
+        connectionMode={ConnectionMode.Loose}
+        ariaLabelConfig={A11Y_LABELS}
+        onMove={(event) => {
+          if (event) movedByUser.current = true
+        }}
+        onNodeClick={(_, { id }) => select(id)}
         onPaneClick={() => onSelect(null)}
       >
+        <ViewportKeeper nodes={graph.nodes} selectedId={selectedId} movedByUser={movedByUser} />
         <Background color="var(--graph-grid)" gap={20} />
-        <Controls showInteractive={false} />
+        <Controls
+          showInteractive={false}
+          fitViewOptions={FIT_OPTIONS}
+          onZoomIn={() => (movedByUser.current = true)}
+          onZoomOut={() => (movedByUser.current = true)}
+          onFitView={() => (movedByUser.current = false)}
+        />
+        <Panel position="top-left" className="flex max-w-[calc(100%-7rem)] flex-col items-start gap-2 text-xs">
+          {highlight ? (
+            <div className="flex max-w-full items-center gap-2 rounded-md border bg-card py-1 pl-2.5 pr-1">
+              <span className="min-w-0 truncate" role="status">
+                <span className="text-muted-foreground">Highlighting {highlight.kind}</span>{' '}
+                <span className="font-medium">{highlightText(highlight, directory)}</span>
+              </span>
+              <button
+                type="button"
+                onClick={onClearHighlight}
+                aria-keyshortcuts="Escape"
+                className="inline-flex shrink-0 items-center gap-1 rounded px-1.5 py-0.5 hover:bg-accent"
+              >
+                <X className="h-3 w-3" aria-hidden="true" />
+                Clear highlight
+              </button>
+            </div>
+          ) : null}
+          {graph.truncated > 0 ? (
+            <div className="rounded-md border bg-card px-2.5 py-1 text-muted-foreground">
+              Showing {RENDER_CAP} of {connections.length} connections. The Connections page lists them all.
+            </div>
+          ) : null}
+        </Panel>
+        <Panel
+          position="bottom-center"
+          className="w-max max-w-[calc(100%-8rem)] rounded-md bg-background px-2 text-center text-xs text-muted-foreground"
+        >
+          A bright line carried an event in the last {ACTIVE_WINDOW_MS / 1000} s. Events/s cover the last{' '}
+          {RATE_WINDOW_MS / 1000} s, errors the last {ERROR_WINDOW_MS / 1000} s.
+        </Panel>
       </ReactFlow>
-      {truncated > 0 ? (
-        <div className="absolute left-3 top-3 rounded-md border bg-card/90 px-3 py-1.5 text-xs text-muted-foreground">
-          showing 500 of {500 + truncated} connections · Control Center targets small clusters
-        </div>
-      ) : null}
     </div>
   )
 }

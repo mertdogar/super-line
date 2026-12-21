@@ -48,7 +48,7 @@ import {
 import { digitForView, viewForDigit, viewShortcut } from '@/lib/shortcuts'
 import { queueLensActive } from '@/lib/queue'
 import { version } from '../package.json'
-import { roomsOf } from '@/lib/topology'
+import { matchesHighlight, rolesOf, roomsOf } from '@/lib/topology'
 import { connectedUsers } from '@/lib/identity'
 import { rememberEndpoint, savedCredentials, savedUrl, saveConnection } from '@/lib/saved-connection'
 import { transportsOf } from '@/lib/transport'
@@ -170,7 +170,9 @@ export default function App(): React.JSX.Element {
   const highlight = React.useMemo(() => parseHighlight(params.highlight), [params.highlight])
   const selectedConnId = params.conn ?? null
   const selectedNodeId = params.node ?? null
+  const detailOpen = selectedConnId !== null || selectedNodeId !== null
   const closeDetail = React.useCallback(() => setRouteParams({ conn: undefined, node: undefined }, { push: true }), [])
+  const clearHighlight = React.useCallback(() => setRouteParams({ highlight: undefined }), [])
   const selectConn = React.useCallback(
     (id: string) => setRouteParams({ conn: id, node: undefined }, { push: true }),
     [],
@@ -237,9 +239,16 @@ export default function App(): React.JSX.Element {
   const users = React.useMemo(() => connectedUsers(connections, directory), [connections, directory])
 
   const totalConns = topology.reduce((sum, n) => sum + n.connections, 0)
-  const roles = React.useMemo(() => [...new Set(connections.map((c) => c.role))].sort(), [connections])
+  const roles = React.useMemo(() => rolesOf(connections), [connections])
   const rooms = React.useMemo(() => roomsOf(connections), [connections])
   const transports = React.useMemo(() => transportsOf(connections), [connections])
+
+  // a highlight that matches nothing any more would leave the whole graph dimmed
+  const highlightIsGone =
+    highlight !== null && cluster.current && !connections.some((connection) => matchesHighlight(connection, highlight))
+  React.useEffect(() => {
+    if (highlightIsGone) setRouteParams({ highlight: undefined })
+  }, [highlightIsGone])
 
   const activeItem = [...NAV, ...NAV_BOTTOM].find((item) => item.id === view)!
   const host = endpointHost(url)
@@ -374,44 +383,56 @@ export default function App(): React.JSX.Element {
             </Banner>
           ) : null}
 
-          <div className={cn('relative flex min-h-0 flex-1 flex-col', isStale && 'cc-stale')}>
+          <div className={cn('relative flex min-h-0 flex-1', isStale && 'cc-stale')}>
             {showState ? (
-              <ConnectionState
-                status={status === 'open' && !cluster.current ? 'connecting' : status}
-                url={url}
-                authReason={authReason}
-                onRetry={retry}
-                onOpenSettings={openSettings}
-              />
+              <div className="min-w-0 flex-1">
+                <ConnectionState
+                  status={status === 'open' && !cluster.current ? 'connecting' : status}
+                  url={url}
+                  authReason={authReason}
+                  onRetry={retry}
+                  onOpenSettings={openSettings}
+                />
+              </div>
             ) : view === 'topology' ? (
-              <div className="flex min-h-0 flex-1">
+              <div className="flex min-h-0 min-w-0 flex-1">
                 <div className="relative min-w-0 flex-1">
                   <TopologyGraph
                     topology={topology}
                     connections={connections}
                     node={nodeView}
+                    feed={feed}
+                    live={cluster.current}
                     highlight={highlight}
                     directory={directory}
                     selectedId={selectedConnId ?? selectedNodeId}
                     onSelect={onTopoSelect}
+                    onClearHighlight={clearHighlight}
                   />
                   <button
                     type="button"
                     onClick={() => setLensOpen((open) => !open)}
                     aria-expanded={lensOpen}
                     aria-controls="topology-lens"
-                    className="absolute right-3 top-3 z-[5] inline-flex items-center gap-1.5 rounded-md border bg-card px-2 py-1 text-xs hover:bg-accent min-[1100px]:hidden"
+                    className={cn(
+                      'absolute right-3 top-3 z-[5] inline-flex items-center gap-1.5 rounded-md border bg-card px-2 py-1 text-xs hover:bg-accent',
+                      detailOpen ? 'min-[1400px]:hidden' : 'min-[1100px]:hidden',
+                    )}
                   >
                     <PanelRight className="h-3.5 w-3.5" aria-hidden="true" />
                     {lensOpen ? 'Hide lens' : 'Lens'}
-                    {highlight && !lensOpen ? <span className="max-w-32 truncate">· {highlight.value}</span> : null}
                   </button>
                 </div>
-                <div id="topology-lens" className={cn('flex min-h-0', !lensOpen && 'max-[1100px]:hidden')}>
+                <div id="topology-lens" className={cn(
+                    'flex min-h-0',
+                    !lensOpen && (detailOpen ? 'max-[1400px]:hidden' : 'max-[1100px]:hidden'),
+                  )}
+                >
                   <RoomLens
                     roles={roles}
                     rooms={rooms}
                     topics={nodeView?.topics ?? []}
+                    inspectedNodeName={nodeView?.nodeName}
                     transports={transports}
                     users={users}
                     selected={highlight}
@@ -420,10 +441,11 @@ export default function App(): React.JSX.Element {
                 </div>
               </div>
             ) : (
-              <div className="min-h-0 flex-1 overflow-auto p-4">
+              <div className="min-h-0 min-w-0 flex-1 overflow-auto p-4">
                 {view === 'connections' && (
                   <ConnectionsTable
                     connections={connections}
+                    topology={topology}
                     directory={directory}
                     selectedId={selectedConnId}
                     onSelect={selectConn}
@@ -461,6 +483,9 @@ export default function App(): React.JSX.Element {
               <ConnDetail
                 client={cluster.client}
                 connId={selectedConnId}
+                connections={connections}
+                feed={feed}
+                inspectedNode={nodeView}
                 directory={directory}
                 onClose={closeDetail}
               />
@@ -491,6 +516,6 @@ export default function App(): React.JSX.Element {
 
 const SHORTCUTS = [
   { keys: '/', label: 'Focus the filter' },
-  { keys: 'Esc', label: 'Close a menu, a panel or this sheet' },
+  { keys: 'Esc', label: 'Close a menu, a panel or this sheet, or clear a highlight' },
   { keys: '?', label: 'Toggle this sheet' },
 ]

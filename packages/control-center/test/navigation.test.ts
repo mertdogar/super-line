@@ -79,6 +79,10 @@ describe('highlight param', () => {
     expect(parseHighlight(formatHighlight(highlight))).toEqual(highlight)
   })
 
+  it('accepts a role', () => {
+    expect(parseHighlight('role:guest')).toEqual({ kind: 'role', value: 'guest' })
+  })
+
   it('rejects an unknown kind', () => {
     expect(parseHighlight('colour:red')).toBeNull()
     expect(parseHighlight(undefined)).toBeNull()

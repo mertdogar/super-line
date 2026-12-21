@@ -87,6 +87,7 @@ const TEXT_PAIRS: [front: string, back: string][] = [
   ['destructive-foreground', 'destructive/90'],
   ['foreground', 'accent/60'],
   ['muted-foreground', 'accent/60'],
+  ['muted-foreground', 'accent'],
   ['primary', 'accent/60'],
   ['destructive', 'accent/60'],
   ['primary', 'primary/15'],
@@ -106,7 +107,8 @@ const MARK_PAIRS: [front: string, back: string][] = [
   ['primary', 'accent/60'],
   ['destructive', 'accent/60'],
   ['muted-foreground', 'accent/60'],
-  ...['wire-websocket', 'wire-http', 'wire-libp2p', 'wire-other', 'role'].map((mark): [string, string] => [mark, 'accent/60']),
+  ['graph-edge', 'background'],
+  ...['wire-websocket', 'wire-http', 'wire-libp2p', 'wire-other'].map((mark): [string, string] => [mark, 'accent/60']),
   ...[1, 2, 3, 4, 5].map((step): [string, string] => [`heat-${step}`, 'secondary']),
 ]
 
@@ -121,6 +123,11 @@ describe.each<Theme>(['light', 'dark'])('%s theme contrast', (theme) => {
 })
 
 describe('color tokens', () => {
+  it.each<Theme>(['light', 'dark'])('keep the WebSocket dot neutral in %s, away from the signal color', (theme) => {
+    const channels = parseColor(tokens.get('wire-websocket')![theme])
+    expect(Math.max(...channels) - Math.min(...channels)).toBeLessThan(0.15)
+  })
+
   it('stay inside sRGB in light, so screens show the color that was checked', () => {
     const outside = [...tokens].filter(([, { light }]) => {
       const oklch = /^oklch\(([\d.]+) ([\d.]+) ([\d.]+)\)$/.exec(light)!

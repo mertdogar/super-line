@@ -1,19 +1,35 @@
 import * as React from 'react'
-import type { ConnView } from '@super-line/core'
+import { RotateCw } from 'lucide-react'
+import type { ConnDescriptor, ConnView, InspectorEnvelope, NodeView } from '@super-line/core'
 import type { InspectorClient } from '@/lib/inspector-client'
-import { formatDuration, formatTime } from '@/lib/events'
+import { trackConnection, type TrackedConnection } from '@/lib/connections'
+import { formatDuration } from '@/lib/events'
+import { formatFullTimestamp, formatTimestamp } from '@/lib/queue'
 import { transportLabel } from '@/lib/transport'
-import { shortId, type Directory, type Identity } from '@/lib/identity'
+import { DIRECTORY_COLLECTION, shortId, type Directory, type Identity } from '@/lib/identity'
+import { routeTo } from '@/lib/navigation'
+import { useRoute } from '@/hooks/use-navigation'
+import { useNow } from '@/hooks/use-now'
 import { Json } from '@/components/json-view'
+import { RouteLink } from '@/components/route-link'
+import { Badge } from '@/components/ui/badge'
 import { Button } from '@/components/ui/button'
 import { DetailPanel } from '@/components/detail-panel'
 
 function Section({ title, children }: { title: string; children: React.ReactNode }): React.JSX.Element {
   return (
-    <div className="mt-3">
-      <div className="mb-1 text-[11px] font-semibold uppercase tracking-wide text-muted-foreground">{title}</div>
+    <div className="mt-4">
+      <h4 className="mb-1 text-xs font-semibold uppercase tracking-wide text-muted-foreground">{title}</h4>
       {children}
     </div>
+  )
+}
+
+function Time({ ms, now }: { ms: number; now: number }): React.JSX.Element {
+  return (
+    <time dateTime={new Date(ms).toISOString()} title={formatFullTimestamp(ms)}>
+      {formatTimestamp(ms, now)}
+    </time>
   )
 }
 
@@ -21,129 +37,209 @@ function Section({ title, children }: { title: string; children: React.ReactNode
  * The auth directory row behind this connection. Sourced from the directory rather than `ctx`, so it is
  * present for connections on other nodes too — `ctx` is node-local.
  */
-function UserSection({ identity }: { identity: Identity }): React.JSX.Element {
+function UserSection({ identity, now }: { identity: Identity; now: number }): React.JSX.Element {
   return (
     <Section title="user · auth directory">
-      <div className="rounded-md border bg-card/40 p-3">
+      <div className="rounded-md border p-3 text-xs">
         <div className="flex flex-wrap items-center gap-2">
           <span className="text-sm font-semibold">{identity.displayName ?? shortId(identity.userId)}</span>
           {identity.deletedAt ? (
-            <span className="rounded border border-destructive/40 px-1.5 py-0.5 text-[10px] text-destructive">
-              deactivated {formatTime(identity.deletedAt)}
+            <span className="rounded border border-destructive/40 px-1.5 py-0.5 text-destructive">
+              deactivated <Time ms={identity.deletedAt} now={now} />
             </span>
           ) : null}
         </div>
-        <div className="mt-1 font-mono text-[11px] text-muted-foreground">{identity.userId}</div>
+        <RouteLink
+          to={routeTo.collection(DIRECTORY_COLLECTION, identity.userId)}
+          title="Open the row in Collections"
+          className="mt-1 inline-block font-mono wrap-anywhere"
+        >
+          {identity.userId}
+        </RouteLink>
         {identity.roles?.length ? (
           <div className="mt-2 flex flex-wrap gap-1">
-            {identity.roles.map((r) => (
-              <span key={r} className="rounded bg-muted/60 px-1.5 py-0.5 font-mono text-[10px]">
-                {r}
-              </span>
+            {identity.roles.map((role) => (
+              <Badge key={role} variant="muted">
+                {role}
+              </Badge>
             ))}
           </div>
         ) : null}
         {identity.createdAt ? (
-          <div className="mt-2 text-[11px] text-muted-foreground">
-            created {formatTime(identity.createdAt)} · {formatDuration(identity.createdAt)} ago
+          <div className="mt-2 text-muted-foreground">
+            created <Time ms={identity.createdAt} now={now} /> · {formatDuration(identity.createdAt, now)} ago
           </div>
         ) : null}
       </div>
       {identity.metadata && Object.keys(identity.metadata).length > 0 ? (
-        <div className="mt-2">
-          <div className="mb-1 text-[10px] uppercase tracking-wide text-muted-foreground">metadata</div>
+        <Section title="metadata">
           <Json data={identity.metadata} className="max-h-72" />
-        </div>
+        </Section>
       ) : null}
     </Section>
   )
 }
 
+/** ctx, conn.data and conn.env: only the node that holds the connection can read them, once per request. */
+function useConnView(
+  client: InspectorClient | null,
+  connId: string | null,
+  isGone: boolean,
+): { read: { view: ConnView; at: number } | null; error: string | null; refresh: () => void } {
+  const [read, setRead] = React.useState<{ view: ConnView; at: number } | null>(null)
+  const [error, setError] = React.useState<string | null>(null)
+  const [requests, setRequests] = React.useState(0)
+
+  React.useEffect(() => {
+    setRead(null)
+    setError(null)
+  }, [connId])
+  React.useEffect(() => {
+    if (!client || !connId || isGone) return
+    let live = true
+    client.getConn(connId).then(
+      (view) => {
+        if (!live) return
+        setRead({ view, at: Date.now() })
+        setError(null)
+      },
+      (failure: unknown) => {
+        if (live) setError(failure instanceof Error ? failure.message : String(failure))
+      },
+    )
+    return () => {
+      live = false
+    }
+  }, [client, connId, isGone, requests])
+
+  return { read, error, refresh: React.useCallback(() => setRequests((count) => count + 1), []) }
+}
+
 export function ConnDetail({
   client,
   connId,
+  connections,
+  feed,
+  inspectedNode,
   directory,
   onClose,
 }: {
   client: InspectorClient | null
   connId: string | null
+  connections: ConnDescriptor[]
+  feed: InspectorEnvelope[]
+  inspectedNode: NodeView | null
   directory: Directory
   onClose: () => void
 }): React.JSX.Element | null {
-  const [view, setView] = React.useState<ConnView | null>(null)
-  const [error, setError] = React.useState<string | null>(null)
+  const { view: page } = useRoute()
+  const now = useNow(15_000)
+  const [tracked, setTracked] = React.useState<TrackedConnection | null>(null)
+  const latest = connId ? trackConnection(tracked, connId, connections, feed, Date.now()) : null
+  if (latest !== tracked) setTracked(latest)
 
-  React.useEffect(() => {
-    if (!client || !connId) return
-    let live = true
-    setView(null)
-    setError(null)
-    client
-      .getConn(connId)
-      .then((v) => {
-        if (live) setView(v)
-      })
-      .catch((e: unknown) => {
-        if (live) setError(e instanceof Error ? e.message : String(e))
-      })
-    return () => {
-      live = false
-    }
-  }, [client, connId])
+  const dropped = latest?.dropped
+  const { read, error, refresh } = useConnView(client, connId, dropped !== undefined)
 
-  if (!connId) return null
-  const identity = view?.descriptor.userId ? directory.get(view.descriptor.userId) : undefined
+  if (!connId || !latest) return null
+  const descriptor = latest.descriptor ?? read?.view.descriptor
+  const identity = descriptor?.userId ? directory.get(descriptor.userId) : undefined
 
   return (
-    <DetailPanel label={`Connection ${connId.slice(0, 8)}`} onClose={onClose}>
-      <div className="flex items-center justify-between">
-          <div className="min-w-0">
-            {identity?.displayName ? (
-              <div className="truncate text-sm font-semibold">{identity.displayName}</div>
-            ) : null}
-            <h3 className={identity?.displayName ? 'text-xs text-muted-foreground' : 'text-sm font-semibold'}>
-              Connection {connId.slice(0, 8)}
-            </h3>
-          </div>
-          <Button size="sm" variant="ghost" onClick={onClose}>
-            close
-          </Button>
+    <DetailPanel label={`Connection ${shortId(connId)}`} onClose={onClose} placement="sibling">
+      <div className="flex items-start justify-between gap-2">
+        <div className="min-w-0">
+          {identity?.displayName ? <div className="truncate text-sm font-semibold">{identity.displayName}</div> : null}
+          <h3 className={identity?.displayName ? 'text-xs text-muted-foreground' : 'text-sm font-semibold'}>
+            Connection {shortId(connId)}
+          </h3>
         </div>
-        {error ? <p className="mt-3 text-sm text-destructive">{error}</p> : null}
-        {view ? (
-          <>
-            <p className="mt-1 text-xs text-muted-foreground">
-              {view.descriptor.nodeName} · over {transportLabel(view.descriptor.transport)} · connected{' '}
-              {formatTime(view.descriptor.connectedAt)} · {formatDuration(view.descriptor.connectedAt)} ago
-            </p>
-            {identity ? <UserSection identity={identity} /> : null}
-            <Section title="descriptor">
-              <Json data={view.descriptor} className="max-h-72" />
-            </Section>
-            {view.ctxAvailable ? (
-              <>
-                <Section title="ctx · node-local, best-effort">
-                  <Json data={view.ctx} className="max-h-72" />
-                </Section>
-                <Section title="conn.data">
-                  <Json data={view.data} className="max-h-72" />
-                </Section>
-                {view.env !== undefined && view.env !== null ? (
-                  <Section title="conn.env · masked — values hidden unless revealEnvKeys-allowed">
-                    <Json data={view.env} className="max-h-72" />
-                  </Section>
-                ) : null}
-              </>
-            ) : (
-              <p className="mt-3 text-xs text-muted-foreground">
-                ctx / conn.data live on node {view.descriptor.nodeId.slice(0, 8)} — point the Control
-                Center at that node to inspect them.
-              </p>
-            )}
-          </>
-        ) : error ? null : (
-          <p className="mt-3 text-sm text-muted-foreground">Loading…</p>
+        <Button size="sm" variant="ghost" onClick={onClose}>
+          Close
+        </Button>
+      </div>
+
+      {dropped ? (
+        <p role="status" className="mt-2 text-sm text-destructive">
+          {dropped.reported ? 'Disconnected at ' : 'No longer listed since '}
+          <Time ms={dropped.at} now={now} />.
+          {descriptor ? ' This is what was last known about it.' : ''}
+        </p>
+      ) : null}
+
+      {descriptor ? (
+        <p className="mt-1 text-xs text-muted-foreground">
+          <RouteLink to={routeTo.topologyNode(descriptor.nodeId)}>{descriptor.nodeName}</RouteLink> · over{' '}
+          {transportLabel(descriptor.transport)} · connected <Time ms={descriptor.connectedAt} now={now} />
+          {dropped ? null : ` · ${formatDuration(descriptor.connectedAt, now)} ago`}
+        </p>
+      ) : null}
+
+      <p className="mt-2 flex flex-wrap gap-x-4 gap-y-1 text-xs">
+        <RouteLink to={routeTo.feedForConnection(connId)}>Show in feed</RouteLink>
+        {dropped || !descriptor ? null : page === 'topology' ? (
+          <RouteLink to={routeTo.connection(connId)}>Show in Connections</RouteLink>
+        ) : (
+          <RouteLink to={routeTo.topologyConnection(connId)}>Show in Topology</RouteLink>
         )}
+      </p>
+
+      {identity ? <UserSection identity={identity} now={now} /> : null}
+      {descriptor ? (
+        <Section title="descriptor">
+          <Json data={descriptor} className="max-h-72" />
+        </Section>
+      ) : null}
+
+      {read?.view.ctxAvailable ? (
+        <>
+          <div className="mt-4 flex items-center justify-between text-xs text-muted-foreground">
+            <span>
+              Read from {read.view.descriptor.nodeName} at <Time ms={read.at} now={now} />
+            </span>
+            {dropped ? null : (
+              <Button size="xs" variant="ghost" onClick={refresh}>
+                <RotateCw className="h-3 w-3" aria-hidden="true" />
+                Read again
+              </Button>
+            )}
+          </div>
+          <Section title="ctx">
+            <Json data={read.view.ctx} className="max-h-72" />
+          </Section>
+          <Section title="conn.data">
+            <Json data={read.view.data} className="max-h-72" />
+          </Section>
+          {read.view.env !== undefined && read.view.env !== null ? (
+            <Section title="conn.env · values hidden unless in revealEnvKeys">
+              <Json data={read.view.env} className="max-h-72" />
+            </Section>
+          ) : null}
+        </>
+      ) : read ? (
+        <p className="mt-4 text-xs leading-relaxed text-muted-foreground">
+          Only {read.view.descriptor.nodeName} can read this connection’s ctx, conn.data and conn.env, and the Control
+          Center is connected to {inspectedNode?.nodeName ?? 'another node'}. To see them, enter the address of{' '}
+          {read.view.descriptor.nodeName} in <RouteLink to={{ view: 'settings' }}>Settings</RouteLink>.
+        </p>
+      ) : null}
+
+      {error && !dropped ? (
+        !descriptor && error === 'NOT_FOUND' ? (
+          <p className="mt-4 text-sm text-muted-foreground">
+            No node lists this connection now, so it has probably disconnected.
+          </p>
+        ) : (
+          <div className="mt-4 text-sm">
+            <p className="text-destructive">Could not read this connection: {error}</p>
+            <Button size="xs" variant="ghost" onClick={refresh} className="mt-1">
+              <RotateCw className="h-3 w-3" aria-hidden="true" />
+              Try again
+            </Button>
+          </div>
+        )
+      ) : null}
+      {!read && !error && !dropped ? <p className="mt-4 text-sm text-muted-foreground">Loading…</p> : null}
     </DetailPanel>
   )
 }

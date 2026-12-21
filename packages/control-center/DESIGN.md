@@ -168,10 +168,9 @@ The bright cyan and red are too pale to read on white, so light has a deeper one
 
 ### Data colors
 These encode data, never emphasis, and each sits beside a label or a number:
-- **Wire** (`--wire-websocket`, `--wire-http`, `--wire-libp2p`, `--wire-other`): the dot for a transport family.
+- **Wire** (`--wire-websocket`, `--wire-http`, `--wire-libp2p`, `--wire-other`): the dot for a transport family. WebSocket, the common one, is neutral.
 - **Heat** (`--heat-1` to `--heat-5`): the latency and size bars, from fast or small to slow or large.
-- **Role** (`--role`): one neutral dot for every role. Roles are labeled, not hue-coded.
-- **Graph** (`--graph-grid`, `--graph-attribution`, `--graph-node-hover`): the topology canvas.
+- **Graph** (`--graph-grid`, `--graph-edge`, `--graph-attribution`, `--graph-node-hover`): the topology canvas.
 
 ### How themes work
 Every token in `src/index.css` is written `light-dark(<light>, <dark>)`, and `data-theme` on `<html>` sets `color-scheme`, which picks the side. Native controls and scrollbars follow it, and System follows the OS with no script. An inline script in `index.html` applies the saved choice before the first paint. `test/theme-tokens.test.ts` checks both sides: 4.5:1 for text, 3:1 for dots, field borders and focus rings.
@@ -244,7 +243,7 @@ The system is **flat by default with tonal layering**. There is exactly one real
 - **Style:** Fixed 224px (`w-56`) left rail on `bg-card/40`, split into a top group (Topology, Contract, Collections, Queues, Connections, Live feed, Plugins) and a bottom group (Settings, Resources, Shortcuts) pinned with `mt-auto`.
 - **Nav item:** `rounded-md px-3 py-2`, 14px, with a 16px Lucide icon. **Active** = slate-active background, foreground text. **Idle** = muted-foreground; hover lifts to `accent/50` background and foreground text.
 - **Top bar:** Page title + icon + inline count on the left; connection StatusDot and muted count badges on the right.
-- **Narrow windows:** Under 1100px the rail collapses to icons (`w-14`), with each label kept as the accessible name and tooltip, and the topology lens hides behind a button on the graph.
+- **Narrow windows:** Under 1100px the rail collapses to icons (`w-14`), with each label kept as the accessible name and tooltip, and the topology lens hides behind a button on the graph. With a detail panel open, that happens under 1400px.
 - **Mobile:** Not a target — this is a desktop instrument. Density over responsive fluidity.
 
 ### Brand Mark (signature component)

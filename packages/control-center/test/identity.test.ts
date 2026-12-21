@@ -85,10 +85,10 @@ describe('connection labels', () => {
     })
   })
 
-  it('falls back to the pre-lens rendering when the directory has no row', () => {
+  it('leads with the user id when the directory has no row, and still names the connection', () => {
     expect(connLabel({ id: 'ffffffff-0000', role: 'user', userId: 'u9' }, directory)).toEqual({
-      title: 'user',
-      subtitle: 'u9',
+      title: 'u9',
+      subtitle: 'user · ffffffff',
     })
   })
 

@@ -74,17 +74,18 @@ export function shortId(id: string): string {
 }
 
 /**
- * The two lines of a connection node: who, then which connection. Falls back to the role when there is no
- * identity to show, so a server without the auth plugin renders exactly as it did before the lens existed.
+ * The two lines that name a connection: who, then which connection. The role stands in for a connection
+ * without a user.
  */
 export function connLabel(
   conn: { id: string; role: string; userId?: string },
   directory: Directory,
 ): { title: string; subtitle: string } {
-  const name = displayNameOf(directory, conn.userId)
-  if (name) return { title: name, subtitle: `${conn.role} · ${shortId(conn.id)}` }
-  if (conn.userId) return { title: conn.role, subtitle: shortId(conn.userId) }
-  return { title: conn.role, subtitle: shortId(conn.id) }
+  if (!conn.userId) return { title: conn.role, subtitle: shortId(conn.id) }
+  return {
+    title: displayNameOf(directory, conn.userId) ?? shortId(conn.userId),
+    subtitle: `${conn.role} · ${shortId(conn.id)}`,
+  }
 }
 
 /** Connected identities with their connection counts, for the topology lens. Named users sort before anonymous. */

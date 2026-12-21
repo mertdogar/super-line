@@ -1,4 +1,4 @@
-/** Transport (wire) helpers — the first-class wire dimension, mirroring `roleColor`. */
+/** Transport (wire) helpers — the first-class wire dimension. */
 
 /** The 4 wire families the UI groups by (HTTP collapses its sse/longpoll sub-modes). */
 export type TransportFamily = 'websocket' | 'http' | 'libp2p' | 'loopback' | 'unknown'
@@ -40,12 +40,20 @@ export function transportLabel(transport: string | undefined): string {
   }
 }
 
+export const FAMILY_LABELS: Record<TransportFamily, string> = {
+  websocket: 'WebSocket',
+  http: 'HTTP',
+  libp2p: 'libp2p',
+  loopback: 'Loopback',
+  unknown: 'unknown',
+}
+
 /** Short family token for lens counts + per-node breakdown, e.g. `'ws'`, `'http'`. */
 export function familyShort(family: TransportFamily): string {
   return family === 'websocket' ? 'ws' : family
 }
 
-// fixed, legible per-family palette (loopback/unknown muted — the test/absent wire)
+// WebSocket is the common wire, so its dot is neutral: cyan would read as live or selected
 const TRANSPORT_COLORS: Record<TransportFamily, string> = {
   websocket: 'var(--wire-websocket)',
   http: 'var(--wire-http)',

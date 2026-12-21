@@ -84,7 +84,7 @@ export function parseList(param: string | undefined): string[] {
   })
 }
 
-const HIGHLIGHT_KINDS: readonly Highlight['kind'][] = ['room', 'transport', 'user']
+const HIGHLIGHT_KINDS: readonly Highlight['kind'][] = ['role', 'transport', 'user', 'room']
 
 export function formatHighlight(highlight: Highlight | null): string | undefined {
   return highlight ? `${highlight.kind}:${highlight.value}` : undefined

@@ -36,7 +36,7 @@ export function CodeBlock({
     <div className="relative">
       <pre
         className={cn(
-          'max-h-[72vh] overflow-auto rounded-md border bg-background/40 p-3 text-xs leading-relaxed',
+          'max-h-[72vh] overflow-auto whitespace-pre-wrap wrap-anywhere rounded-md border bg-background/40 p-3 pr-10 text-xs leading-relaxed',
           className,
         )}
       >
@@ -47,7 +47,7 @@ export function CodeBlock({
         onClick={copy}
         aria-label={copyLabel}
         title={copied ? 'Copied' : copyLabel}
-        className="absolute right-2 top-2 rounded-md border bg-card/80 p-1.5 text-muted-foreground opacity-70 transition-opacity hover:text-foreground hover:opacity-100"
+        className="absolute right-2 top-2 rounded-md border bg-card p-1.5 text-muted-foreground transition-colors hover:text-foreground"
       >
         {copied ? <Check className="h-3.5 w-3.5" /> : <Copy className="h-3.5 w-3.5" />}
       </button>

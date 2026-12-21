@@ -1,6 +1,7 @@
 import type { InspectedContract, InspectedMessage, MessageFlavor } from '@super-line/core'
 import { routeTo, type RouteParamsPatch, type RouteTarget } from './navigation'
 import { buildOwnerIndex, ownerOfMessage, type Direction } from './plugins'
+import { marksNoValue } from './schema-type'
 
 export interface ContractEntry {
   message: InspectedMessage
@@ -111,8 +112,9 @@ export function hasNoSchema(message: InspectedMessage): boolean {
 }
 
 export function missingSchemaReason(entries: readonly ContractEntry[]): string {
-  if (entries.every(({ message }) => hasNoSchema(message))) {
-    return 'The server sent no schemas for any entry. Its JSON Schema converter did not load, or does not support the validation library this contract uses.'
+  const sentSchemas = entries.flatMap(({ message }) => schemaPartsOf(message)).filter(({ schema }) => schema !== undefined)
+  if (sentSchemas.every(({ schema }) => marksNoValue(schema))) {
+    return 'The server sent no schemas for any entry that carries a value. Its JSON Schema converter did not load, or does not support the validation library this contract uses.'
   }
-  return 'The server could not convert this schema to JSON Schema. That is expected for an entry that takes or returns nothing, such as z.void(). It also happens when part of the schema is a transform or a custom check.'
+  return 'The server could not describe this as JSON Schema, which has no word for a transform, a custom check or a type such as Date. A server with an older inspector plugin also leaves out a schema with such a part in it, and one that takes or returns nothing.'
 }

@@ -131,7 +131,10 @@ export function ContractEntryDetail({
       <div className="mt-4 flex max-w-[65ch] flex-col gap-2 text-xs text-muted-foreground">
         {missing.length > 0 ? <p>{missingReason}</p> : null}
         {missing.length < parts.length ? (
-          <p>Read from the JSON Schema the server sends, which leaves out custom checks such as refinements.</p>
+          <p>
+            Read from the JSON Schema the server sends. It leaves out custom checks such as refinements, and a part it
+            cannot describe, such as a Date, shows as unknown.
+          </p>
         ) : null}
       </div>
     </DetailPanel>

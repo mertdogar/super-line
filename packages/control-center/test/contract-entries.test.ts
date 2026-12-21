@@ -129,8 +129,10 @@ describe('schemas', () => {
   })
 
   it('tells one missing schema from a server that sent none', () => {
-    expect(missingSchemaReason(entries)).toMatch(/could not convert this schema/)
+    expect(missingSchemaReason(entries)).toMatch(/could not describe this as JSON Schema/)
     const bare = entries.map((entry) => ({ ...entry, message: { name: entry.message.name, flavor: entry.message.flavor } }))
     expect(missingSchemaReason(bare)).toMatch(/no schemas for any entry/)
+    const onlyNothingMarked = bare.map((entry) => ({ ...entry, message: { ...entry.message, input: { not: {}, tsType: 'void' } } }))
+    expect(missingSchemaReason(onlyNothingMarked)).toMatch(/no schemas for any entry/)
   })
 })

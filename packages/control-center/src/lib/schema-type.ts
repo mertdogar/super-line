@@ -37,6 +37,10 @@ const ARRAY_KEYWORDS = ['items', 'prefixItems', 'additionalItems']
 const isObject = (value: unknown): value is JsonObject =>
   typeof value === 'object' && value !== null && !Array.isArray(value)
 
+/** How the inspector sends a schema whose only value is `undefined`, which JSON Schema has no word for. */
+export const marksNoValue = (schema: unknown): schema is { tsType: 'void' | 'undefined' } =>
+  isObject(schema) && (schema.tsType === 'void' || schema.tsType === 'undefined')
+
 const atom = (code: string, notes: string[] = []): Printed => ({ lines: [{ code }], notes })
 const isInline = ({ lines }: Printed): boolean => lines.length === 1 && lines[0]!.comment === undefined
 const codeOf = ({ lines }: Printed): string => lines.map((line) => line.code).join('\n')
@@ -298,6 +302,8 @@ export function schemaToType(root: unknown): TypeLine[] {
     if (schema === true) return atom('unknown')
     if (schema === false) return atom('never')
     if (!isObject(schema)) return atom('unknown', ['not a JSON Schema'])
+    if (marksNoValue(schema)) return atom(schema.tsType)
+    if (isObject(schema.not) && Object.keys(schema.not).length === 0) return atom('never')
     const own = printOwnType(schema)
     const parts = [
       ...(typeof schema.$ref === 'string' ? [printReference(schema.$ref)] : []),

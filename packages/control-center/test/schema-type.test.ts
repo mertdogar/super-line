@@ -207,6 +207,12 @@ describe('schemaToType: what it cannot express', () => {
     expect(render(false)).toBe('never')
   })
 
+  it('tells an entry that takes or returns nothing from one that allows no value', () => {
+    expect(render({ not: {}, tsType: 'void' })).toBe('void')
+    expect(render({ not: {}, tsType: 'undefined' })).toBe('undefined')
+    expect(render(z.toJSONSchema(z.never()))).toBe('never')
+  })
+
   it('says so instead of guessing', () => {
     expect(render({ type: 'date' })).toBe('unknown // type "date" is not JSON Schema')
     expect(render('nonsense')).toBe('unknown // not a JSON Schema')

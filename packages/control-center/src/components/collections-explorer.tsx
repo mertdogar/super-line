@@ -1,168 +1,280 @@
 import * as React from 'react'
-import { ArrowDown, ArrowRight, ArrowUp, KeyRound, Plus, RefreshCw, TriangleAlert, X } from 'lucide-react'
-import { andFilters, eq, gt, gte, ilike, lt, lte, neq, ROW_CREATED_AT, ROW_UPDATED_AT } from '@super-line/core'
-import type { CollectionInfo, Expr, InspectedContract, Scalar } from '@super-line/core'
+import { RefreshCw } from 'lucide-react'
+import type { CollectionInfo, InspectedContract } from '@super-line/core'
+import { CollectionColumns } from '@/components/collection-columns'
+import { CollectionError } from '@/components/collection-error'
+import { CollectionFilters } from '@/components/collection-filters'
+import { CollectionList } from '@/components/collection-list'
+import { CollectionRowDetail } from '@/components/collection-row-detail'
+import { CollectionSchema } from '@/components/collection-schema'
+import { CollectionTable } from '@/components/collection-table'
+import { Button } from '@/components/ui/button'
+import { useCollectionSnapshot } from '@/hooks/use-collection-snapshot'
+import { setRouteParams, useRoute } from '@/hooks/use-navigation'
+import {
+  collectionFields,
+  groupCollections,
+  isKeySecret,
+  maskSecrets,
+  parsePreferences,
+  rowContains,
+  rowId,
+  secretReferences,
+  shownColumns,
+  type CollectionPreferences,
+} from '@/lib/collection-fields'
+import { TRACKED_CHANGES } from '@/lib/collection-snapshot'
+import { buildQuery, parseConditions, parseSort, toggleSort } from '@/lib/collection-query'
 import type { InspectorClient } from '@/lib/inspector-client'
-import { Badge } from '@/components/ui/badge'
-import { Json } from '@/components/json-view'
-import { formatDuration, formatTime } from '@/lib/events'
-import { buildOwnerIndex, ownerOfCollection } from '@/lib/plugins'
-import { clickable, cn, plural } from '@/lib/utils'
+import type { RouteParams } from '@/lib/navigation'
+import { formatFullTimestamp, formatTimestamp, queueLensActive } from '@/lib/queue'
+import { readStored, writeStored } from '@/lib/storage'
+import { cn, plural } from '@/lib/utils'
 
-const PAGE = 100
-type Row = Record<string, unknown>
-type Op = 'eq' | 'neq' | 'contains' | 'lt' | 'lte' | 'gt' | 'gte' | 'is' | 'after' | 'before' | 'within'
-type Field = { name: string; type: string; label?: string }
-type Condition = { id: number; field: string; op: Op; value: string; unit?: TimeUnit }
-type SortState = { field: string; dir: 'asc' | 'desc' }
-type TimeUnit = 'm' | 'h' | 'd'
+const PREFERENCES_KEY = 'superline.cc.collections'
 
-const UNIT_MS: Record<TimeUnit, number> = { m: 60_000, h: 3_600_000, d: 86_400_000 }
-const OP_LABEL: Record<Op, string> = { eq: '=', neq: '≠', contains: 'contains', lt: '<', lte: '≤', gt: '>', gte: '≥', is: 'is', after: 'after', before: 'before', within: 'within last' }
-
-/** The operators offered for a field, by its JSON-Schema type (empty type = schema unavailable → all comparisons). */
-function opsFor(type: string): Op[] {
-  if (type === 'datetime') return ['after', 'before', 'within']
-  if (type === 'boolean') return ['is']
-  if (type === 'number' || type === 'integer') return ['eq', 'neq', 'lt', 'lte', 'gt', 'gte']
-  if (type === 'string') return ['eq', 'neq', 'contains']
-  return ['eq', 'neq', 'contains', 'lt', 'lte', 'gt', 'gte']
+function usePreferences(): [CollectionPreferences, (patch: Partial<CollectionPreferences>) => void] {
+  const [preferences, setPreferences] = React.useState(() => parsePreferences(readStored(PREFERENCES_KEY)))
+  const update = React.useCallback(
+    (patch: Partial<CollectionPreferences>) =>
+      setPreferences((previous) => {
+        const next = { ...previous, ...patch }
+        writeStored(PREFERENCES_KEY, JSON.stringify(next))
+        return next
+      }),
+    [],
+  )
+  return [preferences, update]
 }
 
-/** Coerce a text value to the scalar the filter needs — by declared type, or a numeric-looking heuristic when the schema is unknown. */
-function coerceVal(v: string, type: string, op: Op): Scalar {
-  if (op === 'is' || type === 'boolean') return v === 'true'
-  if (type === 'number' || type === 'integer') return Number(v)
-  if (op === 'contains') return v
-  if (type !== 'string' && /^-?\d+(\.\d+)?$/.test(v.trim())) return Number(v.trim())
-  return v
+interface CollectionListState {
+  /** Null until the server has answered once. */
+  collections: CollectionInfo[] | null
+  error: string | null
+  retry: () => void
 }
 
-function condToExpr(c: Condition, type: string, now: number): Expr | undefined {
-  if (c.op !== 'is' && c.value.trim() === '') return undefined // an empty value is "not set", not a filter
-  if (type === 'datetime') {
-    if (c.op === 'within') return gte(c.field, now - Number(c.value) * UNIT_MS[c.unit ?? 'h']) // last N units
-    const ms = new Date(c.value).getTime() // datetime-local → epoch ms
-    if (Number.isNaN(ms)) return undefined
-    return c.op === 'after' ? gt(c.field, ms) : lt(c.field, ms)
-  }
-  const v = coerceVal(c.value, type, c.op)
-  switch (c.op) {
-    case 'eq':
-    case 'is':
-      return eq(c.field, v)
-    case 'neq':
-      return neq(c.field, v)
-    case 'contains':
-      return ilike(c.field, `%${c.value}%`)
-    case 'lt':
-      return lt(c.field, v)
-    case 'lte':
-      return lte(c.field, v)
-    case 'gt':
-      return gt(c.field, v)
-    case 'gte':
-      return gte(c.field, v)
-    default:
-      return undefined
-  }
+function useCollectionList(client: InspectorClient | null): CollectionListState {
+  const [collections, setCollections] = React.useState<CollectionInfo[] | null>(null)
+  const [error, setError] = React.useState<string | null>(null)
+  const [attempt, setAttempt] = React.useState(0)
+  React.useEffect(() => {
+    if (!client) return
+    let live = true
+    setError(null)
+    client.listCollections().then(
+      (next) => live && setCollections(next),
+      (reason: unknown) => live && setError(reason instanceof Error ? reason.message : String(reason)),
+    )
+    return () => {
+      live = false
+    }
+  }, [client, attempt])
+  const retry = React.useCallback(() => setAttempt((previous) => previous + 1), [])
+  return { collections, error, retry }
 }
 
-/** The reserved created/updated timestamp (epoch ms) the inspector merges onto a row, or null if absent. */
-function tsOf(r: Row, key: string): number | null {
-  const v = r[key]
-  return typeof v === 'number' ? v : null
-}
-
-/** Field names + types pulled best-effort from a collection's JSON Schema (omitted when no converter is available). */
-function fieldsOf(schema: unknown): Field[] {
-  const props = (schema as { properties?: Record<string, { type?: unknown }> } | undefined)?.properties
-  if (!props || typeof props !== 'object') return []
-  return Object.entries(props).map(([name, def]) => ({ name, type: typeof def?.type === 'string' ? def.type : '' }))
-}
-
-/** One `field op value` row of the structured filter. Fields become a select when the schema is known, a text input otherwise. */
-function FilterRow({ cond, fields, schemaLess, onChange, onRemove }: { cond: Condition; fields: Field[]; schemaLess: boolean; onChange: (c: Condition) => void; onRemove: () => void }): React.JSX.Element {
-  const type = fields.find((f) => f.name === cond.field)?.type ?? ''
-  const ops = opsFor(type)
-  const inputCls = 'rounded-md border bg-transparent px-2 py-1 text-xs outline-none focus:ring-1 focus:ring-ring'
-  const listId = `flt-${cond.id}`
+function SnapshotStatus({
+  asOf,
+  loaded,
+  shown,
+  more,
+  changedCount,
+  noun,
+  loading,
+  onReload,
+}: {
+  asOf: number
+  loaded: number
+  shown: number
+  more: boolean
+  changedCount: number
+  noun: string
+  loading: boolean
+  onReload: () => void
+}): React.JSX.Element {
   return (
-    <div className="flex items-center gap-1.5">
-      {!schemaLess ? (
-        <select
-          aria-label="Filter field"
-          value={cond.field}
-          onChange={(e) => {
-            const t = fields.find((f) => f.name === e.target.value)?.type ?? ''
-            const op = opsFor(t)[0]! // reset op to one valid for the new field's type; clear value (types differ)
-            onChange({ ...cond, field: e.target.value, op, value: op === 'is' ? 'true' : '', unit: 'h' })
-          }}
-          className={cn(inputCls, 'font-mono')}
-        >
-          {fields.map((f) => (
-            <option key={f.name} value={f.name}>
-              {f.label ?? f.name}
-            </option>
-          ))}
-        </select>
-      ) : (
-        <>
-          <input
-            aria-label="Filter field"
-            value={cond.field}
-            list={listId}
-            onChange={(e) => {
-              const t = fields.find((f) => f.name === e.target.value)?.type ?? ''
-              onChange({ ...cond, field: e.target.value, op: opsFor(t)[0]! })
-            }}
-            placeholder="field"
-            className={cn(inputCls, 'w-32 font-mono')}
-          />
-          <datalist id={listId}>
-            {fields.map((f) => (
-              <option key={f.name} value={f.name} />
-            ))}
-          </datalist>
-        </>
-      )}
-      <select
-        aria-label="Filter operator"
-        value={cond.op}
-        onChange={(e) => {
-          const op = e.target.value as Op
-          onChange({ ...cond, op, value: (op === 'within') !== (cond.op === 'within') ? '' : cond.value }) // value shape changes across "within"
-        }}
-        className={inputCls}
+    <div className="ml-auto flex flex-wrap items-center gap-x-4 gap-y-1 text-xs tabular-nums text-muted-foreground">
+      <span>
+        {shown < loaded ? `${shown} of ${plural(loaded, `loaded ${noun}`)} match` : `${plural(loaded, noun)} loaded`}
+        {more ? ', more available' : null}
+      </span>
+      <span title={`Read at ${formatFullTimestamp(asOf)}. The table does not update on its own.`}>
+        As of {formatTimestamp(asOf, Date.now())}
+        {changedCount > 0 ? (
+          <span className="text-foreground">
+            {' · '}
+            {changedCount >= TRACKED_CHANGES ? `${changedCount}+ ${noun}s` : plural(changedCount, noun)} changed since
+          </span>
+        ) : null}
+      </span>
+      <button
+        type="button"
+        onClick={onReload}
+        disabled={loading}
+        className="inline-flex items-center gap-1 rounded-md border px-2 py-1 text-foreground hover:bg-accent/40"
       >
-        {ops.map((o) => (
-          <option key={o} value={o}>
-            {OP_LABEL[o]}
-          </option>
-        ))}
-      </select>
-      {type === 'boolean' || cond.op === 'is' ? (
-        <select aria-label="Filter value" value={cond.value || 'true'} onChange={(e) => onChange({ ...cond, value: e.target.value })} className={inputCls}>
-          <option value="true">true</option>
-          <option value="false">false</option>
-        </select>
-      ) : type === 'datetime' && cond.op === 'within' ? (
-        <>
-          <input type="number" min="1" value={cond.value} onChange={(e) => onChange({ ...cond, value: e.target.value })} placeholder="N" className={cn(inputCls, 'w-16')} />
-          <select aria-label="Filter time unit" value={cond.unit ?? 'h'} onChange={(e) => onChange({ ...cond, unit: e.target.value as TimeUnit })} className={inputCls}>
-            <option value="m">minutes</option>
-            <option value="h">hours</option>
-            <option value="d">days</option>
-          </select>
-        </>
-      ) : type === 'datetime' ? (
-        <input aria-label="Filter value" type="datetime-local" value={cond.value} onChange={(e) => onChange({ ...cond, value: e.target.value })} className={cn(inputCls, 'w-52')} />
-      ) : (
-        <input value={cond.value} onChange={(e) => onChange({ ...cond, value: e.target.value })} placeholder="value" className={cn(inputCls, 'w-40')} />
-      )}
-      <button type="button" onClick={onRemove} className="rounded p-1 text-muted-foreground hover:bg-accent/40 hover:text-foreground" title="Remove condition">
-        <X className="h-3.5 w-3.5" />
+        <RefreshCw className={cn('h-3 w-3', loading && 'motion-safe:animate-spin')} aria-hidden="true" />
+        Reload
       </button>
+    </div>
+  )
+}
+
+/** One collection. Keyed by its name, so nothing of one collection carries over to the next. */
+function CollectionView({
+  client,
+  info,
+  collections,
+  linkToQueues,
+  params,
+  rememberedColumns,
+  onColumns,
+}: {
+  client: InspectorClient | null
+  info: CollectionInfo
+  collections: CollectionInfo[]
+  linkToQueues: boolean
+  params: RouteParams
+  rememberedColumns: string[] | undefined
+  onColumns: (names: string[] | undefined) => void
+}): React.JSX.Element {
+  const conditions = React.useMemo(() => parseConditions(params.filter), [params.filter])
+  // the query uses what the schema declares; fields guessed from the rows would change it with every answer
+  const schemaFields = React.useMemo(() => collectionFields(info), [info])
+  const [rowFields, setRowFields] = React.useState(schemaFields)
+  const sort = parseSort(params.sort, info, rowFields)
+  const queryAt = (now: number): ReturnType<typeof buildQuery> =>
+    buildQuery(info, schemaFields, { conditions, idText: params.id ?? '', sort }, now)
+  const snapshot = useCollectionSnapshot(client, info, JSON.stringify(queryAt(0)), () => queryAt(Date.now()))
+
+  const { rows, changed } = snapshot
+  const fields = React.useMemo(() => collectionFields(info, rows), [info, rows])
+  React.useEffect(() => {
+    if (rows.length > 0) setRowFields(fields)
+  }, [rows, fields])
+  const secretFields = React.useMemo(() => secretReferences(info, collections), [info, collections])
+  const { maskedRows, ids } = React.useMemo(() => {
+    const idByRow = new Map(rows.map((row) => [maskSecrets(row, secretFields).row, rowId(row, info.key)]))
+    return { maskedRows: [...idByRow.keys()], ids: idByRow }
+  }, [rows, secretFields, info.key])
+  const findText = (params.find ?? '').trim()
+  const foundRows = React.useMemo(
+    () => (findText ? maskedRows.filter((row) => rowContains(row, findText)) : maskedRows),
+    [maskedRows, findText],
+  )
+  const columns = React.useMemo(() => shownColumns(fields, rememberedColumns), [fields, rememberedColumns])
+
+  // a key that is a secret must not end up in the address bar
+  const keySecret = isKeySecret(info)
+  const [unlistedId, setUnlistedId] = React.useState<string>()
+  const selectedId = keySecret ? unlistedId : params.row
+  const select = React.useCallback(
+    (id: string | undefined) => (keySecret ? setUnlistedId(id) : setRouteParams({ row: id }, { push: true })),
+    [keySecret],
+  )
+  const close = React.useCallback(() => select(undefined), [select])
+
+  const narrowed = params.filter !== undefined || params.id !== undefined
+  const noun = info.crdt ? 'document' : 'row'
+  const answered = snapshot.asOf !== null
+  return (
+    <div className="flex min-w-0 flex-1">
+      <div className="flex min-w-0 flex-1 flex-col gap-3 p-4">
+        <CollectionSchema info={info} fields={fields} />
+        <CollectionFilters info={info} fields={fields} filterParam={params.filter}>
+          <CollectionColumns
+            fields={fields}
+            shown={columns}
+            customized={rememberedColumns !== undefined}
+            onChange={onColumns}
+          />
+          {answered && !snapshot.outdated ? (
+            <SnapshotStatus
+              asOf={snapshot.asOf!}
+              loaded={rows.length}
+              shown={foundRows.length}
+              more={snapshot.more}
+              changedCount={changed.size}
+              noun={noun}
+              loading={snapshot.loading}
+              onReload={snapshot.reload}
+            />
+          ) : snapshot.loading ? (
+            <span role="status" className="ml-auto text-xs text-muted-foreground">
+              Loading…
+            </span>
+          ) : null}
+        </CollectionFilters>
+        {info.crdt ? (
+          <p className="text-xs text-muted-foreground">
+            The server does not report new documents, so “changed since” leaves them out.
+          </p>
+        ) : null}
+        {snapshot.error ? (
+          <CollectionError onRetry={snapshot.reload}>
+            Could not read {info.name}: {snapshot.error}
+            {answered ? '. The table still shows the rows from before.' : null}
+          </CollectionError>
+        ) : null}
+        <div className="flex min-h-0 flex-1 flex-col">
+          {foundRows.length > 0 ? (
+            <CollectionTable
+              info={info}
+              rows={foundRows}
+              ids={ids}
+              columns={columns}
+              sort={sort}
+              onSort={(field) => setRouteParams({ sort: toggleSort(sort, field, info) })}
+              today={new Date().setHours(0, 0, 0, 0)}
+              selectedId={selectedId}
+              changed={changed}
+              dimmed={snapshot.outdated}
+              onSelect={select}
+              more={snapshot.more}
+              loading={snapshot.loading}
+              onLoadMore={snapshot.loadMore}
+            />
+          ) : answered && !snapshot.outdated ? (
+            <div className="flex flex-wrap items-center gap-2 text-sm text-muted-foreground">
+              {rows.length > 0 ? (
+                <>
+                  <p>
+                    None of the {plural(rows.length, `loaded ${noun}`)} contains “{findText}”.
+                    {snapshot.more ? ' The rest is not loaded.' : null}
+                  </p>
+                  {snapshot.more ? (
+                    <Button size="xs" variant="outline" onClick={snapshot.loadMore} disabled={snapshot.loading}>
+                      Load more {noun}s
+                    </Button>
+                  ) : null}
+                </>
+              ) : narrowed ? (
+                <>
+                  <p>No {noun} matches the filters.</p>
+                  <Button size="xs" variant="outline" onClick={() => setRouteParams({ filter: undefined, id: undefined })}>
+                    Clear filters
+                  </Button>
+                </>
+              ) : (
+                <p>{info.name} is empty.</p>
+              )}
+            </div>
+          ) : null}
+        </div>
+      </div>
+      {selectedId !== undefined ? (
+        <CollectionRowDetail
+          client={client}
+          info={info}
+          id={selectedId}
+          fields={fields}
+          secretFields={secretFields}
+          tableIsOlder={changed.has(selectedId) && [...ids.values()].includes(selectedId)}
+          linkToQueues={linkToQueues}
+          onClose={close}
+        />
+      ) : null}
     </div>
   )
 }
@@ -174,307 +286,67 @@ export function CollectionsExplorer({
   client: InspectorClient | null
   contract: InspectedContract | null
 }): React.JSX.Element {
-  const owners = React.useMemo(() => buildOwnerIndex(contract?.plugins), [contract?.plugins])
-  const [collections, setCollections] = React.useState<CollectionInfo[]>([])
-  const [name, setName] = React.useState<string | null>(null)
-  const [rows, setRows] = React.useState<Row[]>([])
-  const [more, setMore] = React.useState(false)
-  const [loading, setLoading] = React.useState(false)
-  const [text, setText] = React.useState('') // client-side quick substring over loaded rows
-  const [conditions, setConditions] = React.useState<Condition[]>([]) // structured server-side filter (row collections)
-  const [idFilter, setIdFilter] = React.useState('') // server-side id-substring filter (CRDT collections)
-  const [sort, setSort] = React.useState<SortState>({ field: 'id', dir: 'asc' })
-  const [selected, setSelected] = React.useState<Row | null>(null)
-  const [error, setError] = React.useState<string | null>(null)
-
-  const rowsRef = React.useRef<Row[]>([])
-  React.useEffect(() => {
-    rowsRef.current = rows
-  })
-  const condId = React.useRef(0)
-  const selectedCollection = collections.find((c) => c.name === name) ?? null
-  const isCrdt = selectedCollection?.crdt ?? false
-  const schemaFields = React.useMemo(() => fieldsOf(selectedCollection?.schema), [selectedCollection])
-  // Filterable fields = schema fields + the inspector-only created/updated timestamps (datetime).
-  const filterFields = React.useMemo<Field[]>(
-    () => [...schemaFields, { name: ROW_CREATED_AT, type: 'datetime', label: 'created' }, { name: ROW_UPDATED_AT, type: 'datetime', label: 'updated' }],
-    [schemaFields],
-  )
+  const { params } = useRoute()
+  const { collections, error, retry } = useCollectionList(client)
+  const [preferences, updatePreferences] = usePreferences()
+  const selectedName = params.collection
+  const info = collections?.find((collection) => collection.name === selectedName)
 
   React.useEffect(() => {
-    if (!client) return
-    client
-      .listCollections()
-      .then((c) => {
-        setCollections(c)
-        setError(null)
-      })
-      .catch((e: unknown) => setError(e instanceof Error ? e.message : String(e)))
-  }, [client])
+    if (!collections || selectedName) return
+    const remembered = collections.find((collection) => collection.name === preferences.last)
+    const first = remembered ?? groupCollections(collections, contract)[0]?.collections[0]
+    if (first) setRouteParams({ collection: first.name })
+  }, [collections, selectedName, preferences.last, contract])
 
-  // Build the server-side filter IR from the current UI: id-substring for CRDT, ANDed field conditions for rows.
-  const buildFilter = React.useCallback((): Expr | undefined => {
-    if (isCrdt) return idFilter.trim() ? ilike('id', `%${idFilter}%`) : undefined
-    const now = Date.now() // anchors "within last N" at query-build time
-    const exprs = conditions.map((c) => condToExpr(c, filterFields.find((f) => f.name === c.field)?.type ?? '', now)).filter((e): e is Expr => e !== undefined)
-    return andFilters(...exprs)
-  }, [isCrdt, idFilter, conditions, filterFields])
-
-  const load = React.useCallback(
-    (reset: boolean) => {
-      if (!client || !name) return
-      setLoading(true)
-      client
-        .queryCollection(name, { filter: buildFilter(), orderBy: [{ field: sort.field, dir: sort.dir }], limit: PAGE, offset: reset ? 0 : rowsRef.current.length })
-        .then((page) => {
-          const next = page as Row[]
-          setRows(reset ? next : [...rowsRef.current, ...next])
-          setMore(next.length === PAGE)
-          setError(null)
-        })
-        // a debugging tool must not hide its own failures — a swallowed query reads as "the collection is empty"
-        .catch((e: unknown) => setError(e instanceof Error ? e.message : String(e)))
-        .finally(() => setLoading(false))
-    },
-    [client, name, buildFilter, sort],
-  )
-
-  // Reload on collection / filter / sort change, debounced so typing a filter value doesn't fire a query per keystroke.
-  // Mark the query pending up front so the definitive "No rows." verdict can't flash during the debounce/in-flight gap.
+  const openName = info?.name
   React.useEffect(() => {
-    if (client && name) setLoading(true)
-    const t = setTimeout(() => load(true), 200)
-    return () => clearTimeout(t)
-  }, [load, client, name])
-
-  const pick = (n: string): void => {
-    const col = collections.find((c) => c.name === n)
-    setName(n)
-    setRows([])
-    setText('')
-    setConditions([])
-    setIdFilter('')
-    setSelected(null)
-    setSort({ field: col?.key ?? 'id', dir: 'asc' })
-  }
-
-  const addCondition = (): void => {
-    const f = schemaFields[0] // default to the first schema field (created/updated are opt-in via the dropdown)
-    const op = opsFor(f?.type ?? '')[0]!
-    const id = ++condId.current
-    setConditions((cs) => [...cs, { id, field: f?.name ?? '', op, value: op === 'is' ? 'true' : '', unit: 'h' }])
-  }
-  const setCondition = (c: Condition): void => setConditions((cs) => cs.map((x) => (x.id === c.id ? c : x)))
-  const removeCondition = (id: number): void => setConditions((cs) => cs.filter((x) => x.id !== id))
-  const toggleSort = (field: string): void => setSort((s) => (s.field === field ? { field, dir: s.dir === 'asc' ? 'desc' : 'asc' } : { field, dir: 'asc' }))
-
-  const key = selectedCollection?.key ?? 'id'
-  const idOf = (r: Row): string => String(r[key] ?? '')
-  const shown = text ? rows.filter((r) => JSON.stringify(r).toLowerCase().includes(text.toLowerCase())) : rows
-
-  const sortArrow = (field: string): React.JSX.Element | null =>
-    sort.field !== field ? null : sort.dir === 'asc' ? <ArrowUp className="h-3 w-3" /> : <ArrowDown className="h-3 w-3" />
-  const SortTh = ({ field, label }: { field: string; label: string }): React.JSX.Element => (
-    <th className="px-3 py-2 font-medium">
-      <button type="button" onClick={() => toggleSort(field)} className="inline-flex items-center gap-1 uppercase tracking-wide hover:text-foreground">
-        {label}
-        {sortArrow(field)}
-      </button>
-    </th>
-  )
+    if (openName) updatePreferences({ last: openName })
+  }, [openName, updatePreferences])
 
   return (
-    <div className="flex h-full gap-3">
-      <div className="flex w-56 shrink-0 flex-col rounded-md border bg-card/40">
-        <div className="border-b px-3 py-2 text-xs font-semibold text-muted-foreground">Collections</div>
-        <div className="flex flex-col gap-0.5 overflow-auto p-1">
-          {collections.map((c) => (
-            <button type="button"
-              key={c.name}
-              onClick={() => pick(c.name)}
-              className={cn(
-                'flex items-center gap-2 rounded px-2 py-1.5 text-left text-sm transition-colors',
-                c.name === name ? 'bg-accent text-accent-foreground' : 'hover:bg-accent/50',
-              )}
-            >
-              <span className="truncate">{c.name}</span>
-              <span className="ml-auto flex shrink-0 items-center gap-1">
-                {/* which plugin declared this collection (ADR-0016); host-declared ones are unmarked */}
-                {ownerOfCollection(owners, c.name) ? (
-                  <span className="font-mono text-[10px] text-muted-foreground">
-                    {ownerOfCollection(owners, c.name)}
-                  </span>
-                ) : null}
-                {c.crdt ? (
-                  <Badge variant="muted">crdt</Badge>
-                ) : Object.keys(c.references).length > 0 ? (
-                  <Badge variant="muted">{Object.keys(c.references).length} fk</Badge>
-                ) : null}
-              </span>
-            </button>
-          ))}
-          {collections.length === 0 && (
-            <p className="p-3 text-sm text-muted-foreground">
-              No collections declared — add a <span className="font-mono text-foreground">collections</span> map to your contract.
+    // the page brings its own padding, so that the list and the row panel reach the edges
+    <div className="-m-4 flex h-[calc(100%+2rem)]">
+      {/* with little room, an open row leaves the list out so that the table stays readable */}
+      <div className={cn('flex w-56 shrink-0 flex-col border-r', params.row && 'max-[1280px]:hidden')}>
+        {error ? (
+          <div className="p-1.5">
+            <CollectionError onRetry={retry}>Could not list the collections: {error}</CollectionError>
+          </div>
+        ) : null}
+        {collections === null ? (
+          error ? null : (
+            <p role="status" className="p-3 text-sm text-muted-foreground">
+              Loading collections…
             </p>
-          )}
-        </div>
-      </div>
-
-      <div className="flex min-w-0 flex-1 flex-col gap-3 overflow-hidden">
-        {selectedCollection == null ? (
-          <p className="p-3 text-sm text-muted-foreground">Select a collection.</p>
+          )
+        ) : collections.length === 0 ? (
+          <p className="p-3 text-sm text-muted-foreground">
+            No collections declared. Add a <code className="text-foreground">collections</code> map to your contract.
+          </p>
         ) : (
-          <>
-            {/* Schema panel: fields + primary key + the advisory foreign-key edges */}
-            <div className="shrink-0 rounded-md border bg-card/40 p-3">
-              <div className="mb-2 flex flex-wrap items-center gap-1.5">
-                {schemaFields.length === 0 ? (
-                  <span className="text-xs text-muted-foreground">
-                    key <span className="font-mono text-foreground">{selectedCollection.key}</span> · schema unavailable
-                  </span>
-                ) : (
-                  schemaFields.map((f) => (
-                    <span
-                      key={f.name}
-                      className={cn(
-                        'inline-flex items-center gap-1 rounded border px-1.5 py-0.5 font-mono text-[11px]',
-                        f.name === selectedCollection.key && 'border-primary/40 bg-primary/10 text-primary',
-                      )}
-                    >
-                      {f.name === selectedCollection.key ? <KeyRound className="h-3 w-3" /> : null}
-                      {f.name}
-                      {f.type ? <span className="text-muted-foreground">:{f.type}</span> : null}
-                    </span>
-                  ))
-                )}
-              </div>
-              {Object.entries(selectedCollection.references).map(([field, refCollection]) => (
-                <div key={field} className="flex items-center gap-1 text-[11px] text-muted-foreground">
-                  <span className="font-mono text-foreground">{field}</span>
-                  <ArrowRight className="h-3 w-3" />
-                  <button type="button" onClick={() => pick(refCollection)} className="font-mono text-primary underline-offset-2 hover:underline">
-                    {refCollection}
-                  </button>
-                </div>
-              ))}
-            </div>
-
-            {/* Structured, server-side filter: ANDed field conditions for rows; id-substring for CRDT docs */}
-            <div className="flex flex-col gap-1.5">
-              {isCrdt ? (
-                <input
-                  value={idFilter}
-                  onChange={(e) => setIdFilter(e.target.value)}
-                  placeholder="id contains…"
-                  className="w-64 rounded-md border bg-transparent px-2 py-1 text-xs font-mono outline-none focus:ring-1 focus:ring-ring"
-                />
-              ) : (
-                conditions.map((c) => (
-                  <FilterRow key={c.id} cond={c} fields={filterFields} schemaLess={schemaFields.length === 0} onChange={setCondition} onRemove={() => removeCondition(c.id)} />
-                ))
-              )}
-              <div className="flex flex-wrap items-center gap-1.5">
-                {!isCrdt ? (
-                  <button type="button" onClick={addCondition} className="inline-flex items-center gap-1 rounded-md border px-2 py-1 text-xs text-muted-foreground hover:bg-accent/40">
-                    <Plus className="h-3 w-3" />
-                    Add filter
-                  </button>
-                ) : null}
-                <input
-                  value={text}
-                  onChange={(e) => setText(e.target.value)}
-                  placeholder="Quick find (loaded rows)…"
-                  className="w-48 rounded-md border bg-transparent px-2 py-1 text-xs outline-none focus:ring-1 focus:ring-ring"
-                />
-                <button type="button" onClick={() => load(true)} className="inline-flex items-center gap-1 rounded-md border px-2 py-1 text-xs text-muted-foreground hover:bg-accent/40">
-                  <RefreshCw className={cn('h-3 w-3', loading && 'animate-spin')} />
-                  Refresh
-                </button>
-                <span className="text-xs text-muted-foreground">{plural(shown.length, 'row')}</span>
-              </div>
-            </div>
-
-            {error ? (
-              <div className="flex shrink-0 items-center gap-2 rounded-md border border-destructive/30 bg-destructive/10 px-3 py-1.5 text-xs text-destructive">
-                <TriangleAlert className="h-3.5 w-3.5 shrink-0" />
-                <span className="min-w-0 flex-1 truncate">Query failed — {error}</span>
-                <button
-                  type="button"
-                  onClick={() => load(true)}
-                  className="shrink-0 rounded px-1.5 py-0.5 font-medium hover:bg-destructive/20 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-destructive"
-                >
-                  Retry
-                </button>
-              </div>
-            ) : null}
-
-            <div className="min-h-0 flex-1 overflow-auto rounded-md border">
-              <table className="w-full border-collapse text-sm">
-                <thead>
-                  <tr className="border-b bg-card/50 text-left text-[11px] uppercase tracking-wide text-muted-foreground">
-                    <SortTh field={key} label={key} />
-                    <SortTh field={ROW_CREATED_AT} label="created" />
-                    <SortTh field={ROW_UPDATED_AT} label="updated" />
-                    <th className="px-3 py-2 font-medium">row</th>
-                  </tr>
-                </thead>
-                <tbody>
-                  {shown.map((r) => (
-                    <tr
-                      key={idOf(r)}
-                      {...clickable(() => setSelected(r))}
-                      className={cn('cursor-pointer border-b last:border-0 hover:bg-accent/40', selected != null && idOf(selected) === idOf(r) && 'bg-accent/60')}
-                    >
-                      <td className="px-3 py-1.5 font-mono text-xs">
-                        <span className="block max-w-[16rem] truncate">{idOf(r)}</span>
-                      </td>
-                      <td className="whitespace-nowrap px-3 py-1.5 text-xs text-muted-foreground" title={tsOf(r, ROW_CREATED_AT) != null ? formatTime(tsOf(r, ROW_CREATED_AT)!) : undefined}>
-                        {tsOf(r, ROW_CREATED_AT) != null ? `${formatDuration(tsOf(r, ROW_CREATED_AT)!)} ago` : '—'}
-                      </td>
-                      <td className="whitespace-nowrap px-3 py-1.5 text-xs text-muted-foreground" title={tsOf(r, ROW_UPDATED_AT) != null ? formatTime(tsOf(r, ROW_UPDATED_AT)!) : undefined}>
-                        {tsOf(r, ROW_UPDATED_AT) != null ? `${formatDuration(tsOf(r, ROW_UPDATED_AT)!)} ago` : '—'}
-                      </td>
-                      <td className="px-3 py-1.5 text-xs text-muted-foreground">
-                        <span className="block max-w-152 truncate font-mono">{JSON.stringify(r)}</span>
-                      </td>
-                    </tr>
-                  ))}
-                  {shown.length === 0 ? (
-                    <tr>
-                      <td colSpan={4} className="px-3 py-3 text-sm text-muted-foreground">
-                        {loading
-                          ? 'Loading…'
-                          : text || conditions.length > 0 || idFilter
-                            ? 'No rows match the filter.'
-                            : 'No rows.'}
-                      </td>
-                    </tr>
-                  ) : null}
-                </tbody>
-              </table>
-              {more ? (
-                <button type="button"
-                  onClick={() => load(false)}
-                  disabled={loading}
-                  className="w-full border-t px-3 py-1.5 text-center text-xs text-muted-foreground hover:bg-accent/40 disabled:opacity-50"
-                >
-                  {loading ? 'Loading…' : 'Load more'}
-                </button>
-              ) : null}
-            </div>
-
-            {selected != null ? (
-              <div className="max-h-[42%] shrink-0 overflow-auto rounded-md border bg-card/40 p-3">
-                <h3 className="mb-1 text-xs font-semibold text-muted-foreground">
-                  Row <span className="font-mono font-normal">· {idOf(selected)}</span>
-                </h3>
-                <Json data={selected} />
-              </div>
-            ) : null}
-          </>
+          <CollectionList collections={collections} contract={contract} selectedName={selectedName} />
         )}
       </div>
+      {info && collections ? (
+        <CollectionView
+          key={info.name}
+          client={client}
+          info={info}
+          collections={collections}
+          linkToQueues={queueLensActive(contract)}
+          params={params}
+          rememberedColumns={preferences.columns[info.name]}
+          onColumns={(names) => {
+            const { [info.name]: _previous, ...others } = preferences.columns
+            updatePreferences({ columns: names ? { ...others, [info.name]: names } : others })
+          }}
+        />
+      ) : collections && collections.length > 0 && selectedName ? (
+        <p className="p-4 text-sm">
+          This server has no collection named <code>{selectedName}</code>.
+        </p>
+      ) : null}
     </div>
   )
 }

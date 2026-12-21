@@ -2,6 +2,8 @@ import { describe, expect, it } from 'vitest'
 import type { QueueJob } from '@super-line/plugin-queue'
 import {
   emptyJobFilters,
+  jobFiltersFromParams,
+  jobFilterParams,
   formatTimestamp,
   inputPreview,
   jobDurationMs,
@@ -12,6 +14,7 @@ import {
   slotUsage,
   summarizeJobs,
 } from '../src/lib/queue.js'
+import { mergeParams } from '../src/lib/navigation.js'
 
 const MINUTE = 60_000
 const NOW = new Date(2026, 5, 15, 12, 0, 0).getTime()
@@ -109,6 +112,32 @@ describe('matchesJobFilters', () => {
     expect(jobFiltersActive(emptyJobFilters())).toBe(false)
     expect(jobFiltersActive({ ...emptyJobFilters(), queues: new Set(['report']) })).toBe(true)
     expect(jobFiltersActive({ ...emptyJobFilters(), windowMs: MINUTE })).toBe(true)
+  })
+})
+
+describe('job filters in the URL', () => {
+  it('come back as they were written', () => {
+    const filters = {
+      text: 'weekly report',
+      queues: new Set(['report', 'a,b']),
+      states: new Set(['failed', 'retrying'] as const),
+      windowMs: 60 * MINUTE,
+    }
+    const params = mergeParams({}, jobFilterParams(filters))
+    expect(params.window).toBe('1h')
+    expect(jobFiltersFromParams(params)).toEqual(filters)
+  })
+
+  it('leave nothing behind when no filter is set', () => {
+    expect(mergeParams({}, jobFilterParams(emptyJobFilters()))).toEqual({})
+    expect(jobFiltersFromParams({})).toEqual(emptyJobFilters())
+  })
+
+  it('ignore a status or a time window that does not exist', () => {
+    expect(jobFiltersFromParams({ states: 'failed,exploded,toString', window: '3w' })).toEqual({
+      ...emptyJobFilters(),
+      states: new Set(['failed']),
+    })
   })
 })
 

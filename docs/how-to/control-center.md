@@ -67,7 +67,7 @@ The username defaults to `admin`; override it with `SUPER_LINE_INSPECTOR_USER`. 
 plugins: [inspector({ auth: { username: 'admin', password: process.env.CC_PASSWORD! } })]
 ```
 
-Enter the two values under **Settings** in the Control Center. They're stored in your browser separately from the URL — so the URL stays safe to display, copy, and share as a `?url=` link — and travel as handshake parameters on each dial. Rejected credentials show as a distinct **unauthorized** state rather than a generic disconnect, and auto-retry stops (replaying a wrong password only earns another refusal).
+Enter the two values under **Settings** in the Control Center. They're kept separate from the URL — so the URL stays safe to display, copy, and share as a `?url=` link — and travel as handshake parameters on each dial. By default they're forgotten when you reload the page. **Remember password** saves them in your browser, unencrypted, and only that endpoint ever receives them. Rejected credentials show as a distinct **unauthorized** state rather than a generic disconnect, and auto-retry stops (replaying a wrong password only earns another refusal).
 
 Every node needs the credential configured, since the Control Center attaches to one node at a time.
 
@@ -145,7 +145,7 @@ CRDT deltas are opaque on the wire, so a `crdt.write` / `crdt.open` row expands 
 
 ### Settings
 
-Point the Control Center at a different node. The inspector-connection URL is saved to your browser and reused next time; the status dot shows the live socket state.
+Point the Control Center at a different node. The inspector-connection URL is saved to your browser and reused next time; the status dot shows the live socket state. **Recent endpoints** lists the last five that answered, so you can switch between nodes in one click. A URL with a query string is left out of that list, because it can carry a token.
 
 **Appearance** sets the theme: Dark (the default), Light, or System, which follows your operating system. The choice is saved to your browser.
 

@@ -110,27 +110,13 @@ const MARK_PAIRS: [front: string, back: string][] = [
   ...[1, 2, 3, 4, 5].map((step): [string, string] => [`heat-${step}`, 'secondary']),
 ]
 
-/** Dark predates this check and keeps its values. These pairs miss the bar; they may improve, not get worse. */
-const DARK_DEBT: Record<string, number> = {
-  'destructive on surface': 4.48,
-  'destructive-foreground on destructive': 3.8,
-  'destructive-foreground on destructive/90': 4.4,
-  'destructive on accent/60': 3.83,
-  'destructive on destructive/10': 4.12,
-  'destructive on destructive/15': 3.91,
-  'destructive on destructive/20': 3.68,
-  'input on surface': 1.32,
-}
-
 describe.each<Theme>(['light', 'dark'])('%s theme contrast', (theme) => {
-  const minimum = (pair: string, bar: number): number => (theme === 'dark' ? DARK_DEBT[pair] : undefined) ?? bar
-
   it.each(TEXT_PAIRS)('text %s on %s', (front, back) => {
-    expect(lowestContrast(theme, front, back)).toBeGreaterThanOrEqual(minimum(`${front} on ${back}`, 4.5))
+    expect(lowestContrast(theme, front, back)).toBeGreaterThanOrEqual(4.5)
   })
 
   it.each(MARK_PAIRS)('mark %s on %s', (front, back) => {
-    expect(lowestContrast(theme, front, back)).toBeGreaterThanOrEqual(minimum(`${front} on ${back}`, 3))
+    expect(lowestContrast(theme, front, back)).toBeGreaterThanOrEqual(3)
   })
 })
 

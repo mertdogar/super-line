@@ -5,13 +5,15 @@ import { formatFullTimestamp, formatTimestamp, jobDurationMs, jobState, shortJob
 import { DetailPanel } from '@/components/detail-panel'
 import { JobStateLabel } from '@/components/job-state'
 import { Json } from '@/components/json-view'
+import { RouteLink } from '@/components/route-link'
 import { Button } from '@/components/ui/button'
+import { routeTo } from '@/lib/navigation'
 import { cn } from '@/lib/utils'
 
 function Section({ title, children }: { title: string; children: React.ReactNode }): React.JSX.Element {
   return (
     <div className="mt-4">
-      <div className="mb-1 text-[11px] font-semibold uppercase tracking-wide text-muted-foreground">{title}</div>
+      <div className="mb-1 text-xs font-semibold uppercase tracking-wide text-muted-foreground">{title}</div>
       {children}
     </div>
   )
@@ -35,6 +37,31 @@ function Timestamp({ at, now }: { at: number; now: number }): React.JSX.Element 
   )
 }
 
+/** The panel for a job id, with or without the job: a link can outlive the job it points to. */
+export function JobPanel({
+  id,
+  onClose,
+  children,
+}: {
+  id: string
+  onClose: () => void
+  children: React.ReactNode
+}): React.JSX.Element {
+  return (
+    <DetailPanel label={`Job ${shortJobId(id)}`} onClose={onClose}>
+      <div className="flex items-center justify-between gap-2">
+        <h2 className="min-w-0 truncate text-sm font-semibold" title={id}>
+          Job {shortJobId(id)}
+        </h2>
+        <Button size="sm" variant="ghost" onClick={onClose}>
+          close
+        </Button>
+      </div>
+      {children}
+    </DetailPanel>
+  )
+}
+
 export function JobDetail({
   job,
   now,
@@ -46,13 +73,7 @@ export function JobDetail({
 }): React.JSX.Element {
   const duration = jobDurationMs(job, now)
   return (
-    <DetailPanel label={`Job ${shortJobId(job.id)}`} onClose={onClose}>
-      <div className="flex items-center justify-between gap-2">
-        <h3 className="min-w-0 truncate text-sm font-semibold">Job {shortJobId(job.id)}</h3>
-        <Button size="sm" variant="ghost" onClick={onClose}>
-          close
-        </Button>
-      </div>
+    <JobPanel id={job.id} onClose={onClose}>
       <JobStateLabel state={jobState(job)} />
 
       <dl className="mt-3 grid grid-cols-[auto_minmax(0,1fr)] gap-x-4 gap-y-1 text-xs tabular-nums">
@@ -97,7 +118,9 @@ export function JobDetail({
         ) : null}
         {job.retryOf ? (
           <Fact name="retry of">
-            <span className="break-all font-mono">{job.retryOf}</span>
+            <RouteLink to={routeTo.queueJob(job.retryOf)} className="break-all font-mono">
+              {job.retryOf}
+            </RouteLink>
           </Fact>
         ) : null}
         {job.cancelRequestedAt ? (
@@ -138,6 +161,6 @@ export function JobDetail({
           <Json data={job.result} className="max-h-96" />
         </Section>
       ) : null}
-    </DetailPanel>
+    </JobPanel>
   )
 }

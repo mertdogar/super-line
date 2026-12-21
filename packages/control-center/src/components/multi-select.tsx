@@ -186,7 +186,7 @@ function AsyncOptions<T extends string>({
         onChange={(e) => setQuery(e.target.value)}
         placeholder="Search users…"
         aria-label="Search users"
-        className="mb-1 w-full rounded border bg-transparent px-2 py-1 text-xs outline-none focus:ring-1 focus:ring-ring"
+        className="mb-1 w-full rounded border bg-transparent px-2 py-1 text-xs"
       />
       <div className="max-h-64 overflow-auto">
         {pinned.map((v) => (

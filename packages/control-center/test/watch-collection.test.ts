@@ -66,10 +66,10 @@ function watch(client: InspectorClient) {
 }
 
 describe('watchCollection', () => {
-  it('tells loading apart from an empty collection, then follows changes', async () => {
+  it('reports nothing until the first answer, then follows changes', async () => {
     const { client, rowSets } = fakeClient()
     const { latest } = watch(client)
-    expect(latest()).toEqual({ rows: [], loading: true, error: null })
+    expect(latest()).toBeUndefined()
     rowSets[0]!.resolve([])
     await flush()
     expect(latest()).toEqual({ rows: [], loading: false, error: null })
@@ -86,15 +86,16 @@ describe('watchCollection', () => {
     expect(rowSets[0]!.closed).toBe(true)
   })
 
-  it('drops the rows on a disconnect, resubscribes on reopen, and shows no stale rows when that fails', async () => {
+  it('keeps the rows through a disconnect, resubscribes on reopen, and shows no stale rows when that fails', async () => {
     const { client, rowSets, setStatus } = fakeClient()
     const { latest } = watch(client)
     rowSets[0]!.resolve([{ id: 'a' }])
     await flush()
     setStatus('closed')
-    expect(latest()).toEqual({ rows: [], loading: true, error: null })
+    expect(latest()).toEqual({ rows: [{ id: 'a' }], loading: false, error: null })
     expect(rowSets[0]!.closed).toBe(true)
     setStatus('open')
+    expect(latest()).toEqual({ rows: [{ id: 'a' }], loading: false, error: null })
     rowSets[1]!.reject(new Error('INTERNAL'))
     await flush()
     expect(latest()).toEqual({ rows: [], loading: false, error: 'INTERNAL' })
@@ -106,7 +107,7 @@ describe('watchCollection', () => {
     rowSets[0]!.reject(new Error('Inspector disconnected'))
     setStatus('closed')
     await flush()
-    expect(latest()).toEqual({ rows: [], loading: true, error: null })
+    expect(latest()).toBeUndefined()
   })
 
   it('waits for the connection before querying, and stays silent after stop', async () => {
@@ -118,7 +119,7 @@ describe('watchCollection', () => {
     stop()
     rowSets[0]!.resolve([{ id: 'a' }])
     await flush()
-    expect(latest()).toEqual({ rows: [], loading: true, error: null })
+    expect(latest()).toBeUndefined()
     expect(rowSets[0]!.closed).toBe(true)
   })
 })

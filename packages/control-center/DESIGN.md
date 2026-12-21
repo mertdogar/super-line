@@ -11,7 +11,7 @@ colors:
   hairline: "oklch(0.3 0.015 260)"
   foreground: "oklch(0.96 0 0)"
   muted-foreground: "oklch(0.7 0.02 260)"
-  alarm-red: "oklch(0.62 0.21 25)"
+  alarm-red: "oklch(0.69 0.18 25)"
   light-signal-cyan: "oklch(0.48 0.083 210)"
   light-signal-ink: "oklch(0.99 0.004 210)"
   light-slate-field: "oklch(0.965 0.004 260)"
@@ -77,7 +77,7 @@ components:
     height: "36px"
   button-destructive:
     backgroundColor: "{colors.alarm-red}"
-    textColor: "{colors.foreground}"
+    textColor: "oklch(0.18 0.02 25)"
     rounded: "{rounded.md}"
     padding: "8px 16px"
     height: "36px"
@@ -145,7 +145,7 @@ A cool-slate instrument field lit by a single cyan trace, with one red reserved 
 - **Muted Foreground** (`oklch(0.7 0.02 260)`): Secondary text, meta, idle nav labels, timestamps. Still clears 4.5:1 on abyss and panel — do not push it lighter for "elegance."
 
 ### Tertiary
-- **Alarm Red** (`oklch(0.62 0.21 25)`): Destructive actions and error/disconnect state only. The single non-cyan saturated color; it means something is wrong.
+- **Alarm Red** (`oklch(0.69 0.18 25)`): Destructive actions and error/disconnect state only. The single non-cyan saturated color; it means something is wrong.
 
 ### Light theme
 Same roles, its own values: not the dark ramp inverted. The page is a pale slate, panels are near-white above it, and controls step *down* into darker slate.
@@ -157,14 +157,14 @@ Same roles, its own values: not the dark ramp inverted. The page is a pale slate
 | Raised | `--secondary`, `--muted` | `oklch(0.925 0.008 260)` | `oklch(0.27 0.015 260)` |
 | Active | `--accent` | `oklch(0.9 0.014 260)` | `oklch(0.3 0.02 260)` |
 | Hairline | `--border` | `oklch(0.87 0.01 260)` | `oklch(0.3 0.015 260)` |
-| Field border | `--input` | `oklch(0.61 0.02 260)` | same as hairline |
+| Field border | `--input` | `oklch(0.61 0.02 260)` | `oklch(0.5 0.02 260)` |
 | Foreground | `--foreground` | `oklch(0.24 0.02 260)` | `oklch(0.96 0 0)` |
 | Muted foreground | `--muted-foreground` | `oklch(0.47 0.022 260)` | `oklch(0.7 0.02 260)` |
 | Signal | `--primary`, `--ring` | `oklch(0.48 0.083 210)` | `oklch(0.78 0.13 200)` |
 | Signal ink | `--primary-foreground` | `oklch(0.99 0.004 210)` | `oklch(0.18 0.02 240)` |
-| Alarm | `--destructive` | `oklch(0.48 0.185 27)` | `oklch(0.62 0.21 25)` |
+| Alarm | `--destructive` | `oklch(0.48 0.185 27)` | `oklch(0.69 0.18 25)` |
 
-The bright cyan and red are too pale to read on white, so light has a deeper one of each. Inputs get a border darker than the hairline, because the border is all that marks them as a field.
+The bright cyan and red are too pale to read on white, so light has a deeper one of each. In both themes an input's border is stronger than the hairline, because the border is all that marks it as a field.
 
 ### Data colors
 These encode data, never emphasis, and each sits beside a label or a number:
@@ -174,7 +174,7 @@ These encode data, never emphasis, and each sits beside a label or a number:
 - **Graph** (`--graph-grid`, `--graph-attribution`, `--graph-node-hover`): the topology canvas.
 
 ### How themes work
-Every token in `src/index.css` is written `light-dark(<light>, <dark>)`, and `data-theme` on `<html>` sets `color-scheme`, which picks the side. Native controls and scrollbars follow it, and System follows the OS with no script. An inline script in `index.html` applies the saved choice before the first paint. `test/theme-tokens.test.ts` checks both sides: 4.5:1 for text, 3:1 for dots, field borders and focus rings. The dark pairs that miss are listed there with their current ratios; do not add to that list.
+Every token in `src/index.css` is written `light-dark(<light>, <dark>)`, and `data-theme` on `<html>` sets `color-scheme`, which picks the side. Native controls and scrollbars follow it, and System follows the OS with no script. An inline script in `index.html` applies the saved choice before the first paint. `test/theme-tokens.test.ts` checks both sides: 4.5:1 for text, 3:1 for dots, field borders and focus rings.
 
 ### Named Rules
 **The Token Rule.** Components name a token, never a hex value or a Tailwind palette class. A new color needs both sides and a contrast pair in the test.
@@ -219,8 +219,8 @@ The system is **flat by default with tonal layering**. There is exactly one real
 - **Secondary:** Slate-raised background, foreground text; hover `secondary/80`.
 - **Outline:** Transparent on a hairline border; hover fills to slate-active with foreground text.
 - **Ghost:** No chrome at rest; hover fills to slate-active. Default for dense toolbars.
-- **Destructive:** Alarm-red background; hover `destructive/90`. Reserved for irreversible actions.
-- **Focus:** `focus-visible:ring-2 ring-ring` (cyan). Every control shows a visible cyan focus ring — keyboard use is first-class.
+- **Destructive:** Alarm-red background with dark ink in dark and white in light; hover `destructive/90`. Reserved for irreversible actions.
+- **Focus:** One global cyan outline in `src/index.css`. Components add no ring classes of their own — keyboard use is first-class.
 
 ### Chips / Badges
 - **Style:** `rounded-md`, `px-2 py-0.5`, 12px medium. Border-transparent by default.
@@ -236,8 +236,8 @@ The system is **flat by default with tonal layering**. There is exactly one real
 - **Internal Padding:** Header `px-4 py-3`; content `p-4`.
 
 ### Inputs / Fields
-- **Style:** `--input` stroke (the hairline in dark, a darker slate in light) on transparent/panel background, `rounded-md`.
-- **Focus:** Cyan ring (`ring-ring`), matching buttons — the accent confirms focus everywhere.
+- **Style:** `--input` stroke, stronger than the hairline, on transparent/panel background, `rounded-md`.
+- **Focus:** The same global cyan outline as every control.
 - **Disabled:** `opacity-50`, pointer-events off.
 
 ### Navigation

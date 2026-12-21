@@ -1,17 +1,19 @@
 import * as React from 'react'
 import { X } from 'lucide-react'
-import type { CollectionQuery } from '@super-line/core'
+import { eq, type CollectionQuery } from '@super-line/core'
 import type { QueueJob, QueueSlot } from '@super-line/plugin-queue'
 import type { InspectorClient } from '@/lib/inspector-client'
 import { useInspectorCollection } from '@/hooks/use-inspector-collection'
+import { setRouteParams, useRoute, useTextParam } from '@/hooks/use-navigation'
 import { formatSpan } from '@/lib/events'
 import {
-  emptyJobFilters,
   formatFullTimestamp,
   formatTimestamp,
   inputPreview,
   jobDurationMs,
+  jobFilterParams,
   jobFiltersActive,
+  jobFiltersFromParams,
   jobState,
   JOB_STATE_LABELS,
   JOB_TIME_WINDOWS,
@@ -24,11 +26,13 @@ import {
   type JobFilters,
   type JobState,
 } from '@/lib/queue'
-import { JobDetail } from '@/components/job-detail'
+import { JobDetail, JobPanel } from '@/components/job-detail'
 import { JobStateLabel } from '@/components/job-state'
 import { MultiSelect, type MultiSelectGroup } from '@/components/multi-select'
 import { QueueError } from '@/components/queue-error'
 import { QueueSchedules } from '@/components/queue-schedules'
+import { Button } from '@/components/ui/button'
+import { ColumnHeader, RowButton, rowClick, Table, TableHeader } from '@/components/ui/table'
 import { cn, plural } from '@/lib/utils'
 
 /** Newest-N window the page holds live. Retention keeps completed jobs for a day and failures for a week, so
@@ -45,6 +49,9 @@ const STATE_GROUPS: MultiSelectGroup<JobState>[] = [
     })),
   },
 ]
+
+const openJob = (id: string): void => setRouteParams({ job: id }, { push: true })
+const closeJob = (): void => setRouteParams({ job: undefined }, { push: true })
 
 function useNow(): number {
   const [now, setNow] = React.useState(Date.now)
@@ -72,22 +79,21 @@ const JobRow = React.memo(function JobRow({
   const duration = jobDurationMs(job, now ?? today)
   return (
     <tr
-      onClick={() => onSelect(job.id)}
+      {...rowClick(() => onSelect(job.id))}
       className={cn(
         'cursor-pointer border-b text-xs text-muted-foreground last:border-0 hover:bg-accent/40',
         selected && 'bg-accent/60',
       )}
     >
       <td className="px-3 py-1.5">
-        {/* no handler of its own: Enter and Space click the button, and the click reaches the row */}
-        <button
-          type="button"
+        <RowButton
           aria-expanded={selected}
           title={job.id}
-          className="block max-w-full truncate rounded font-mono text-foreground focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring"
+          onClick={() => onSelect(job.id)}
+          className="block truncate font-mono text-foreground"
         >
           {shortJobId(job.id)}
-        </button>
+        </RowButton>
       </td>
       <td className="px-3 py-1.5">
         <JobStateLabel state={jobState(job)} />
@@ -164,10 +170,13 @@ export function QueuesPage({ client }: { client: InspectorClient | null }): Reac
   const now = useNow()
   const today = new Date(now).setHours(0, 0, 0, 0)
 
-  const [filters, setFilters] = React.useState(emptyJobFilters)
-  const patch = (changed: Partial<JobFilters>): void => setFilters((previous) => ({ ...previous, ...changed }))
-  const [selectedJobId, setSelectedJobId] = React.useState<string | null>(null)
-  const closeDetail = React.useCallback(() => setSelectedJobId(null), [])
+  const { params } = useRoute()
+  const [text, setText] = useTextParam('text')
+  const filters = React.useMemo(() => ({ ...jobFiltersFromParams(params), text }), [params, text])
+  const patch = (changed: Partial<Omit<JobFilters, 'text'>>): void => {
+    const { queues, states, window } = jobFilterParams({ ...filters, ...changed })
+    setRouteParams({ queues, states, window })
+  }
 
   const usage = React.useMemo(() => slotUsage(slots.rows), [slots.rows])
   const queueGroups = React.useMemo<MultiSelectGroup[]>(() => {
@@ -180,21 +189,30 @@ export function QueuesPage({ client }: { client: InspectorClient | null }): Reac
     () => jobs.rows.filter((job) => matchesJobFilters(job, filters, filterNow)),
     [jobs.rows, filters, filterNow],
   )
-  const selectedJob = selectedJobId ? jobs.rows.find((job) => job.id === selectedJobId) : undefined
+
+  // a link can point to a job older than the loaded ones, so that job is followed on its own
+  const jobId = params.job
+  const listedJob = jobs.rows.find((job) => job.id === jobId)
+  const linked = useInspectorCollection<QueueJob>(
+    jobId && !jobs.loading && !listedJob ? client : null,
+    QUEUE_JOBS_COLLECTION,
+    { filter: eq('id', jobId ?? '') },
+  )
+  const selectedJob = listedJob ?? linked.rows.find((job) => job.id === jobId)
 
   return (
     <div className="flex h-full flex-col gap-2">
       <div className="flex flex-wrap items-center gap-1.5">
         <input
-          value={filters.text}
-          onChange={(event) => patch({ text: event.target.value })}
+          value={text}
+          onChange={(event) => setText(event.target.value)}
           placeholder="Filter jobs…"
           aria-label="Filter jobs"
-          className="w-36 rounded-md border bg-transparent px-2 py-1 text-xs outline-none focus:ring-1 focus:ring-ring"
+          className="w-36 rounded-md border bg-transparent px-2 py-1 text-xs"
         />
         <MultiSelect label="Queues" groups={queueGroups} selected={filters.queues} onChange={(queues) => patch({ queues })} />
         <MultiSelect label="Statuses" groups={STATE_GROUPS} selected={filters.states} onChange={(states) => patch({ states })} />
-        <div role="group" aria-label="Created in the last" className="inline-flex overflow-hidden rounded-md border text-xs">
+        <div role="group" aria-label="Created in the last" className="inline-flex rounded-md border text-xs">
           {JOB_TIME_WINDOWS.map((timeWindow) => (
             <button
               type="button"
@@ -203,7 +221,7 @@ export function QueuesPage({ client }: { client: InspectorClient | null }): Reac
               aria-pressed={filters.windowMs === timeWindow.ms}
               title={timeWindow.ms === null ? 'Any creation time' : `Created in the last ${timeWindow.label}`}
               className={cn(
-                'px-2 py-1 transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-ring',
+                'px-2 py-1 transition-colors first:rounded-l-md last:rounded-r-md',
                 filters.windowMs === timeWindow.ms
                   ? 'bg-accent text-accent-foreground'
                   : 'text-muted-foreground hover:bg-accent/40',
@@ -214,14 +232,18 @@ export function QueuesPage({ client }: { client: InspectorClient | null }): Reac
           ))}
         </div>
         {jobFiltersActive(filters) ? (
-          <button
-            type="button"
-            onClick={() => setFilters(emptyJobFilters())}
-            className="ml-auto inline-flex items-center gap-1.5 rounded-md border px-2 py-1 text-xs text-muted-foreground transition-colors hover:bg-accent/40 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring"
+          <Button
+            size="xs"
+            variant="ghost"
+            className="ml-auto"
+            onClick={() => {
+              setText('')
+              setRouteParams({ queues: undefined, states: undefined, window: undefined })
+            }}
           >
-            <X className="h-3 w-3" />
+            <X className="h-3 w-3" aria-hidden="true" />
             Reset
-          </button>
+          </Button>
         ) : null}
       </div>
 
@@ -255,45 +277,50 @@ export function QueuesPage({ client }: { client: InspectorClient | null }): Reac
         ) : shownJobs.length === 0 ? (
           <p className="text-sm text-muted-foreground">No jobs match the filters.</p>
         ) : (
-          <div className="min-h-0 overflow-auto rounded-md border">
-            <table className="w-full min-w-6xl table-fixed border-collapse text-sm">
-              <thead>
-                <tr className="border-b bg-card/50 text-left text-[11px] uppercase tracking-wide text-muted-foreground">
-                  <th className="w-72 px-3 py-2 font-medium">job</th>
-                  <th className="w-28 px-3 py-2 font-medium">status</th>
-                  <th className="w-32 px-3 py-2 font-medium">queue</th>
-                  <th className="px-3 py-2 font-medium">input</th>
-                  <th className="px-3 py-2 font-medium">last error</th>
-                  <th className="w-24 px-3 py-2 font-medium">attempts</th>
-                  <th
-                    className="w-24 px-3 py-2 font-medium"
-                    title="First start to finish, including waits between attempts"
-                  >
-                    duration
-                  </th>
-                  <th className="w-40 px-3 py-2 font-medium">created</th>
-                </tr>
-              </thead>
-              <tbody>
-                {shownJobs.map((job) => (
-                  <JobRow
-                    key={job.id}
-                    job={job}
-                    today={today}
-                    now={job.status === 'running' ? now : undefined}
-                    selected={job.id === selectedJobId}
-                    onSelect={setSelectedJobId}
-                  />
-                ))}
-              </tbody>
-            </table>
-          </div>
+          <Table tableClassName="min-w-6xl table-fixed">
+            <TableHeader>
+              <ColumnHeader className="w-72">job</ColumnHeader>
+              <ColumnHeader className="w-28">status</ColumnHeader>
+              <ColumnHeader className="w-32">queue</ColumnHeader>
+              <ColumnHeader>input</ColumnHeader>
+              <ColumnHeader>last error</ColumnHeader>
+              <ColumnHeader className="w-24">attempts</ColumnHeader>
+              <ColumnHeader className="w-24">
+                <span title="First start to finish, including waits between attempts">duration</span>
+              </ColumnHeader>
+              <ColumnHeader className="w-40">created</ColumnHeader>
+            </TableHeader>
+            <tbody>
+              {shownJobs.map((job) => (
+                <JobRow
+                  key={job.id}
+                  job={job}
+                  today={today}
+                  now={job.status === 'running' ? now : undefined}
+                  selected={job.id === jobId}
+                  onSelect={openJob}
+                />
+              ))}
+            </tbody>
+          </Table>
         )}
       </div>
 
       <QueueSchedules client={client} now={now} />
 
-      {selectedJob ? <JobDetail job={selectedJob} now={now} onClose={closeDetail} /> : null}
+      {selectedJob ? (
+        <JobDetail job={selectedJob} now={now} onClose={closeJob} />
+      ) : jobId && !linked.loading ? (
+        <JobPanel id={jobId} onClose={closeJob}>
+          {linked.error ? (
+            <QueueError subject="this job" error={linked.error} onRetry={linked.retry} />
+          ) : (
+            <p className="mt-3 text-sm text-muted-foreground">
+              No job has this id. Finished jobs are removed after a while.
+            </p>
+          )}
+        </JobPanel>
+      ) : null}
     </div>
   )
 }

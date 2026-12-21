@@ -34,7 +34,7 @@ It serves the app locally and opens your browser. Switch endpoints from the conn
 - **Contract** — the full contract surface (roles × directions × message flavors) with best-effort JSON Schemas.
 - **Live feed** — lifecycle events (connect / disconnect / room / topic), message traffic (requests + responses, events, broadcasts, topic publishes), *and* collection/CRDT traffic (`collection.*` row writes/changes, `crdt.*` document opens/writes/changes) — each tagged with the **wire** it rode, fanned out across the cluster in real time. Filter by category (Lifecycle / Requests / Events / Collections), node, or wire; pause; and expand any row to its payload (a `crdt.write` shows the decoded post-merge snapshot, not the opaque delta).
 - **Collections** — a schema graph of your contract collections plus a row browser: query and page through each collection's rows (CRDT documents surface as `{ id, ...snapshot }` rows), and click one for its value. Backed by the inspector's `listCollections` / `queryCollection`.
-- **Settings** — configure the inspector WebSocket URL (saved to your browser). **Resources** — a page of links to the docs, repo, and npm.
+- **Settings** — configure the inspector WebSocket URL (saved to your browser), switch back to a recent endpoint, and choose a dark or light theme. **Resources** — a page of links to the docs, repo, and npm.
 
 Transport/wire is a first-class dimension throughout: connections carry a normalized `transport` (ws / http / libp2p / loopback), surfaced as a topology color + highlight, a Connections column, and a live-feed tag + filter.
 

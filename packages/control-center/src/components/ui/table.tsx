@@ -3,10 +3,18 @@ import { ArrowDown, ArrowUp } from 'lucide-react'
 import { cn } from '@/lib/utils'
 
 /** The house table in its own scroll box, which the sticky header sticks to. The parent must limit its height. */
-export function Table({ className, children }: { className?: string; children: React.ReactNode }): React.JSX.Element {
+export function Table({
+  className,
+  tableClassName,
+  children,
+}: {
+  className?: string
+  tableClassName?: string
+  children: React.ReactNode
+}): React.JSX.Element {
   return (
     <div className={cn('max-h-full min-h-0 overflow-auto rounded-md border', className)}>
-      <table className="w-full border-collapse text-sm">{children}</table>
+      <table className={cn('w-full border-collapse text-sm', tableClassName)}>{children}</table>
     </div>
   )
 }

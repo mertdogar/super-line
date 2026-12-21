@@ -1,5 +1,6 @@
 import type { InspectedContract } from '@super-line/core'
 import type { QueueJob, QueueSlot } from '@super-line/plugin-queue'
+import { formatList, parseList, type RouteParams, type RouteParamsPatch } from './navigation'
 
 export const QUEUE_PLUGIN = 'queue'
 export const QUEUE_JOBS_COLLECTION = 'queueJobs'
@@ -77,6 +78,25 @@ export const JOB_TIME_WINDOWS: { label: string; ms: number | null }[] = [
 
 export function emptyJobFilters(): JobFilters {
   return { text: '', queues: new Set(), states: new Set(), windowMs: null }
+}
+
+/** The filters as params of the Queues route. An unset filter clears its param. */
+export function jobFilterParams({ text, queues, states, windowMs }: JobFilters): RouteParamsPatch {
+  return {
+    text,
+    queues: formatList(queues),
+    states: formatList(states),
+    window: windowMs === null ? undefined : JOB_TIME_WINDOWS.find(({ ms }) => ms === windowMs)?.label,
+  }
+}
+
+export function jobFiltersFromParams(params: RouteParams): JobFilters {
+  return {
+    text: params.text ?? '',
+    queues: new Set(parseList(params.queues)),
+    states: new Set(parseList(params.states).filter((state): state is JobState => Object.hasOwn(JOB_STATE_LABELS, state))),
+    windowMs: JOB_TIME_WINDOWS.find(({ label }) => label === params.window)?.ms ?? null,
+  }
 }
 
 export function jobFiltersActive(filters: JobFilters): boolean {

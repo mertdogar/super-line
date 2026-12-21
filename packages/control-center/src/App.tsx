@@ -50,7 +50,7 @@ import { queueLensActive } from '@/lib/queue'
 import { version } from '../package.json'
 import { roomsOf } from '@/lib/topology'
 import { connectedUsers } from '@/lib/identity'
-import { readStored, writeStored } from '@/lib/storage'
+import { rememberEndpoint, savedCredentials, savedUrl, saveConnection } from '@/lib/saved-connection'
 import { transportsOf } from '@/lib/transport'
 import { cn, plural } from '@/lib/utils'
 
@@ -70,26 +70,17 @@ const NAV_BOTTOM: NavItem[] = [
   { id: 'resources', label: 'Resources', icon: LibraryBig },
 ]
 
-const STORAGE_KEY = 'superline.cc.url'
-// Credentials persist under their OWN keys, never folded into the URL string — the URL is displayed in
-// Settings, echoed by the launcher, and shareable as a ?url= deep link. A password must be in none of those.
-const USER_KEY = 'superline.cc.user'
-const PASSWORD_KEY = 'superline.cc.password'
 const DEFAULT_URL = 'ws://localhost:3000'
 
 function seedUrl(): string {
   // precedence: explicit ?url= deep-link → user's saved choice → launcher default → built-in default
   const fromQuery = new URLSearchParams(window.location.search).get('url')
   if (fromQuery) return fromQuery
-  const stored = readStored(STORAGE_KEY)
+  const stored = savedUrl()
   if (stored) return stored
   const injected = (window as { __CC_DEFAULT_URL__?: string }).__CC_DEFAULT_URL__
   if (injected) return injected
   return DEFAULT_URL
-}
-
-function seedCredentials(): InspectorCredentials {
-  return { user: readStored(USER_KEY) ?? '', password: readStored(PASSWORD_KEY) ?? '' }
 }
 
 /** Collapses to an icon under 1100px; the label stays in the accessible name and the tooltip. */
@@ -133,12 +124,16 @@ function NavLink({
 
 export default function App(): React.JSX.Element {
   const [url, setUrl] = React.useState(seedUrl)
-  const [credentials, setCredentials] = React.useState(seedCredentials)
+  const [credentials, setCredentials] = React.useState(() => savedCredentials(url))
   const { view, params } = useRoute()
   const [reconnect, setReconnect] = React.useState(0)
   const { client, status, authReason } = useInspector(url, credentials, reconnect)
   const cluster = useCluster(url, client, status)
   const { topology, connections, contract, node: nodeView, feed } = cluster
+
+  React.useEffect(() => {
+    if (cluster.loaded) rememberEndpoint(cluster.url)
+  }, [cluster.loaded, cluster.url])
 
   const [dismissedError, setDismissedError] = React.useState<string | null>(null)
   const [showShortcuts, setShowShortcuts] = React.useState(false)
@@ -153,7 +148,7 @@ export default function App(): React.JSX.Element {
   }, [view, params])
 
   const connect = React.useCallback(
-    (next: string, nextCredentials: InspectorCredentials) => {
+    (next: string, nextCredentials: InspectorCredentials, remember: boolean) => {
       if (next !== url) {
         // ids from the old server mean nothing on the new one, and a leftover ?url= would undo this on refresh
         lastParams.current.clear()
@@ -165,9 +160,7 @@ export default function App(): React.JSX.Element {
       setUrl(next)
       setCredentials(nextCredentials)
       setReconnect((n) => n + 1)
-      writeStored(STORAGE_KEY, next)
-      writeStored(USER_KEY, nextCredentials.user)
-      writeStored(PASSWORD_KEY, nextCredentials.password)
+      saveConnection(next, nextCredentials, remember)
     },
     [url, view],
   )

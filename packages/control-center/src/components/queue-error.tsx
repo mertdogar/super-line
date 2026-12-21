@@ -22,7 +22,7 @@ export function QueueError({
       <button
         type="button"
         onClick={onRetry}
-        className="shrink-0 rounded px-1.5 py-0.5 font-medium hover:bg-destructive/20 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-destructive"
+        className="shrink-0 rounded px-1.5 py-0.5 font-medium hover:bg-destructive/20"
       >
         Retry
       </button>

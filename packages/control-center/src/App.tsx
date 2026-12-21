@@ -50,6 +50,7 @@ import { queueLensActive } from '@/lib/queue'
 import { version } from '../package.json'
 import { roomsOf } from '@/lib/topology'
 import { connectedUsers } from '@/lib/identity'
+import { readStored, writeStored } from '@/lib/storage'
 import { transportsOf } from '@/lib/transport'
 import { cn, plural } from '@/lib/utils'
 
@@ -75,23 +76,6 @@ const STORAGE_KEY = 'superline.cc.url'
 const USER_KEY = 'superline.cc.user'
 const PASSWORD_KEY = 'superline.cc.password'
 const DEFAULT_URL = 'ws://localhost:3000'
-
-function readStored(key: string): string | null {
-  try {
-    return localStorage.getItem(key)
-  } catch {
-    return null // localStorage may be unavailable (private mode)
-  }
-}
-
-function writeStored(key: string, value: string): void {
-  try {
-    if (value) localStorage.setItem(key, value)
-    else localStorage.removeItem(key)
-  } catch {
-    /* ignore */
-  }
-}
 
 function seedUrl(): string {
   // precedence: explicit ?url= deep-link → user's saved choice → launcher default → built-in default

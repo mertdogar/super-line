@@ -162,7 +162,7 @@ export function TopologyGraph({
         onNodeClick={(_, n) => onSelect({ id: n.id, kind: (n.data as { kind: GraphNode['kind'] }).kind })}
         onPaneClick={() => onSelect(null)}
       >
-        <Background color="#2b2b35" gap={20} />
+        <Background color="var(--graph-grid)" gap={20} />
         <Controls showInteractive={false} />
       </ReactFlow>
       {truncated > 0 ? (

@@ -147,6 +147,8 @@ CRDT deltas are opaque on the wire, so a `crdt.write` / `crdt.open` row expands 
 
 Point the Control Center at a different node. The inspector-connection URL is saved to your browser and reused next time; the status dot shows the live socket state.
 
+**Appearance** sets the theme: Dark (the default), Light, or System, which follows your operating system. The choice is saved to your browser.
+
 <img src="/control-center/settings.png" alt="Control Center settings — the inspector connection panel with a WebSocket URL field, reconnect button, and live status indicator" class="sl-shot" />
 
 ### Resources

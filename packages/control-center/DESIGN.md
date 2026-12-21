@@ -1,6 +1,6 @@
 ---
 name: super-line Control Center
-description: Dark instrument panel for inspecting a running super-line realtime data bus.
+description: Instrument panel for inspecting a running super-line realtime data bus. Dark by default, with a light theme.
 colors:
   signal-cyan: "oklch(0.78 0.13 200)"
   signal-ink: "oklch(0.18 0.02 240)"
@@ -12,6 +12,17 @@ colors:
   foreground: "oklch(0.96 0 0)"
   muted-foreground: "oklch(0.7 0.02 260)"
   alarm-red: "oklch(0.62 0.21 25)"
+  light-signal-cyan: "oklch(0.48 0.083 210)"
+  light-signal-ink: "oklch(0.99 0.004 210)"
+  light-slate-field: "oklch(0.965 0.004 260)"
+  light-slate-panel: "oklch(0.992 0.002 260)"
+  light-slate-raised: "oklch(0.925 0.008 260)"
+  light-slate-active: "oklch(0.9 0.014 260)"
+  light-hairline: "oklch(0.87 0.01 260)"
+  light-field-border: "oklch(0.61 0.02 260)"
+  light-foreground: "oklch(0.24 0.02 260)"
+  light-muted-foreground: "oklch(0.47 0.022 260)"
+  light-alarm-red: "oklch(0.48 0.185 27)"
 typography:
   body:
     fontFamily: "ui-sans-serif, system-ui, -apple-system, 'Segoe UI', sans-serif"
@@ -103,14 +114,14 @@ components:
 
 **Creative North Star: "The Oscilloscope"**
 
-Control Center is a dark instrument panel wrapped around a running realtime data bus. The screen is the calm, unlit face of a scope; the only thing that glows is the signal — the live cyan trace of traffic, presence, and connection health sweeping across the slate. Everything else is calibrated chrome that recedes so the reading stays legible. This is a debugging tool for skeptical senior engineers, not a marketing surface: it earns trust by being precise, instrument-grade, and quiet under load. The measure of success is that a developer fluent in Linear, Stripe's dashboard, or Chrome DevTools sits down and trusts every readout without pausing at a single subtly-off control.
+Control Center is an instrument panel wrapped around a running realtime data bus. In its default dark theme the screen is the calm, unlit face of a scope; the only thing that glows is the signal — the live cyan trace of traffic, presence, and connection health sweeping across the slate. Everything else is calibrated chrome that recedes so the reading stays legible. This is a debugging tool for skeptical senior engineers, not a marketing surface: it earns trust by being precise, instrument-grade, and quiet under load. The measure of success is that a developer fluent in Linear, Stripe's dashboard, or Chrome DevTools sits down and trusts every readout without pausing at a single subtly-off control.
 
-The system is **dark-only by doctrine** (`<html class="dark">`) and built on a cool-slate tonal ramp — depth comes from lightness steps (abyss → panel → raised → active), not from shadows. One saturated accent carries the entire identity: **signal cyan** (`oklch(0.78 0.13 200)`), used for the primary action, the current selection, focus rings, and live state — never for decoration. The recurring motif, straight from the super-line brand, is **the signal made visible**: the EKG waveform mark that flatlines when the wire is closed, breathes while connecting, and sweeps while open. Realtime, rendered as a heartbeat.
+The system is **dark by default, with a designed light theme** (`<html data-theme="dark | light | system">`), and built on a cool-slate tonal ramp — depth comes from lightness steps, not from shadows. One saturated accent carries the entire identity: **signal cyan** (`oklch(0.78 0.13 200)` in dark, `oklch(0.48 0.083 210)` in light), used for the primary action, the current selection, focus rings, and live state — never for decoration. The recurring motif, straight from the super-line brand, is **the signal made visible**: the EKG waveform mark that flatlines when the wire is closed, breathes while connecting, and sweeps while open. Realtime, rendered as a heartbeat.
 
 It explicitly rejects SaaS-gray slop (timid neutral palettes, generic feature-card grids, hero metrics), any borrowed Stripe purple, editorial-magazine cosplay, and the whole gradient-text / glassmorphism / decorative-monospace kit. Cyan is the only voice; the tool disappears into the task.
 
 **Key Characteristics:**
-- Dark-only, cool-slate tonal layering; depth by lightness, not shadow.
+- Dark by default, light by choice; cool-slate tonal layering in both, depth by lightness, not shadow.
 - One confident accent — signal cyan — reserved for action, selection, focus, and live state.
 - Instrument density: single sans, tight 14px/12px scale, data is the hero.
 - The EKG waveform is the identity thread and a live status readout in one.
@@ -118,7 +129,7 @@ It explicitly rejects SaaS-gray slop (timid neutral palettes, generic feature-ca
 
 ## 2. Colors
 
-A cool-slate instrument field lit by a single cyan trace, with one red reserved for alarm.
+A cool-slate instrument field lit by a single cyan trace, with one red reserved for alarm. The values in Primary, Neutral and Tertiary are the dark theme; the Light theme table gives the other side of each token.
 
 ### Primary
 - **Signal Cyan** (`oklch(0.78 0.13 200)`): The trace on the scope. Primary buttons, the active/selected state, focus rings (`--ring`), the live EKG sweep, and any indicator that means "live" or "connected." Its rarity is the entire point — if cyan is everywhere, nothing reads as the signal.
@@ -136,10 +147,41 @@ A cool-slate instrument field lit by a single cyan trace, with one red reserved 
 ### Tertiary
 - **Alarm Red** (`oklch(0.62 0.21 25)`): Destructive actions and error/disconnect state only. The single non-cyan saturated color; it means something is wrong.
 
+### Light theme
+Same roles, its own values: not the dark ramp inverted. The page is a pale slate, panels are near-white above it, and controls step *down* into darker slate.
+
+| Role | Tokens | Light | Dark |
+|---|---|---|---|
+| Field | `--background` | `oklch(0.965 0.004 260)` | `oklch(0.16 0.01 260)` |
+| Panel | `--card`, `--popover` | `oklch(0.992 0.002 260)` | `oklch(0.2 0.012 260)` |
+| Raised | `--secondary`, `--muted` | `oklch(0.925 0.008 260)` | `oklch(0.27 0.015 260)` |
+| Active | `--accent` | `oklch(0.9 0.014 260)` | `oklch(0.3 0.02 260)` |
+| Hairline | `--border` | `oklch(0.87 0.01 260)` | `oklch(0.3 0.015 260)` |
+| Field border | `--input` | `oklch(0.61 0.02 260)` | same as hairline |
+| Foreground | `--foreground` | `oklch(0.24 0.02 260)` | `oklch(0.96 0 0)` |
+| Muted foreground | `--muted-foreground` | `oklch(0.47 0.022 260)` | `oklch(0.7 0.02 260)` |
+| Signal | `--primary`, `--ring` | `oklch(0.48 0.083 210)` | `oklch(0.78 0.13 200)` |
+| Signal ink | `--primary-foreground` | `oklch(0.99 0.004 210)` | `oklch(0.18 0.02 240)` |
+| Alarm | `--destructive` | `oklch(0.48 0.185 27)` | `oklch(0.62 0.21 25)` |
+
+The bright cyan and red are too pale to read on white, so light has a deeper one of each. Inputs get a border darker than the hairline, because the border is all that marks them as a field.
+
+### Data colors
+These encode data, never emphasis, and each sits beside a label or a number:
+- **Wire** (`--wire-websocket`, `--wire-http`, `--wire-libp2p`, `--wire-other`): the dot for a transport family.
+- **Heat** (`--heat-1` to `--heat-5`): the latency and size bars, from fast or small to slow or large.
+- **Role** (`--role`): one neutral dot for every role. Roles are labeled, not hue-coded.
+- **Graph** (`--graph-grid`, `--graph-attribution`, `--graph-node-hover`): the topology canvas.
+
+### How themes work
+Every token in `src/index.css` is written `light-dark(<light>, <dark>)`, and `data-theme` on `<html>` sets `color-scheme`, which picks the side. Native controls and scrollbars follow it, and System follows the OS with no script. An inline script in `index.html` applies the saved choice before the first paint. `test/theme-tokens.test.ts` checks both sides: 4.5:1 for text, 3:1 for dots, field borders and focus rings. The dark pairs that miss are listed there with their current ratios; do not add to that list.
+
 ### Named Rules
+**The Token Rule.** Components name a token, never a hex value or a Tailwind palette class. A new color needs both sides and a contrast pair in the test.
+
 **The One Trace Rule.** Cyan is the signal, and a scope has one trace. It carries the primary action, the current selection, focus, and live state — nothing decorative. If you're reaching for cyan to make a panel "pop," stop; the pop is reserved for the reading.
 
-**The Lift-Not-Shadow Rule.** Elevation is a step up the slate ramp (abyss → panel → raised → active), not a drop shadow. A surface that needs to feel higher gets a lighter slate, not a darker box-shadow.
+**The Lift-Not-Shadow Rule.** Elevation is a step on the slate ramp, not a drop shadow. A panel is lighter than the page in both themes; raised and active surfaces step lighter in dark and darker in light.
 
 ## 3. Typography
 
@@ -161,13 +203,13 @@ A cool-slate instrument field lit by a single cyan trace, with one red reserved 
 
 ## 4. Elevation
 
-The system is **flat by default with tonal layering**. There is exactly one real shadow in the vocabulary — `shadow-sm` on cards — and its job is a whisper of separation, not lift. Depth is communicated by stepping up the cool-slate ramp: the abyss background recedes, panels sit one step lighter, raised controls one step lighter still, the active surface at the top. A hairline border finishes the separation. This is why the tool reads as an instrument face rather than a stack of floating cards.
+The system is **flat by default with tonal layering**. There is exactly one real shadow in the vocabulary — `shadow-sm` on cards — and its job is a whisper of separation, not lift. Depth is communicated by stepping along the cool-slate ramp. In dark, the abyss background recedes, panels sit one step lighter, raised controls one step lighter still, the active surface at the top. In light, panels are the lightest surface and raised and active controls step darker. A hairline border finishes the separation. This is why the tool reads as an instrument face rather than a stack of floating cards.
 
 ### Shadow Vocabulary
 - **Card whisper** (`box-shadow: 0 1px 2px 0 rgb(0 0 0 / 0.05)` — Tailwind `shadow-sm`): The only shadow. On cards, to seat them a hair above the panel. Nothing heavier ships.
 
 ### Named Rules
-**The Flat Instrument Rule.** Surfaces are flat at rest and separated by tone + hairline. Reach for a lighter slate before a darker shadow. If a panel needs a glow to feel alive, that glow is cyan and it means *live*, not *elevated*.
+**The Flat Instrument Rule.** Surfaces are flat at rest and separated by tone + hairline. Reach for a slate step before a shadow. If a panel needs a glow to feel alive, that glow is cyan and it means *live*, not *elevated*.
 
 ## 5. Components
 
@@ -194,14 +236,15 @@ The system is **flat by default with tonal layering**. There is exactly one real
 - **Internal Padding:** Header `px-4 py-3`; content `p-4`.
 
 ### Inputs / Fields
-- **Style:** Hairline stroke on transparent/panel background, `rounded-md`.
+- **Style:** `--input` stroke (the hairline in dark, a darker slate in light) on transparent/panel background, `rounded-md`.
 - **Focus:** Cyan ring (`ring-ring`), matching buttons — the accent confirms focus everywhere.
 - **Disabled:** `opacity-50`, pointer-events off.
 
 ### Navigation
-- **Style:** Fixed 224px (`w-56`) left rail on `bg-card/40`, split into a top group (Topology, Connections, Contract, Plugins, Collections, Live feed) and a bottom group (Settings, Resources) pinned with `mt-auto`.
+- **Style:** Fixed 224px (`w-56`) left rail on `bg-card/40`, split into a top group (Topology, Contract, Collections, Queues, Connections, Live feed, Plugins) and a bottom group (Settings, Resources, Shortcuts) pinned with `mt-auto`.
 - **Nav item:** `rounded-md px-3 py-2`, 14px, with a 16px Lucide icon. **Active** = slate-active background, foreground text. **Idle** = muted-foreground; hover lifts to `accent/50` background and foreground text.
 - **Top bar:** Page title + icon + inline count on the left; connection StatusDot and muted count badges on the right.
+- **Narrow windows:** Under 1100px the rail collapses to icons (`w-14`), with each label kept as the accessible name and tooltip, and the topology lens hides behind a button on the graph.
 - **Mobile:** Not a target — this is a desktop instrument. Density over responsive fluidity.
 
 ### Brand Mark (signature component)
@@ -211,7 +254,8 @@ The **EKG waveform** (`BrandMark`) is the identity thread and a live status read
 
 ### Do:
 - **Do** keep cyan rare — primary action, current selection, focus ring, and live state only. Its scarcity is what makes it read as the signal.
-- **Do** build depth by stepping up the slate ramp (abyss → panel → raised → active) plus a hairline, not by adding shadows.
+- **Do** build depth with slate steps plus a hairline, not by adding shadows.
+- **Do** check every change in both themes.
 - **Do** use one system sans across the whole UI, differentiated by weight and a tight 12–15px scale.
 - **Do** give every interactive control its full state set — default, hover, focus (cyan ring), active, disabled — and a cyan `focus-visible` ring for keyboard users.
 - **Do** let data be the hero: dense tables, compact badges, muted meta. The tool disappears into the task.
@@ -226,4 +270,4 @@ The **EKG waveform** (`BrandMark`) is the identity thread and a live status read
 - **Don't** use a `border-left`/`border-right` colored side-stripe on cards, rows, or callouts; use full hairline borders or a tinted background.
 - **Don't** reach for a **modal** as the first thought — prefer the existing inline detail panels (ConnDetail slides in; it doesn't trap).
 - **Don't** reinvent standard devtool affordances (custom scrollbars, novelty form controls, invented nav) for flavor. Earned familiarity is the bar.
-- **Don't** introduce a light theme; this instrument is dark by doctrine.
+- **Don't** write a color for one theme only, or derive light by inverting dark.

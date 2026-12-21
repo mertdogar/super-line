@@ -4,10 +4,45 @@ import type { InspectorCredentials } from '@/hooks/use-inspector'
 import { Button } from '@/components/ui/button'
 import { Card, CardContent, CardHeader, CardTitle } from '@/components/ui/card'
 import { StatusDot } from '@/components/status-dot'
+import { chooseTheme, currentTheme, THEME_CHOICES } from '@/lib/theme'
+import { cn } from '@/lib/utils'
 
 const FIELD =
   'h-9 w-full rounded-md border bg-background px-3 text-sm outline-none focus:ring-2 focus:ring-ring'
 const LABEL = 'text-xs font-medium uppercase tracking-wide text-muted-foreground'
+
+function Appearance(): React.JSX.Element {
+  const [theme, setTheme] = React.useState(currentTheme)
+  return (
+    <Card>
+      <CardHeader>
+        <CardTitle>Appearance</CardTitle>
+        <p className="text-xs text-muted-foreground">System follows your operating system. Saved to this browser.</p>
+      </CardHeader>
+      <CardContent>
+        <fieldset className="flex items-center gap-4 text-sm">
+          <legend className={cn(LABEL, 'mb-2')}>Theme</legend>
+          {THEME_CHOICES.map((choice) => (
+            <label key={choice.value} className="flex cursor-pointer items-center gap-2">
+              <input
+                type="radio"
+                name="cc-theme"
+                value={choice.value}
+                checked={theme === choice.value}
+                onChange={() => {
+                  chooseTheme(choice.value)
+                  setTheme(choice.value)
+                }}
+                className="accent-primary"
+              />
+              {choice.label}
+            </label>
+          ))}
+        </fieldset>
+      </CardContent>
+    </Card>
+  )
+}
 
 export function SettingsPage({
   url,
@@ -33,7 +68,7 @@ export function SettingsPage({
   const dirty = draft.trim() !== url || user !== credentials.user || password !== credentials.password
 
   return (
-    <div className="max-w-2xl">
+    <div className="flex max-w-2xl flex-col gap-4">
       <Card>
         <CardHeader>
           <CardTitle>Inspector connection</CardTitle>
@@ -104,6 +139,7 @@ export function SettingsPage({
           ) : null}
         </CardContent>
       </Card>
+      <Appearance />
     </div>
   )
 }

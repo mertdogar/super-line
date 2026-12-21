@@ -1,27 +1,58 @@
 @import 'tailwindcss';
 
-/* Dark-only debug-tool theme (shadcn-compatible tokens). */
+/* Each token is light-dark(light, dark). `data-theme` on <html> picks the side (lib/theme.ts); dark is the default. */
 :root {
+  color-scheme: dark;
   --radius: 0.625rem;
-  --background: oklch(0.16 0.01 260);
-  --foreground: oklch(0.96 0 0);
-  --card: oklch(0.2 0.012 260);
-  --card-foreground: oklch(0.96 0 0);
-  --popover: oklch(0.2 0.012 260);
-  --popover-foreground: oklch(0.96 0 0);
-  --primary: oklch(0.78 0.13 200);
-  --primary-foreground: oklch(0.18 0.02 240);
-  --secondary: oklch(0.27 0.015 260);
-  --secondary-foreground: oklch(0.96 0 0);
-  --muted: oklch(0.27 0.015 260);
-  --muted-foreground: oklch(0.7 0.02 260);
-  --accent: oklch(0.3 0.02 260);
-  --accent-foreground: oklch(0.96 0 0);
-  --destructive: oklch(0.62 0.21 25);
-  --destructive-foreground: oklch(0.98 0 0);
-  --border: oklch(0.3 0.015 260);
-  --input: oklch(0.3 0.015 260);
-  --ring: oklch(0.78 0.13 200);
+  --background: light-dark(oklch(0.965 0.004 260), oklch(0.16 0.01 260));
+  --foreground: light-dark(oklch(0.24 0.02 260), oklch(0.96 0 0));
+  --card: light-dark(oklch(0.992 0.002 260), oklch(0.2 0.012 260));
+  --card-foreground: light-dark(oklch(0.24 0.02 260), oklch(0.96 0 0));
+  --popover: light-dark(oklch(0.992 0.002 260), oklch(0.2 0.012 260));
+  --popover-foreground: light-dark(oklch(0.24 0.02 260), oklch(0.96 0 0));
+  --primary: light-dark(oklch(0.48 0.083 210), oklch(0.78 0.13 200));
+  --primary-foreground: light-dark(oklch(0.99 0.004 210), oklch(0.18 0.02 240));
+  --secondary: light-dark(oklch(0.925 0.008 260), oklch(0.27 0.015 260));
+  --secondary-foreground: light-dark(oklch(0.24 0.02 260), oklch(0.96 0 0));
+  --muted: light-dark(oklch(0.925 0.008 260), oklch(0.27 0.015 260));
+  --muted-foreground: light-dark(oklch(0.47 0.022 260), oklch(0.7 0.02 260));
+  --accent: light-dark(oklch(0.9 0.014 260), oklch(0.3 0.02 260));
+  --accent-foreground: light-dark(oklch(0.24 0.02 260), oklch(0.96 0 0));
+  --destructive: light-dark(oklch(0.48 0.185 27), oklch(0.62 0.21 25));
+  --destructive-foreground: light-dark(oklch(0.99 0 0), oklch(0.98 0 0));
+  --border: light-dark(oklch(0.87 0.01 260), oklch(0.3 0.015 260));
+  --input: light-dark(oklch(0.61 0.02 260), oklch(0.3 0.015 260));
+  --ring: light-dark(oklch(0.48 0.083 210), oklch(0.78 0.13 200));
+  --placeholder: light-dark(var(--muted-foreground), color-mix(in oklab, currentcolor 50%, transparent));
+
+  /* wire families: a dot beside its label */
+  --wire-websocket: light-dark(oklch(0.52 0.089 210), #22d3ee);
+  --wire-http: light-dark(oklch(0.54 0.2 293), #a78bfa);
+  --wire-libp2p: light-dark(oklch(0.52 0.11 160), #34d399);
+  --wire-other: light-dark(oklch(0.52 0.04 257), #64748b);
+  --role: light-dark(oklch(0.52 0.04 257), #64748b);
+
+  /* contract flavor badges: text on its own tint */
+  --flavor-request: light-dark(oklch(0.48 0.083 210), #22d3ee);
+  --flavor-event: light-dark(oklch(0.47 0.03 257), #94a3b8);
+
+  /* latency and size bars, 1 = fast/small, 5 = slow/large */
+  --heat-1: light-dark(oklch(0.58 0.15 150), #4ade80);
+  --heat-2: light-dark(oklch(0.58 0.13 125), #a3e635);
+  --heat-3: light-dark(oklch(0.58 0.115 85), #facc15);
+  --heat-4: light-dark(oklch(0.58 0.14 48), #fb923c);
+  --heat-5: light-dark(oklch(0.54 0.2 27), #f87171);
+
+  /* topology graph */
+  --graph-grid: light-dark(oklch(0.85 0.01 260), #2b2b35);
+  --graph-attribution: light-dark(oklch(0.47 0.022 260), #999999);
+  --graph-node-hover: light-dark(oklch(0.61 0.02 260), transparent);
+}
+[data-theme='light'] {
+  color-scheme: light;
+}
+[data-theme='system'] {
+  color-scheme: light dark;
 }
 
 @theme inline {
@@ -51,6 +82,16 @@
 
 * {
   border-color: var(--border);
+}
+
+/* a field has no other edge than its border; same as --border in dark */
+input,
+select,
+textarea {
+  border-color: var(--input);
+}
+::placeholder {
+  color: var(--placeholder);
 }
 
 body {
@@ -116,6 +157,9 @@ body {
   background: transparent;
   font-size: 10px;
 }
+.react-flow .react-flow__attribution a {
+  color: var(--graph-attribution);
+}
 .react-flow__controls-button {
   background: var(--card);
   border-color: var(--border);
@@ -130,6 +174,10 @@ body {
 .react-flow__node:hover {
   filter: brightness(1.12);
 }
+/* a white node cannot get brighter, so light marks the hover with a line */
+.react-flow__node:hover:not(:focus-visible) {
+  outline: 1px solid var(--graph-node-hover);
+}
 @media (prefers-reduced-motion: reduce) {
   .react-flow__node {
     transition: none;
@@ -139,6 +187,8 @@ body {
 /* Data kept after a disconnect: readable, but nothing in it may look live. */
 .cc-stale {
   opacity: 0.7;
+  /* dimmed over white, the usual muted text is too faint to read */
+  --muted-foreground: light-dark(oklch(0.33 0.02 260), oklch(0.7 0.02 260));
 }
 .cc-stale .react-flow {
   filter: grayscale(1);

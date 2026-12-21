@@ -1,7 +1,13 @@
 <!doctype html>
-<html lang="en" class="dark">
+<html lang="en" data-theme="dark">
   <head>
     <meta charset="UTF-8" />
+    <script>
+      // before the first paint, so a reload never flashes the other theme (see src/lib/theme.ts)
+      try {
+        document.documentElement.dataset.theme = localStorage.getItem('superline.cc.theme') || 'dark'
+      } catch {}
+    </script>
     <meta name="viewport" content="width=device-width, initial-scale=1.0" />
     <title>super-line · Control Center</title>
   </head>

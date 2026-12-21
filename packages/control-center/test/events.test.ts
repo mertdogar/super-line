@@ -80,18 +80,18 @@ describe('event helpers', () => {
 
   it('heatmap colors bucket latency and size by absolute magnitude', () => {
     // latency: <10 green, 10–30 lime, 30–100 yellow, 100–500 orange, ≥500 red (boundaries are band starts)
-    expect(latencyColor(5)).toBe('#4ade80')
-    expect(latencyColor(10)).toBe('#a3e635')
-    expect(latencyColor(50)).toBe('#facc15')
-    expect(latencyColor(300)).toBe('#fb923c')
-    expect(latencyColor(500)).toBe('#f87171')
-    expect(latencyColor(9999)).toBe('#f87171')
+    expect(latencyColor(5)).toBe('var(--heat-1)')
+    expect(latencyColor(10)).toBe('var(--heat-2)')
+    expect(latencyColor(50)).toBe('var(--heat-3)')
+    expect(latencyColor(300)).toBe('var(--heat-4)')
+    expect(latencyColor(500)).toBe('var(--heat-5)')
+    expect(latencyColor(9999)).toBe('var(--heat-5)')
     // size: <512 / 4K / 32K / 256K
-    expect(sizeColor(100)).toBe('#4ade80')
-    expect(sizeColor(512)).toBe('#a3e635')
-    expect(sizeColor(10_000)).toBe('#facc15')
-    expect(sizeColor(100_000)).toBe('#fb923c')
-    expect(sizeColor(1_000_000)).toBe('#f87171')
+    expect(sizeColor(100)).toBe('var(--heat-1)')
+    expect(sizeColor(512)).toBe('var(--heat-2)')
+    expect(sizeColor(10_000)).toBe('var(--heat-3)')
+    expect(sizeColor(100_000)).toBe('var(--heat-4)')
+    expect(sizeColor(1_000_000)).toBe('var(--heat-5)')
   })
 
   it('barFraction clamps to 0..1 and guards an empty/zero max', () => {
@@ -182,7 +182,7 @@ describe('event helpers', () => {
     expect(eventWire({ type: 'msg.request', connId: 'p2p1', role: 'user', name: 'send', input: {}, reqId: 1 }, resolver)).toEqual({
       kind: 'one',
       label: 'libp2p',
-      color: expect.stringMatching(/^#/),
+      color: expect.stringMatching(/^var\(--wire-/),
       family: 'libp2p',
     })
     // connect → the descriptor's wire, sub-mode preserved
@@ -194,8 +194,8 @@ describe('event helpers', () => {
     expect(eventWire({ type: 'msg.broadcast', room: 'lobby', name: 'message', data: {} }, resolver)).toEqual({
       kind: 'many',
       parts: [
-        { short: 'ws', count: 3, color: expect.stringMatching(/^#/), family: 'websocket' },
-        { short: 'http', count: 2, color: expect.stringMatching(/^#/), family: 'http' },
+        { short: 'ws', count: 3, color: expect.stringMatching(/^var\(--wire-/), family: 'websocket' },
+        { short: 'http', count: 2, color: expect.stringMatching(/^var\(--wire-/), family: 'http' },
       ],
     })
     // unknown conn → no chip

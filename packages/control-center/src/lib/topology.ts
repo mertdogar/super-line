@@ -3,7 +3,7 @@ import { breakdownLabel } from './transport'
 
 // Roles are labeled, not hue-coded (the one-accent doctrine) — a single muted marker keeps the legend
 // calm and stops a hashed role from colliding with the cyan signal / wire hues.
-const ROLE_COLORS = ['#64748b']
+const ROLE_COLORS = ['var(--role)']
 
 export function roleColor(role: string): string {
   let h = 0

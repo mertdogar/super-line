@@ -242,20 +242,20 @@ export function formatSpan(ms: number): string {
 /** A heatmap band: applies to values strictly below `max`; the last band (max=Infinity) catches the rest. */
 type HeatBand = { max: number; color: string }
 
-// dark-theme-legible green→red ramp (same family as the event dots)
+// green→red ramp
 const LATENCY_BANDS: HeatBand[] = [
-  { max: 10, color: '#4ade80' },
-  { max: 30, color: '#a3e635' },
-  { max: 100, color: '#facc15' },
-  { max: 500, color: '#fb923c' },
-  { max: Infinity, color: '#f87171' },
+  { max: 10, color: 'var(--heat-1)' },
+  { max: 30, color: 'var(--heat-2)' },
+  { max: 100, color: 'var(--heat-3)' },
+  { max: 500, color: 'var(--heat-4)' },
+  { max: Infinity, color: 'var(--heat-5)' },
 ]
 const SIZE_BANDS: HeatBand[] = [
-  { max: 512, color: '#4ade80' },
-  { max: 4096, color: '#a3e635' },
-  { max: 32_768, color: '#facc15' },
-  { max: 262_144, color: '#fb923c' },
-  { max: Infinity, color: '#f87171' },
+  { max: 512, color: 'var(--heat-1)' },
+  { max: 4096, color: 'var(--heat-2)' },
+  { max: 32_768, color: 'var(--heat-3)' },
+  { max: 262_144, color: 'var(--heat-4)' },
+  { max: Infinity, color: 'var(--heat-5)' },
 ]
 function bandColor(bands: HeatBand[], v: number): string {
   return (bands.find((b) => v < b.max) ?? bands[bands.length - 1]!).color

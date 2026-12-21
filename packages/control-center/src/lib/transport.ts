@@ -47,11 +47,11 @@ export function familyShort(family: TransportFamily): string {
 
 // fixed, legible per-family palette (loopback/unknown muted — the test/absent wire)
 const TRANSPORT_COLORS: Record<TransportFamily, string> = {
-  websocket: '#22d3ee',
-  http: '#a78bfa',
-  libp2p: '#34d399',
-  loopback: '#64748b',
-  unknown: '#64748b',
+  websocket: 'var(--wire-websocket)',
+  http: 'var(--wire-http)',
+  libp2p: 'var(--wire-libp2p)',
+  loopback: 'var(--wire-other)',
+  unknown: 'var(--wire-other)',
 }
 
 /** Stable color for a wire family. */

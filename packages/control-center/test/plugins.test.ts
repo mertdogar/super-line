@@ -4,7 +4,14 @@
  */
 import { describe, it, expect } from 'vitest'
 import type { InspectedPlugin } from '@super-line/core'
-import { buildOwnerIndex, contributionCounts, ownerOfCollection, ownerOfMessage } from '../src/lib/plugins'
+import {
+  buildOwnerIndex,
+  contributionCounts,
+  contributionGroups,
+  ownerOfCollection,
+  ownerOfMessage,
+  pluginHalves,
+} from '../src/lib/plugins'
 
 const auth: InspectedPlugin = {
   name: 'auth',
@@ -66,5 +73,21 @@ describe('plugin owner index', () => {
 
   it('is empty when the node reported no plugins at all', () => {
     expect(buildOwnerIndex(undefined).size).toBe(0)
+  })
+})
+
+describe('plugin halves', () => {
+  it('tells a normal runtime-only plugin from a fragment without its server half', () => {
+    expect(pluginHalves(auth)).toBe('complete')
+    expect(pluginHalves(inspectorOnly)).toBe('runtime-only')
+    expect(pluginHalves({ ...chat, runtime: false })).toBe('contract-only')
+  })
+
+  it('groups contributed messages by role and direction, without empty groups', () => {
+    expect(contributionGroups(auth)).toEqual([
+      { role: undefined, direction: 'clientToServer', names: ['signOut', 'whoami'] },
+      { role: 'guest', direction: 'clientToServer', names: ['signIn', 'signUp'] },
+    ])
+    expect(contributionGroups(inspectorOnly)).toEqual([])
   })
 })

@@ -1,73 +1,89 @@
 import * as React from 'react'
 import type { InspectedContract, InspectedPlugin } from '@super-line/core'
-import { contributionCounts } from '@/lib/plugins'
+import { RouteLink } from '@/components/route-link'
+import { useRoute } from '@/hooks/use-navigation'
+import { DIRECTION_LABELS, SHARED_ROLE } from '@/lib/contract-entries'
+import { formatList, routeTo, type RouteTarget } from '@/lib/navigation'
+import { contributionCounts, contributionGroups, pluginHalves } from '@/lib/plugins'
+import { cn, plural } from '@/lib/utils'
 
-function Half({ ok, label, hint }: { ok: boolean; label: string; hint: string }): React.JSX.Element {
-  return (
-    <span
-      title={hint}
-      className={
-        ok
-          ? 'inline-flex items-center gap-1.5 rounded border border-primary/40 bg-primary/10 px-1.5 py-0.5 text-[10px] text-primary'
-          : 'inline-flex items-center gap-1.5 rounded border border-border px-1.5 py-0.5 text-[10px] text-muted-foreground line-through'
-      }
-    >
-      {label}
-    </span>
-  )
-}
-
-function KeyList({ title, names }: { title: string; names: string[] }): React.JSX.Element | null {
+function NameLinks({
+  title,
+  names,
+  routeFor,
+}: {
+  title: string
+  names: string[]
+  routeFor: (name: string) => RouteTarget
+}): React.JSX.Element | null {
   if (names.length === 0) return null
   return (
-    <div>
-      <div className="mb-1 text-[11px] font-semibold uppercase tracking-wide text-muted-foreground">{title}</div>
-      <div className="flex flex-wrap gap-1">
-        {names.map((n) => (
-          <span key={n} className="rounded bg-muted/60 px-1.5 py-0.5 font-mono text-[11px]">
-            {n}
-          </span>
+    <>
+      <dt className="text-muted-foreground">{title}</dt>
+      <dd className="flex min-w-0 flex-wrap gap-x-3 gap-y-1">
+        {names.map((name) => (
+          <RouteLink key={name} to={routeFor(name)} className="break-all font-mono">
+            {name}
+          </RouteLink>
         ))}
-      </div>
-    </div>
+      </dd>
+    </>
   )
 }
 
-function PluginCard({ plugin }: { plugin: InspectedPlugin }): React.JSX.Element {
+function PluginSection({ plugin, focused }: { plugin: InspectedPlugin; focused: boolean }): React.JSX.Element {
   const { collections, messages } = contributionCounts(plugin)
-  const c = plugin.contract
-  // a fragment merged with no server half registered: the calls type-check, then fail with NOT_FOUND
-  const unregistered = !plugin.runtime
+  const halves = pluginHalves(plugin)
+  const sectionRef = React.useRef<HTMLElement>(null)
+  React.useLayoutEffect(() => {
+    if (focused) sectionRef.current?.scrollIntoView({ block: 'nearest' })
+  }, [focused])
   return (
-    <div className="rounded-lg border bg-card/40 p-3">
-      <div className="flex flex-wrap items-center gap-2">
-        <span className="font-mono text-sm font-semibold">{plugin.name}</span>
-        <Half ok={plugin.runtime} label="runtime" hint="a server plugin of this name is registered" />
-        <Half ok={!!c} label="contract" hint="this plugin merged a contract fragment" />
-        <span className="ml-auto text-xs text-muted-foreground">
-          {c ? `${collections} collections · ${messages} messages` : 'no contract surface'}
-        </span>
+    <section
+      ref={sectionRef}
+      aria-label={`Plugin ${plugin.name}`}
+      aria-current={focused ? 'true' : undefined}
+      className={cn('border-b p-4 first:rounded-t-md last:rounded-b-md last:border-0', focused && 'bg-card')}
+    >
+      <div className="flex flex-wrap items-baseline gap-x-3 text-xs text-muted-foreground">
+        <h2 className="font-mono text-sm font-semibold text-foreground">{plugin.name}</h2>
+        {halves === 'runtime-only' ? <span>runtime only, adds nothing to the contract</span> : null}
+        {halves === 'contract-only' ? <span className="text-destructive">contract only</span> : null}
+        {halves !== 'runtime-only' ? (
+          <span className="ml-auto">
+            {plural(collections, 'collection')}
+            {messages > 0 ? (
+              <>
+                {' · '}
+                <RouteLink to={{ view: 'contract', params: { plugins: formatList([plugin.name]) } }}>
+                  {messages} contract {messages === 1 ? 'entry' : 'entries'}
+                </RouteLink>
+              </>
+            ) : null}
+          </span>
+        ) : null}
       </div>
-      {unregistered ? (
+      {halves === 'contract-only' ? (
         <p className="mt-2 text-xs text-destructive">
-          Contract fragment merged, but no server plugin named <span className="font-mono">{plugin.name}</span> is
-          registered — its requests will fail with <span className="font-mono">NOT_FOUND</span>.
+          The contract includes this plugin, but no server plugin named{' '}
+          <span className="font-mono">{plugin.name}</span> is registered. Its requests fail with{' '}
+          <span className="font-mono">NOT_FOUND</span>.
         </p>
       ) : null}
-      {c ? (
-        <div className="mt-3 flex flex-col gap-2.5">
-          <KeyList title="collections" names={c.collections} />
-          <KeyList title="shared · client → server" names={c.shared?.clientToServer ?? []} />
-          <KeyList title="shared · server → client" names={c.shared?.serverToClient ?? []} />
-          {Object.entries(c.roles ?? {}).map(([role, block]) => (
-            <React.Fragment key={role}>
-              <KeyList title={`role ${role} · client → server`} names={block.clientToServer} />
-              <KeyList title={`role ${role} · server → client`} names={block.serverToClient} />
-            </React.Fragment>
+      {plugin.contract ? (
+        <dl className="mt-3 grid grid-cols-[11rem_minmax(0,1fr)] gap-x-4 gap-y-2 text-xs">
+          <NameLinks title="collections" names={plugin.contract.collections} routeFor={(name) => routeTo.collection(name)} />
+          {contributionGroups(plugin).map(({ role, direction, names }) => (
+            <NameLinks
+              key={`${role ?? ''} ${direction}`}
+              title={`${role ?? SHARED_ROLE}, ${DIRECTION_LABELS[direction]}`}
+              names={names}
+              routeFor={(name) => routeTo.contractEntry({ name, direction, role })}
+            />
           ))}
-        </div>
+        </dl>
       ) : null}
-    </div>
+    </section>
   )
 }
 
@@ -76,19 +92,20 @@ function PluginCard({ plugin }: { plugin: InspectedPlugin }): React.JSX.Element 
  * registration and the contract fragment. A plugin present in one half only is the interesting case.
  */
 export function PluginsPage({ contract }: { contract: InspectedContract | null }): React.JSX.Element {
+  const { params } = useRoute()
   const plugins = contract?.plugins
   if (!plugins) {
     return (
       <p className="text-sm text-muted-foreground">
-        This node doesn&apos;t report plugins — it predates plugin provenance on <span className="font-mono">getContract</span>.
+        This node does not report its plugins. It runs an older version of the inspector plugin.
       </p>
     )
   }
   if (plugins.length === 0) return <p className="text-sm text-muted-foreground">No plugins registered.</p>
   return (
-    <div className="flex max-w-3xl flex-col gap-3">
-      {plugins.map((p) => (
-        <PluginCard key={p.name} plugin={p} />
+    <div className="max-w-5xl rounded-md border">
+      {plugins.map((plugin) => (
+        <PluginSection key={plugin.name} plugin={plugin} focused={plugin.name === params.plugin} />
       ))}
     </div>
   )

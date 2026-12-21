@@ -198,10 +198,10 @@ export function eventColor(event: InspectorEvent): string {
 }
 
 const FLAVOR_COLORS: Record<MessageFlavor, string> = {
-  request: '#22d3ee', // cyan — the request/response signal axis
-  serverRequest: '#22d3ee', // cyan — node↔node request, same axis
-  event: '#94a3b8', // muted slate — server push
-  topic: '#94a3b8', // muted slate — subscribable push
+  request: 'var(--flavor-request)', // cyan — the request/response signal axis
+  serverRequest: 'var(--flavor-request)', // cyan — node↔node request, same axis
+  event: 'var(--flavor-event)', // muted slate — server push
+  topic: 'var(--flavor-event)', // muted slate — subscribable push
 }
 
 export function flavorColor(flavor: MessageFlavor): string {

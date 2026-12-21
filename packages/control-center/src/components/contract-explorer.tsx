@@ -1,142 +1,215 @@
 import * as React from 'react'
-import { ChevronRight } from 'lucide-react'
-import type {
-  InspectedContract,
-  InspectedDirectional,
-  InspectedMessage,
-  MessageFlavor,
-} from '@super-line/core'
-import { flavorColor } from '@/lib/events'
-import { buildOwnerIndex, ownerOfMessage, type Direction as DirectionKey } from '@/lib/plugins'
-import { Json } from '@/components/json-view'
+import { X } from 'lucide-react'
+import type { InspectedContract, MessageFlavor } from '@super-line/core'
+import { ContractEntryDetail, FlavorBadge, type SchemaFormat } from '@/components/contract-entry-detail'
+import { MultiSelect, type MultiSelectGroup } from '@/components/multi-select'
+import { Button } from '@/components/ui/button'
+import { setRouteParams, useRoute, useTextParam } from '@/hooks/use-navigation'
+import {
+  contractEntries,
+  DIRECTION_LABELS,
+  entryRoute,
+  filterEntries,
+  findEntry,
+  groupEntries,
+  hasNoSchema,
+  HOST_OWNER,
+  KIND_LABELS,
+  missingSchemaReason,
+  SHARED_ROLE,
+  type ContractEntry,
+} from '@/lib/contract-entries'
+import { formatList, formatRoute, mergeParams, parseList } from '@/lib/navigation'
+import type { Direction } from '@/lib/plugins'
 import { cn } from '@/lib/utils'
 
-function FlavorBadge({ flavor }: { flavor: MessageFlavor }): React.JSX.Element {
-  const color = flavorColor(flavor)
-  return (
-    <span
-      className="rounded px-1.5 py-0.5 text-[10px] font-medium"
-      style={{ background: `${color}22`, color, border: `1px solid ${color}66` }}
-    >
-      {flavor}
-    </span>
-  )
+const unique = <Value,>(values: Value[]): Value[] => [...new Set(values)]
+
+/** The kinds this contract uses, grouped by direction, so one click on a group filters by direction. */
+function kindGroups(entries: readonly ContractEntry[]): MultiSelectGroup<MessageFlavor>[] {
+  return (['clientToServer', 'serverToClient'] satisfies Direction[])
+    .map((direction) => ({
+      label: DIRECTION_LABELS[direction],
+      options: unique(
+        entries.filter((entry) => entry.direction === direction).map((entry) => entry.message.flavor),
+      ).map((kind) => ({ value: kind, label: KIND_LABELS[kind] })),
+    }))
+    .filter((group) => group.options.length > 0)
 }
 
-/** The plugin that contributed this entry (ADR-0016). Host-declared entries carry no chip. */
-export function PluginChip({ name }: { name: string }): React.JSX.Element {
+function EntryRow({
+  entry,
+  href,
+  selected,
+}: {
+  entry: ContractEntry
+  href: string
+  selected: boolean
+}): React.JSX.Element {
   return (
-    <span className="rounded border border-border bg-muted/60 px-1.5 py-0.5 font-mono text-[10px] text-muted-foreground">
-      {name}
-    </span>
-  )
-}
-
-function Message({ message, owner }: { message: InspectedMessage; owner?: string }): React.JSX.Element {
-  const [open, setOpen] = React.useState(false)
-  const schemas = (
-    [
-      ['input', message.input],
-      ['output', message.output],
-      ['payload', message.payload],
-    ] as Array<[string, unknown]>
-  ).filter(([, schema]) => schema !== undefined)
-  const hasSchema = schemas.length > 0
-
-  return (
-    <div className="rounded-md border">
-      <button type="button"
-        onClick={() => hasSchema && setOpen((o) => !o)}
-        disabled={!hasSchema}
-        className="flex w-full items-center gap-2 rounded-md px-3 py-1.5 text-left focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-ring"
+    <li>
+      <a
+        href={href}
+        aria-current={selected ? 'true' : undefined}
+        className={cn(
+          'flex scroll-mb-8 scroll-mt-10 items-center gap-3 px-3 py-1 text-xs text-muted-foreground hover:bg-accent/40 focus-visible:-outline-offset-2',
+          selected && 'bg-accent/60',
+        )}
       >
-        <FlavorBadge flavor={message.flavor} />
-        <span className="font-mono text-sm">{message.name}</span>
-        {owner ? <PluginChip name={owner} /> : null}
-        {hasSchema ? (
-          <ChevronRight
-            className={cn('ml-auto h-3.5 w-3.5 shrink-0 text-muted-foreground transition-transform', open && 'rotate-90')}
-          />
-        ) : null}
-      </button>
-      {open ? (
-        <div className="space-y-2 border-t p-3">
-          {schemas.map(([label, schema]) => (
-            <div key={label}>
-              <div className="mb-1 text-[10px] uppercase tracking-wide text-muted-foreground">{label}</div>
-              <Json data={schema} className="max-h-72" />
-            </div>
-          ))}
-          <p className="text-[10px] text-muted-foreground">
-            schema · best-effort (refinements / transforms may be dropped)
-          </p>
-        </div>
-      ) : null}
-    </div>
-  )
-}
-
-function Direction({
-  label,
-  dir,
-  messages,
-  ownerOf,
-}: {
-  label: string
-  dir: DirectionKey
-  messages: InspectedMessage[]
-  ownerOf: (dir: DirectionKey, name: string) => string | undefined
-}): React.JSX.Element | null {
-  if (messages.length === 0) return null
-  return (
-    <div>
-      <div className="mb-1.5 text-[11px] font-semibold uppercase tracking-wide text-muted-foreground">{label}</div>
-      <div className="flex flex-col gap-1.5">
-        {messages.map((m) => (
-          <Message key={m.name} message={m} owner={ownerOf(dir, m.name)} />
-        ))}
-      </div>
-    </div>
-  )
-}
-
-function Block({
-  title,
-  dir,
-  ownerOf,
-}: {
-  title: string
-  dir: InspectedDirectional
-  ownerOf: (dir: DirectionKey, name: string) => string | undefined
-}): React.JSX.Element | null {
-  if (dir.clientToServer.length === 0 && dir.serverToClient.length === 0) return null
-  // A titled section, NOT a card — the message rows are the only cards, so nothing nests.
-  return (
-    <section className="flex flex-col gap-3">
-      <h2 className="border-b pb-1.5 text-sm font-semibold">{title}</h2>
-      <Direction label="client → server" dir="clientToServer" messages={dir.clientToServer} ownerOf={ownerOf} />
-      <Direction label="server → client" dir="serverToClient" messages={dir.serverToClient} ownerOf={ownerOf} />
-    </section>
+        <span className="min-w-0 flex-1 truncate font-mono text-sm text-foreground" title={entry.message.name}>
+          {entry.message.name}
+        </span>
+        {hasNoSchema(entry.message) ? <span className="shrink-0">schema unavailable</span> : null}
+        <span className="w-14 shrink-0 truncate text-right" title={entry.plugin && `From the ${entry.plugin} plugin`}>
+          {entry.plugin}
+        </span>
+        <span className="flex w-24 shrink-0">
+          {/* the badge is a tint, and over a selected or hovered row its text would lose contrast */}
+          <span className="inline-flex rounded bg-card">
+            <FlavorBadge flavor={entry.message.flavor} />
+          </span>
+        </span>
+      </a>
+    </li>
   )
 }
 
 export function ContractExplorer({ contract }: { contract: InspectedContract }): React.JSX.Element {
-  const owners = React.useMemo(() => buildOwnerIndex(contract.plugins), [contract.plugins])
+  const { params } = useRoute()
+  const [text, setText] = useTextParam('text')
+  const [format, setFormat] = React.useState<SchemaFormat>('type')
+  const listRef = React.useRef<HTMLDivElement>(null)
+
+  const entries = React.useMemo(() => contractEntries(contract), [contract])
+  const filters = {
+    text,
+    kinds: parseList(params.kinds),
+    roles: parseList(params.roles),
+    plugins: parseList(params.plugins),
+  }
+  const shown = filterEntries(entries, filters)
+  const isFiltered = !!text || filters.kinds.length + filters.roles.length + filters.plugins.length > 0
+  const reset = (): void => {
+    setText('')
+    setRouteParams({ kinds: undefined, roles: undefined, plugins: undefined })
+  }
+
+  const roleOptions = unique(entries.map((entry) => entry.role ?? SHARED_ROLE)).map((role) => ({
+    value: role,
+    label: role,
+  }))
+  const pluginOptions = unique(entries.map((entry) => entry.plugin ?? HOST_OWNER))
+    .sort()
+    .map((plugin) => ({ value: plugin, label: plugin === HOST_OWNER ? 'your app' : plugin }))
+
+  const selected = findEntry(entries, params)
+  const selectedHref = selected && formatRoute(entryRoute(selected))
+  React.useLayoutEffect(() => {
+    if (selectedHref) listRef.current?.querySelector('[aria-current="true"]')?.scrollIntoView({ block: 'nearest' })
+  }, [selectedHref])
+  const closeDetail = (): void =>
+    setRouteParams({ name: undefined, direction: undefined, role: undefined }, { push: true })
+
   return (
-    <div className="flex max-w-3xl flex-col gap-6">
-      <Block
-        title="shared"
-        dir={contract.shared}
-        ownerOf={(dir, name) => ownerOfMessage(owners, undefined, dir, name)}
-      />
-      {Object.entries(contract.roles).map(([role, dir]) => (
-        <Block
-          key={role}
-          title={`role · ${role}`}
-          dir={dir}
-          ownerOf={(d, name) => ownerOfMessage(owners, role, d, name)}
+    // the two panes scroll on their own, so the page cancels the padding of the view around it
+    <div className="-m-4 flex h-[calc(100%+2rem)]">
+      <div className="flex w-120 max-w-1/2 shrink-0 flex-col gap-2 p-4">
+        <input
+          value={text}
+          onChange={(event) => setText(event.target.value)}
+          placeholder="Filter by name…"
+          aria-label="Filter entries by name"
+          className="w-full rounded-md border border-input bg-transparent px-2 py-1 text-xs"
         />
-      ))}
+        <div className="flex min-h-7 flex-wrap items-center gap-1.5 text-xs">
+          <MultiSelect
+            label="Kinds"
+            groups={kindGroups(entries)}
+            selected={new Set(filters.kinds as MessageFlavor[])}
+            onChange={(kinds) => setRouteParams({ kinds: formatList(kinds) })}
+          />
+          <MultiSelect
+            label="Roles"
+            groups={[{ label: '', options: roleOptions }]}
+            selected={new Set(filters.roles)}
+            onChange={(roles) => setRouteParams({ roles: formatList(roles) })}
+          />
+          {pluginOptions.some((option) => option.value !== HOST_OWNER) ? (
+            <MultiSelect
+              label="Plugins"
+              groups={[{ label: '', options: pluginOptions }]}
+              selected={new Set(filters.plugins)}
+              onChange={(plugins) => setRouteParams({ plugins: formatList(plugins) })}
+            />
+          ) : null}
+          <span role="status" className="ml-auto tabular-nums text-muted-foreground">
+            {shown.length} of {entries.length}
+          </span>
+          {isFiltered ? (
+            <Button size="xs" variant="ghost" onClick={reset}>
+              <X className="h-3 w-3" aria-hidden="true" />
+              Reset
+            </Button>
+          ) : null}
+        </div>
+        {entries.length === 0 ? (
+          <p className="text-sm text-muted-foreground">This contract declares no requests, events or topics.</p>
+        ) : shown.length === 0 ? (
+          <p className="text-sm text-muted-foreground">No entries match the filters.</p>
+        ) : (
+          <div ref={listRef} className="min-h-0 overflow-auto rounded-md border">
+            {groupEntries(shown).map((group) => (
+              <section key={`${group.role ?? ''} ${group.direction}`}>
+                <h2 className="sticky top-0 flex items-baseline gap-2 border-b bg-card px-3 py-1.5 text-xs font-normal text-muted-foreground">
+                  <span className="text-sm font-semibold text-foreground">{group.role ?? SHARED_ROLE}</span>
+                  {DIRECTION_LABELS[group.direction]}
+                  <span className="ml-auto tabular-nums">{group.entries.length}</span>
+                </h2>
+                <ul className="py-1">
+                  {group.entries.map((entry) => (
+                    <EntryRow
+                      key={entry.message.name}
+                      entry={entry}
+                      href={formatRoute({
+                        view: 'contract',
+                        params: mergeParams(params, entryRoute(entry).params ?? {}),
+                      })}
+                      selected={entry === selected}
+                    />
+                  ))}
+                </ul>
+              </section>
+            ))}
+          </div>
+        )}
+      </div>
+
+      {selected ? (
+        <ContractEntryDetail
+          entry={selected}
+          format={format}
+          onFormatChange={setFormat}
+          missingReason={missingSchemaReason(entries)}
+          onClose={closeDetail}
+        />
+      ) : (
+        <div className="flex min-w-0 flex-1 items-center justify-center border-l p-4 text-sm text-muted-foreground">
+          {params.name ? (
+            <p>
+              The contract has no entry named <span className="break-all font-mono text-foreground">{params.name}</span>
+              {params.role ? (
+                <>
+                  {' '}
+                  for the <span className="font-mono text-foreground">{params.role}</span> role
+                </>
+              ) : null}
+              .
+            </p>
+          ) : (
+            <p>Select an entry to read its types.</p>
+          )}
+        </div>
+      )}
     </div>
   )
 }

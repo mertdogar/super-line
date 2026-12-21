@@ -4,6 +4,25 @@ import { cn } from '@/lib/utils'
 
 export function Json({ data, className }: { data: unknown; className?: string }): React.JSX.Element {
   const text = React.useMemo(() => JSON.stringify(data, null, 2), [data])
+  return (
+    <CodeBlock text={text} copyLabel="Copy JSON" className={className}>
+      {text}
+    </CodeBlock>
+  )
+}
+
+/** Preformatted text with a copy button. `text` is what is copied; `children` is what is shown. */
+export function CodeBlock({
+  text,
+  copyLabel,
+  className,
+  children,
+}: {
+  text: string
+  copyLabel: string
+  className?: string
+  children: React.ReactNode
+}): React.JSX.Element {
   const [copied, setCopied] = React.useState(false)
 
   const copy = (): void => {
@@ -21,13 +40,13 @@ export function Json({ data, className }: { data: unknown; className?: string })
           className,
         )}
       >
-        {text}
+        {children}
       </pre>
       <button
         type="button"
         onClick={copy}
-        aria-label="Copy JSON"
-        title={copied ? 'Copied' : 'Copy JSON'}
+        aria-label={copyLabel}
+        title={copied ? 'Copied' : copyLabel}
         className="absolute right-2 top-2 rounded-md border bg-card/80 p-1.5 text-muted-foreground opacity-70 transition-opacity hover:text-foreground hover:opacity-100"
       >
         {copied ? <Check className="h-3.5 w-3.5" /> : <Copy className="h-3.5 w-3.5" />}

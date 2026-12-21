@@ -13,6 +13,7 @@ export function DetailPanel({
   label,
   onClose,
   placement = 'overlay',
+  className,
   children,
 }: {
   /** Accessible name. It must identify the entity: a new label means the panel was re-targeted. */
@@ -20,6 +21,7 @@ export function DetailPanel({
   onClose: () => void
   /** `sibling` takes its own width in a flex row instead of covering what is behind it. */
   placement?: 'overlay' | 'sibling'
+  className?: string
   children: React.ReactNode
 }): React.JSX.Element {
   const panelRef = React.useRef<HTMLElement>(null)
@@ -43,6 +45,7 @@ export function DetailPanel({
       className={cn(
         'w-104 max-w-full overflow-auto border-l bg-card p-4 focus-visible:-outline-offset-2',
         placement === 'overlay' ? 'absolute inset-y-0 right-0 z-10' : 'shrink-0',
+        className,
       )}
     >
       {children}

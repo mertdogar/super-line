@@ -146,8 +146,10 @@ export default function App(): React.JSX.Element {
 
   // Each view is left as it was: its nav link goes back to the selection and filters it had.
   const lastParams = React.useRef(new Map<View, RouteParams>())
+  const helpView = React.useRef<View>()
   React.useEffect(() => {
     lastParams.current.set(view, params)
+    if (view !== 'resources') helpView.current = view
   }, [view, params])
 
   const connect = React.useCallback(
@@ -458,7 +460,7 @@ export default function App(): React.JSX.Element {
                     onConnect={connect}
                   />
                 )}
-                {view === 'resources' && <ResourcesPage />}
+                {view === 'resources' && <ResourcesPage from={helpView.current} />}
               </div>
             )}
 

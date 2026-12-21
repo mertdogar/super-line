@@ -53,6 +53,37 @@ export function contributionCounts(plugin: InspectedPlugin): { collections: numb
   return { collections: c.collections.length, messages }
 }
 
+/**
+ * How the two halves of a plugin meet. `runtime-only` is normal for a plugin that adds nothing to the contract;
+ * `contract-only` is broken: its requests type-check, then fail with `NOT_FOUND`.
+ */
+export type PluginHalves = 'complete' | 'runtime-only' | 'contract-only'
+
+export function pluginHalves({ runtime, contract }: InspectedPlugin): PluginHalves {
+  if (!runtime) return 'contract-only'
+  return contract ? 'complete' : 'runtime-only'
+}
+
+export interface ContributionGroup {
+  role?: string
+  direction: Direction
+  names: string[]
+}
+
+/** The messages a plugin put on the contract, by role and direction; empty groups are left out. */
+export function contributionGroups({ contract }: InspectedPlugin): ContributionGroup[] {
+  const blocks = [[undefined, contract?.shared] as const, ...Object.entries(contract?.roles ?? {})]
+  return blocks
+    .flatMap(([role, block]) =>
+      (['clientToServer', 'serverToClient'] as const).map((direction) => ({
+        role,
+        direction,
+        names: block?.[direction] ?? [],
+      })),
+    )
+    .filter(({ names }) => names.length > 0)
+}
+
 /** True when the server reported plugins at all (older nodes omit the field entirely). */
 export function hasPluginInfo(contract: InspectedContract | null): boolean {
   return !!contract?.plugins

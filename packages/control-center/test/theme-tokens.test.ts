@@ -134,9 +134,6 @@ describe.each<Theme>(['light', 'dark'])('%s theme contrast', (theme) => {
   })
 })
 
-/** FLAVOR_COLORS stays hex until FlavorBadge stops appending hex alpha to it; then use --flavor-* and drop this. */
-const HEX_UNTIL_CONVERTED = ['lib/events.ts']
-
 describe('color tokens', () => {
   it('stay inside sRGB in light, so screens show the color that was checked', () => {
     const outside = [...tokens].filter(([, { light }]) => {
@@ -152,7 +149,6 @@ describe('color tokens', () => {
       /['"`]#[0-9a-f]{3,8}\b|\b(?:rgba?|hsla?|oklch)\(|-(?:slate|gray|zinc|neutral|stone|red|orange|amber|yellow|lime|green|emerald|teal|cyan|sky|blue|indigo|violet|purple|fuchsia|pink|rose)-\d{2,3}\b/i
     const offenders = readdirSync(source, { recursive: true, encoding: 'utf8' })
       .filter((file) => /\.tsx?$/.test(file) && palette.test(readFileSync(new URL(file, source), 'utf8')))
-      .filter((file) => !HEX_UNTIL_CONVERTED.includes(file))
     expect(offenders).toEqual([])
   })
 })

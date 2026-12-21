@@ -227,7 +227,7 @@ describe('event helpers', () => {
     expect(isErrorEvent(ev('msg.response', false))).toBe(true)
     expect(isErrorEvent(ev('msg.response', true))).toBe(false)
     expect(isErrorEvent(ev('connect'))).toBe(false)
-    expect(flavorColor('topic')).toMatch(/^#/)
+    expect(flavorColor('topic')).toBe('var(--flavor-event)')
   })
 })
 

@@ -1,4 +1,4 @@
-import http from 'node:http'
+import http, { type IncomingMessage } from 'node:http'
 import { connect, type AddressInfo } from 'node:net'
 import { afterEach, describe, expect, it } from 'vitest'
 import type { AuthOutcome, Handshake, RawConn } from '@super-line/core'
@@ -163,6 +163,28 @@ describe('http transport — lifecycle', () => {
     expect(events.closes).toEqual([1000])
     await waitFor(() => accepted[0]!.closes.length === 1)
     expect(accepted[0]!.closes).toEqual([1000])
+  })
+})
+
+describe('http transport — a client that leaves while authenticate is pending', () => {
+  it.each(['sse', 'handshake'])('never becomes a connection (%s)', async (endpoint) => {
+    let request: IncomingMessage | undefined
+    let finishAuthenticating = (): void => {}
+    const { url, accepted } = await listen(async (handshake) => {
+      request = handshake.raw as IncomingMessage
+      await new Promise<void>((resolve) => (finishAuthenticating = resolve))
+      return { role: 'user', ctx: {} }
+    })
+    const leaving = new AbortController()
+    const response = fetch(`${url}/superline/${endpoint}`, { signal: leaving.signal }).catch(() => undefined)
+    await waitFor(() => request !== undefined)
+    const gone = new Promise((resolve) => request!.socket.once('close', resolve))
+    leaving.abort()
+    await Promise.all([response, gone])
+
+    finishAuthenticating()
+    await tick(50)
+    expect(accepted).toHaveLength(0)
   })
 })
 

@@ -148,6 +148,7 @@ export function httpServerTransport(opts: HttpServerTransportOptions): ServerTra
       res.end()
       return undefined
     }
+    if (res.destroyed) return undefined // the client left meanwhile, so its 'close' has already fired and won't again
     return auth
   }
 

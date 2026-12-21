@@ -1,9 +1,12 @@
 import { afterEach, describe, expect, it, vi } from 'vitest'
 import * as z from 'zod'
 import { defineContract, defineContractPlugin, INSPECTOR_SUBPROTOCOL, SuperLineError } from '@super-line/core'
-import type { InspectedContract, Schema, TapEvent } from '@super-line/core'
+import type { CollectionInfo, InspectedContract, Schema, TapEvent } from '@super-line/core'
 import { MemoryBus, createInMemoryAdapter, type SuperLinePlugin } from '@super-line/server'
+import { authContract } from '@super-line/plugin-auth'
+import { chatContract } from '@super-line/plugin-chat'
 import { inspector } from '@super-line/plugin-inspector'
+import { memoryCollections } from '@super-line/collections-memory'
 import { connectInspector, createHarness, tick, waitFor } from './harness.js'
 
 const contract = defineContract({
@@ -141,6 +144,8 @@ const pluginContract = defineContract({
   plugins: [billingFragment, analyticsFragment],
 })
 
+const chatOnlyContract = defineContract({ roles: { user: {} }, plugins: [authContract(), chatContract()] })
+
 describe('inspector getContract (slice 3)', () => {
   it('returns structure + best-effort JSON Schema, falling back to structure-only per message', async () => {
     const { url } = await h.server(richContract, {
@@ -167,6 +172,26 @@ describe('inspector getContract (slice 3)', () => {
     expect(feed?.flavor).toBe('topic')
     expect(feed?.payload).toMatchObject({ type: 'object' })
 
+    insp.close()
+  })
+
+  it('describes entries behind a transform, and tells no value from an unavailable schema', async () => {
+    const { url } = await h.server(chatOnlyContract, {
+      authenticate: () => ({ role: 'user' as const, ctx: {} }),
+      collections: memoryCollections(),
+      plugins: [inspector()],
+    })
+    const insp = await connectInspector(url)
+    const { shared } = (await insp.request('getContract')) as InspectedContract
+    const entry = (name: string) => shared.clientToServer.find((m) => m.name === name)
+
+    expect(entry('sendMessage')?.input).toMatchObject({ properties: { content: { type: 'string' } } })
+    expect(entry('sendMessage')?.output).toMatchObject({ properties: { content: { type: 'string' } } })
+    expect(entry('whoami')?.input).toEqual({ not: {}, tsType: 'void' })
+    expect(shared.clientToServer.flatMap((m) => [m.input, m.output])).not.toContain(undefined)
+
+    const collections = (await insp.request('listCollections')) as CollectionInfo[]
+    expect(collections.filter((c) => c.schema === undefined)).toEqual([])
     insp.close()
   })
 

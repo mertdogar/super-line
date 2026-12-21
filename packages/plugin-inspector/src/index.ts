@@ -31,6 +31,7 @@ import {
   type CollectionQuery,
 } from '@super-line/core'
 import type { SuperLinePlugin, PluginChannel, ServerCrdtCollectionHandle } from '@super-line/server'
+import { describeSchema } from './json-schema.js'
 
 /** Options for {@link inspector}. */
 export interface InspectorOptions {
@@ -89,17 +90,6 @@ function resolveAuth(auth: InspectorAuth | undefined): ((handshake: Handshake) =
   }
 }
 
-// Best-effort schema → JSON Schema, via lazy, optional @standard-community/standard-json. The package (and
-// per-vendor converter) is optional — a missing/unsupported converter falls back to structure-only.
-async function loadJsonConverter(): Promise<((s: Schema) => Promise<unknown>) | null> {
-  try {
-    const mod = await import('@standard-community/standard-json')
-    return mod.toJsonSchema as unknown as (s: Schema) => Promise<unknown>
-  } catch {
-    return null
-  }
-}
-
 // The plugins this server is composed of (ADR-0016): the contract-time half (each merged fragment's keys,
 // read straight off the retained `contract.plugins`) joined by name with the runtime half (`ctx.plugins`).
 // A plugin present in only one half is reported as such — that asymmetry is the diagnostic.
@@ -129,25 +119,14 @@ function buildInspectedPlugins(contract: Contract, runtime: readonly string[]): 
 
 // getContract structure + best-effort JSON Schema for each message.
 async function buildInspectedContract(contract: Contract): Promise<InspectedContract> {
-  const toJsonSchema = await loadJsonConverter()
-  if (!toJsonSchema) return classifyContract(contract) // converter unavailable -> structure only
   const schemas = new Set<Schema>()
   classifyContract(contract, (s) => {
     schemas.add(s)
     return undefined
   })
-  const converted = new Map<Schema, unknown>()
-  await Promise.all(
-    [...schemas].map((s) =>
-      toJsonSchema(s).then(
-        (j) => {
-          converted.set(s, j)
-        },
-        () => {}, // unsupported vendor / missing per-vendor converter -> structure-only for this entry
-      ),
-    ),
-  )
-  return classifyContract(contract, (s) => converted.get(s))
+  const described = new Map<Schema, unknown>()
+  await Promise.all([...schemas].map(async (s) => described.set(s, await describeSchema(s))))
+  return classifyContract(contract, (s) => described.get(s))
 }
 
 // listCollections: structural info (name/key/references) + best-effort JSON Schema of each row for the graph.
@@ -155,22 +134,13 @@ async function buildCollectionInfos(
   contract: Contract,
   infos: { name: string; key: string; references: Record<string, string> }[],
 ): Promise<CollectionInfo[]> {
-  const toJsonSchema = await loadJsonConverter()
   const defs = contract.collections ?? {}
   return Promise.all(
     infos.map(async (info) => {
       const def = defs[info.name]
-      const schema = def?.schema
-      let json: unknown
-      if (toJsonSchema && schema) {
-        try {
-          json = await toJsonSchema(schema) // may throw sync (no per-vendor converter) or reject — either way, structure-only
-        } catch {
-          json = undefined
-        }
-      }
+      const schema = def && (await describeSchema(def.schema))
       const crdt = def ? isCrdtCollection(def) : false
-      return { ...info, crdt, ...(json !== undefined ? { schema: json } : {}) } satisfies CollectionInfo
+      return { ...info, crdt, ...(schema !== undefined ? { schema } : {}) } satisfies CollectionInfo
     }),
   )
 }

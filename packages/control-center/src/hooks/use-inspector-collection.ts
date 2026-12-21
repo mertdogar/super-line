@@ -1,47 +1,75 @@
-import { useCallback, useEffect, useState, useSyncExternalStore } from 'react'
+import { useCallback, useEffect, useState } from 'react'
 import type { CollectionQuery } from '@super-line/core'
 import type { LiveRowSet } from '@super-line/client'
 import type { InspectorClient } from '@/lib/inspector-client'
 
-const EMPTY_ARRAY: any[] = []
+export interface CollectionState<Row> {
+  rows: Row[]
+  /** No answer yet, so empty `rows` say nothing about the collection. */
+  loading: boolean
+  error: string | null
+}
 
-export function useInspectorCollection<T = unknown>(
+const LOADING: CollectionState<never> = { rows: [], loading: true, error: null }
+
+/**
+ * Follow a collection for as long as the inspector is connected. A live row set does not outlive its
+ * socket, so each reopen subscribes again, and the old rows go away with the subscription that kept them current.
+ */
+export function watchCollection<Row>(
+  client: InspectorClient,
+  collection: string,
+  query: CollectionQuery,
+  onState: (state: CollectionState<Row>) => void,
+): () => void {
+  let current: LiveRowSet | undefined
+  const closeCurrent = (): void => {
+    current?.close()
+    current = undefined
+  }
+  const offStatus = client.onStatus((status) => {
+    closeCurrent()
+    onState(LOADING)
+    if (status !== 'open') return
+    const rowSet = client.subscribeCollection(collection, query)
+    current = rowSet
+    const publish = (): void => onState({ rows: rowSet.rows() as Row[], loading: false, error: null })
+    rowSet.ready.then(
+      () => {
+        if (current !== rowSet) return
+        rowSet.subscribe(publish)
+        publish()
+      },
+      (error: unknown) => {
+        if (current !== rowSet) return
+        closeCurrent()
+        onState({ rows: [], loading: false, error: error instanceof Error ? error.message : String(error) })
+      },
+    )
+  })
+  return () => {
+    offStatus()
+    closeCurrent()
+  }
+}
+
+export function useInspectorCollection<Row = unknown>(
   client: InspectorClient | null,
   collection: string,
-  query?: CollectionQuery
-): { rows: T[], error?: unknown } {
+  query?: CollectionQuery,
+): CollectionState<Row> & { retry: () => void } {
   const queryKey = JSON.stringify(query ?? {})
-  const [sub, setSub] = useState<LiveRowSet | null>(null)
-  const [error, setError] = useState<unknown>()
+  const [state, setState] = useState<CollectionState<Row>>(LOADING)
+  const [attempt, setAttempt] = useState(0)
 
   useEffect(() => {
     if (!client) {
-      setSub(null)
+      setState(LOADING)
       return
     }
-    setError(undefined)
-    const newSub = client.subscribeCollection(collection, JSON.parse(queryKey))
-    setSub(newSub)
-    newSub.ready.catch(setError)
-    return () => {
-      newSub.close()
-    }
-  }, [client, collection, queryKey])
+    return watchCollection<Row>(client, collection, JSON.parse(queryKey) as CollectionQuery, setState)
+  }, [client, collection, queryKey, attempt])
 
-  const subscribe = useCallback((onChange: () => void) => {
-    if (!sub) return () => {}
-    const off = sub.subscribe(onChange)
-    let active = true
-    sub.ready.then(() => { if (active) onChange() })
-    return () => {
-      active = false
-      off()
-    }
-  }, [sub])
-
-  const getRows = useCallback(() => (sub?.rows() as T[] | undefined) ?? EMPTY_ARRAY as T[], [sub])
-  
-  const rows = useSyncExternalStore(subscribe, getRows, () => EMPTY_ARRAY as T[])
-
-  return { rows, error }
+  const retry = useCallback(() => setAttempt((previous) => previous + 1), [])
+  return { ...state, retry }
 }

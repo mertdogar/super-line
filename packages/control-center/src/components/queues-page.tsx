@@ -1,256 +1,299 @@
 import * as React from 'react'
+import { X } from 'lucide-react'
 import type { CollectionQuery } from '@super-line/core'
+import type { QueueJob, QueueSlot } from '@super-line/plugin-queue'
 import type { InspectorClient } from '@/lib/inspector-client'
 import { useInspectorCollection } from '@/hooks/use-inspector-collection'
-import { formatTime, formatSpan } from '@/lib/events'
+import { formatSpan } from '@/lib/events'
+import {
+  emptyJobFilters,
+  formatFullTimestamp,
+  formatTimestamp,
+  inputPreview,
+  jobDurationMs,
+  jobFiltersActive,
+  jobState,
+  JOB_STATE_LABELS,
+  JOB_TIME_WINDOWS,
+  matchesJobFilters,
+  QUEUE_JOBS_COLLECTION,
+  QUEUE_SLOTS_COLLECTION,
+  shortJobId,
+  slotUsage,
+  summarizeJobs,
+  type JobFilters,
+  type JobState,
+} from '@/lib/queue'
+import { JobDetail } from '@/components/job-detail'
+import { JobStateLabel } from '@/components/job-state'
 import { MultiSelect, type MultiSelectGroup } from '@/components/multi-select'
-import { DetailPanel } from '@/components/detail-panel'
-import { Button } from '@/components/ui/button'
-import { Json } from '@/components/json-view'
-import { Play, CheckCircle2, XCircle, Clock, AlertCircle } from 'lucide-react'
-import { cn } from '@/lib/utils'
-import type { QueueJob } from '@super-line/plugin-queue'
-
-function StatusChip({ job }: { job: QueueJob }): React.JSX.Element | null {
-  const { status, lastError } = job
-
-  if (lastError) {
-    return (
-      <div className="inline-flex items-center gap-1.5 rounded-full border border-red-500/30 bg-red-500/10 px-2.5 py-0.5 text-xs text-red-500">
-        <XCircle className="h-3.5 w-3.5" />
-        <span>Failed</span>
-      </div>
-    )
-  }
-
-  switch (status) {
-    case 'completed':
-      return (
-        <div className="inline-flex items-center gap-1.5 rounded-full border border-green-500/30 bg-green-500/10 px-2.5 py-0.5 text-xs text-green-500">
-          <CheckCircle2 className="h-3.5 w-3.5" />
-          <span>Completed</span>
-        </div>
-      )
-    case 'running':
-      return (
-        <div className="inline-flex items-center gap-1.5 rounded-full border border-blue-500/30 bg-blue-500/10 px-2.5 py-0.5 text-xs text-blue-500">
-          <Play className="h-3.5 w-3.5" />
-          <span>Running</span>
-        </div>
-      )
-    case 'failed':
-      return (
-        <div className="inline-flex items-center gap-1.5 rounded-full border border-red-500/30 bg-red-500/10 px-2.5 py-0.5 text-xs text-red-500">
-          <XCircle className="h-3.5 w-3.5" />
-          <span>Failed</span>
-        </div>
-      )
-    case 'queued':
-      return (
-        <div className="inline-flex items-center gap-1.5 rounded-full border border-yellow-500/30 bg-yellow-500/10 px-2.5 py-0.5 text-xs text-yellow-500">
-          <Clock className="h-3.5 w-3.5" />
-          <span>Queued</span>
-        </div>
-      )
-    case 'cancelled':
-      return (
-        <div className="inline-flex items-center gap-1.5 rounded-full border border-zinc-500/30 bg-zinc-500/10 px-2.5 py-0.5 text-xs text-zinc-500">
-          <AlertCircle className="h-3.5 w-3.5" />
-          <span>Cancelled</span>
-        </div>
-      )
-  }
-  return null
-}
+import { QueueError } from '@/components/queue-error'
+import { QueueSchedules } from '@/components/queue-schedules'
+import { cn, plural } from '@/lib/utils'
 
 /** Newest-N window the page holds live. Retention keeps completed jobs for a day and failures for a week, so
  * an unbounded subscription would both scan and re-sort the whole table on every change. */
 const JOB_WINDOW = 500
 const JOB_QUERY: CollectionQuery = { orderBy: [{ field: 'createdAt', dir: 'desc' }], limit: JOB_WINDOW }
 
-export function QueuesPage({ client }: { client: InspectorClient | null }): React.JSX.Element {
-  const { rows: jobs } = useInspectorCollection<QueueJob>(client, 'queueJobs', JOB_QUERY)
+const STATE_GROUPS: MultiSelectGroup<JobState>[] = [
+  {
+    label: '',
+    options: (Object.keys(JOB_STATE_LABELS) as JobState[]).map((state) => ({
+      value: state,
+      label: JOB_STATE_LABELS[state],
+    })),
+  },
+]
 
-  const [selectedQueues, setSelectedQueues] = React.useState<Set<string>>(new Set())
-  const [selectedStatus, setSelectedStatus] = React.useState<Set<string>>(new Set())
+function useNow(): number {
+  const [now, setNow] = React.useState(Date.now)
+  React.useEffect(() => {
+    const timer = setInterval(() => setNow(Date.now()), 1000)
+    return () => clearInterval(timer)
+  }, [])
+  return now
+}
+
+/** Memoized, with `now` passed to running jobs only, so the clock and each job update re-render only what moved. */
+const JobRow = React.memo(function JobRow({
+  job,
+  today,
+  now,
+  selected,
+  onSelect,
+}: {
+  job: QueueJob
+  today: number
+  now?: number
+  selected: boolean
+  onSelect: (id: string) => void
+}): React.JSX.Element {
+  const duration = jobDurationMs(job, now ?? today)
+  return (
+    <tr
+      onClick={() => onSelect(job.id)}
+      className={cn(
+        'cursor-pointer border-b text-xs text-muted-foreground last:border-0 hover:bg-accent/40',
+        selected && 'bg-accent/60',
+      )}
+    >
+      <td className="px-3 py-1.5">
+        {/* no handler of its own: Enter and Space click the button, and the click reaches the row */}
+        <button
+          type="button"
+          aria-expanded={selected}
+          title={job.id}
+          className="block max-w-full truncate rounded font-mono text-foreground focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring"
+        >
+          {shortJobId(job.id)}
+        </button>
+      </td>
+      <td className="px-3 py-1.5">
+        <JobStateLabel state={jobState(job)} />
+      </td>
+      <td className="truncate px-3 py-1.5 font-mono" title={job.queue}>
+        {job.queue}
+      </td>
+      <td className="truncate px-3 py-1.5 font-mono text-foreground">{inputPreview(job) || '—'}</td>
+      <td
+        className={cn('truncate px-3 py-1.5', job.status === 'failed' && 'text-destructive')}
+        title={job.lastError?.message}
+      >
+        {job.lastError?.message ?? '—'}
+      </td>
+      <td className="whitespace-nowrap px-3 py-1.5 tabular-nums">
+        {job.attempt} of {job.maxAttempts}
+      </td>
+      <td className="whitespace-nowrap px-3 py-1.5 tabular-nums">
+        {duration === undefined ? '—' : formatSpan(duration)}
+      </td>
+      <td className="whitespace-nowrap px-3 py-1.5 tabular-nums" title={formatFullTimestamp(job.createdAt)}>
+        {formatTimestamp(job.createdAt, today)}
+      </td>
+    </tr>
+  )
+})
+
+function Count({ children }: { children: React.ReactNode }): React.JSX.Element {
+  return <span className="font-medium tabular-nums text-foreground">{children}</span>
+}
+
+function JobCounts({
+  shown,
+  loaded,
+  filters,
+}: {
+  shown: QueueJob[]
+  loaded: number
+  filters: JobFilters
+}): React.JSX.Element {
+  const { running, failed, finished, failedPercent } = React.useMemo(() => summarizeJobs(shown), [shown])
+  const loadedLabel = loaded >= JOB_WINDOW ? `newest ${loaded} jobs` : plural(loaded, 'job')
+  return (
+    <span className="flex flex-wrap gap-x-4">
+      <span>
+        {jobFiltersActive(filters) ? (
+          <>
+            <Count>{shown.length}</Count> of {loadedLabel}
+          </>
+        ) : (
+          <Count>{loadedLabel}</Count>
+        )}
+      </span>
+      {/* a status filter decides these numbers itself, so they would say nothing about the queue */}
+      {filters.states.size === 0 ? (
+        <>
+          <span>
+            <Count>{running}</Count> running
+          </span>
+          {failedPercent !== undefined ? (
+            <span title="Completed and failed jobs in this list. Retention can remove completed jobs earlier than failed ones, which raises the share.">
+              <Count>{failedPercent}%</Count> failed ({failed} of {finished} finished)
+            </span>
+          ) : null}
+        </>
+      ) : null}
+    </span>
+  )
+}
+
+export function QueuesPage({ client }: { client: InspectorClient | null }): React.JSX.Element {
+  const jobs = useInspectorCollection<QueueJob>(client, QUEUE_JOBS_COLLECTION, JOB_QUERY)
+  const slots = useInspectorCollection<QueueSlot>(client, QUEUE_SLOTS_COLLECTION)
+  const now = useNow()
+  const today = new Date(now).setHours(0, 0, 0, 0)
+
+  const [filters, setFilters] = React.useState(emptyJobFilters)
+  const patch = (changed: Partial<JobFilters>): void => setFilters((previous) => ({ ...previous, ...changed }))
   const [selectedJobId, setSelectedJobId] = React.useState<string | null>(null)
-  
-  const uniqueQueues = React.useMemo(() => Array.from(new Set(jobs.map(j => j.queue))).sort(), [jobs])
-  const queueGroups: MultiSelectGroup[] = [
-    {
-      label: 'Queues',
-      options: uniqueQueues.map(q => ({ value: q, label: q }))
-    }
-  ]
-  const statusGroups: MultiSelectGroup[] = [
-    {
-      label: 'Status',
-      options: [
-        { value: 'queued', label: 'Queued' },
-        { value: 'running', label: 'Running' },
-        { value: 'completed', label: 'Completed' },
-        { value: 'failed', label: 'Failed' },
-        { value: 'cancelled', label: 'Cancelled' },
-      ]
-    }
-  ]
-  
-  const filteredJobs = React.useMemo(() => {
-    return jobs
-      .filter(j => selectedQueues.size === 0 || selectedQueues.has(j.queue))
-      .filter(j => selectedStatus.size === 0 || selectedStatus.has(j.status))
-      .sort((a, b) => b.createdAt - a.createdAt)
-  }, [jobs, selectedQueues, selectedStatus])
-  
-  const activeJob = selectedJobId ? jobs.find(j => j.id === selectedJobId) : null
+  const closeDetail = React.useCallback(() => setSelectedJobId(null), [])
+
+  const usage = React.useMemo(() => slotUsage(slots.rows), [slots.rows])
+  const queueGroups = React.useMemo<MultiSelectGroup[]>(() => {
+    const names = new Set([...usage.map((slot) => slot.queue), ...jobs.rows.map((job) => job.queue), ...filters.queues])
+    return [{ label: '', options: [...names].sort().map((name) => ({ value: name, label: name })) }]
+  }, [usage, jobs.rows, filters.queues])
+
+  const filterNow = filters.windowMs === null ? 0 : now
+  const shownJobs = React.useMemo(
+    () => jobs.rows.filter((job) => matchesJobFilters(job, filters, filterNow)),
+    [jobs.rows, filters, filterNow],
+  )
+  const selectedJob = selectedJobId ? jobs.rows.find((job) => job.id === selectedJobId) : undefined
 
   return (
-    <div className="flex h-full flex-col">
-      <div className="flex flex-none items-center justify-between border-b bg-card px-4 py-3">
-        <div>
-          <h1 className="text-xl font-bold tracking-tight">Background Jobs Monitor</h1>
-          <p className="mt-1 flex gap-4 text-sm text-muted-foreground">
-            <span><strong className="text-foreground">{jobs.length}</strong> Jobs{jobs.length >= JOB_WINDOW ? ' (newest)' : ''}</span>
-            <span><strong className="text-foreground">{jobs.filter(j => j.status === 'running').length}</strong> Active Workers</span>
-            <span><strong className="text-foreground">{jobs.length ? Math.round((jobs.filter(j => j.status === 'failed').length / jobs.length) * 100) : 0}%</strong> Error Rate</span>
-          </p>
+    <div className="flex h-full flex-col gap-2">
+      <div className="flex flex-wrap items-center gap-1.5">
+        <input
+          value={filters.text}
+          onChange={(event) => patch({ text: event.target.value })}
+          placeholder="Filter jobs…"
+          aria-label="Filter jobs"
+          className="w-36 rounded-md border bg-transparent px-2 py-1 text-xs outline-none focus:ring-1 focus:ring-ring"
+        />
+        <MultiSelect label="Queues" groups={queueGroups} selected={filters.queues} onChange={(queues) => patch({ queues })} />
+        <MultiSelect label="Statuses" groups={STATE_GROUPS} selected={filters.states} onChange={(states) => patch({ states })} />
+        <div role="group" aria-label="Created in the last" className="inline-flex overflow-hidden rounded-md border text-xs">
+          {JOB_TIME_WINDOWS.map((timeWindow) => (
+            <button
+              type="button"
+              key={timeWindow.label}
+              onClick={() => patch({ windowMs: timeWindow.ms })}
+              aria-pressed={filters.windowMs === timeWindow.ms}
+              title={timeWindow.ms === null ? 'Any creation time' : `Created in the last ${timeWindow.label}`}
+              className={cn(
+                'px-2 py-1 transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-ring',
+                filters.windowMs === timeWindow.ms
+                  ? 'bg-accent text-accent-foreground'
+                  : 'text-muted-foreground hover:bg-accent/40',
+              )}
+            >
+              {timeWindow.label}
+            </button>
+          ))}
         </div>
-        
-        <div className="flex items-center gap-4 rounded-xl border bg-background/50 p-2 shadow-sm backdrop-blur-sm">
-          <div className="flex flex-col gap-1">
-            <span className="text-[10px] uppercase text-muted-foreground font-semibold px-1">Queues</span>
-            <MultiSelect label="Queues" groups={queueGroups} selected={selectedQueues} onChange={setSelectedQueues} />
-          </div>
-          <div className="flex flex-col gap-1">
-            <span className="text-[10px] uppercase text-muted-foreground font-semibold px-1">Status</span>
-            <MultiSelect label="Status" groups={statusGroups} selected={selectedStatus} onChange={setSelectedStatus} />
-          </div>
-          <div className="flex flex-col gap-1">
-            <span className="text-[10px] uppercase text-muted-foreground font-semibold px-1">Date Range</span>
-            <div className="inline-flex h-[26px] items-center rounded-md border border-border bg-accent/20 px-3 text-xs text-muted-foreground">
-              Oct 20 - Oct 27
-            </div>
-          </div>
-          <div className="flex flex-col gap-1">
-            <span className="text-[10px] uppercase text-muted-foreground font-semibold px-1">Cycle Time</span>
-            <div className="inline-flex h-[26px] items-center gap-2 rounded-md px-1 text-xs">
-              <span className="text-[10px] text-muted-foreground">0s</span>
-              <div className="h-1.5 w-24 rounded-full bg-accent relative overflow-hidden">
-                <div className="absolute inset-y-0 left-0 w-full bg-primary/40 rounded-full"></div>
-                <div className="absolute inset-y-0 left-0 w-3/4 bg-primary rounded-full"></div>
-              </div>
-              <span className="text-[10px] text-muted-foreground">Max</span>
-            </div>
-          </div>
-        </div>
+        {jobFiltersActive(filters) ? (
+          <button
+            type="button"
+            onClick={() => setFilters(emptyJobFilters())}
+            className="ml-auto inline-flex items-center gap-1.5 rounded-md border px-2 py-1 text-xs text-muted-foreground transition-colors hover:bg-accent/40 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring"
+          >
+            <X className="h-3 w-3" />
+            Reset
+          </button>
+        ) : null}
       </div>
-      
-      <div className="flex-1 overflow-auto bg-[#09090b] p-4">
-        <div className="rounded-xl border bg-card/50 shadow-sm backdrop-blur-sm">
-          <table className="w-full text-left text-sm">
-            <thead className="border-b bg-muted/20 text-xs uppercase tracking-wider text-muted-foreground">
-              <tr>
-                <th className="px-4 py-3 font-medium">#</th>
-                <th className="px-4 py-3 font-medium">Status</th>
-                <th className="px-4 py-3 font-medium">Queue</th>
-                <th className="px-4 py-3 font-medium">Summary</th>
-                <th className="px-4 py-3 font-medium">Node</th>
-                <th className="px-4 py-3 font-medium">Cycle Time</th>
-                <th className="px-4 py-3 font-medium">Created At</th>
-              </tr>
-            </thead>
-            <tbody className="divide-y divide-border/50">
-              {filteredJobs.length === 0 ? (
-                <tr>
-                  <td colSpan={7} className="px-4 py-8 text-center text-muted-foreground">
-                    No jobs found
-                  </td>
-                </tr>
-              ) : null}
-              {filteredJobs.map((job, idx) => (
-                <tr 
-                  key={job.id} 
-                  onClick={() => setSelectedJobId(job.id)}
-                  className={cn(
-                    "cursor-pointer transition-colors hover:bg-accent/40",
-                    selectedJobId === job.id && "bg-accent/60"
-                  )}
-                >
-                  <td className="px-4 py-3 text-muted-foreground">{idx + 1}</td>
-                  <td className="px-4 py-3"><StatusChip job={job} /></td>
-                  <td className="px-4 py-3">
-                    <span className="rounded-md bg-accent/50 px-2 py-1 text-xs font-mono">{job.queue}</span>
-                  </td>
-                  <td className="px-4 py-3 font-medium truncate max-w-[200px]">
-                    {job.id}
-                  </td>
-                  <td className="px-4 py-3 text-muted-foreground font-mono text-xs">
-                    {/* node attribution is cleared when a job settles, so this shows only for running jobs */}
-                    {job.nodeKey ?? '--'}
-                  </td>
-                  <td className="px-4 py-3 text-muted-foreground">
-                    {job.finishedAt && job.startedAt ? formatSpan(job.finishedAt - job.startedAt) : '--'}
-                  </td>
-                  <td className="px-4 py-3 text-muted-foreground text-xs whitespace-nowrap">
-                    {formatTime(job.createdAt)}
-                  </td>
-                </tr>
+
+      {jobs.loading || jobs.error ? null : (
+        <div className="flex flex-wrap items-center justify-between gap-x-6 gap-y-1 text-xs text-muted-foreground">
+          <JobCounts shown={shownJobs} loaded={jobs.rows.length} filters={filters} />
+          {usage.length > 0 ? (
+            <span className="flex flex-wrap gap-x-4">
+              Slots in use
+              {usage.map((slot) => (
+                <span key={slot.queue}>
+                  <span className="font-mono">{slot.queue}</span>{' '}
+                  <Count>
+                    {slot.used} of {slot.total}
+                  </Count>
+                </span>
               ))}
-            </tbody>
-          </table>
+            </span>
+          ) : null}
         </div>
-      </div>
-      
-      {activeJob && (
-        <DetailPanel label="Job Details" onClose={() => setSelectedJobId(null)}>
-          <div className="flex items-center justify-between mb-4">
-            <h2 className="text-lg font-semibold">Job Details</h2>
-            <Button variant="ghost" size="sm" onClick={() => setSelectedJobId(null)}>
-              Close
-            </Button>
-          </div>
-          
-          <div className="flex flex-wrap items-center gap-3 mb-6">
-            <div className="rounded-md border bg-card/40 px-2.5 py-1 text-xs font-mono text-muted-foreground">
-              {activeJob.id}
-            </div>
-            <StatusChip job={activeJob} />
-            <div className="rounded-md border bg-card/40 px-2.5 py-1 text-xs font-mono text-muted-foreground">
-              {activeJob.nodeKey ?? 'unassigned'}
-            </div>
-            <div className="rounded-md border bg-card/40 px-2.5 py-1 text-xs font-mono text-muted-foreground">
-              Attempt: {activeJob.attempt}/{activeJob.maxAttempts}
-            </div>
-          </div>
-          
-          <div className="flex flex-col gap-4">
-            <div>
-              <h3 className="mb-2 text-sm font-semibold uppercase tracking-wider text-muted-foreground">Input</h3>
-              <div className="rounded-md border bg-card/50 overflow-hidden">
-                <Json data={activeJob.input} className="max-h-96" />
-              </div>
-            </div>
-            
-            {activeJob.result !== undefined && (
-              <div>
-                <h3 className="mb-2 text-sm font-semibold uppercase tracking-wider text-muted-foreground">Output</h3>
-                <div className="rounded-md border bg-card/50 overflow-hidden">
-                  <Json data={activeJob.result} className="max-h-96" />
-                </div>
-              </div>
-            )}
-            
-            {activeJob.lastError !== undefined && (
-              <div>
-                <h3 className="mb-2 text-sm font-semibold uppercase tracking-wider text-destructive">Last Error</h3>
-                <div className="rounded-md border border-destructive/30 bg-destructive/10 overflow-hidden">
-                  <Json data={activeJob.lastError} className="max-h-96" />
-                </div>
-              </div>
-            )}
-          </div>
-        </DetailPanel>
       )}
+      {slots.error ? <QueueError subject="slots" error={slots.error} onRetry={slots.retry} /> : null}
+
+      <div className="flex min-h-0 flex-1 flex-col">
+        {jobs.error ? (
+          <QueueError subject="jobs" error={jobs.error} onRetry={jobs.retry} />
+        ) : jobs.loading ? (
+          <p className="text-sm text-muted-foreground">Loading jobs…</p>
+        ) : jobs.rows.length === 0 ? (
+          <p className="text-sm text-muted-foreground">No jobs yet. A job appears here when a server enqueues one.</p>
+        ) : shownJobs.length === 0 ? (
+          <p className="text-sm text-muted-foreground">No jobs match the filters.</p>
+        ) : (
+          <div className="min-h-0 overflow-auto rounded-md border">
+            <table className="w-full min-w-6xl table-fixed border-collapse text-sm">
+              <thead>
+                <tr className="border-b bg-card/50 text-left text-[11px] uppercase tracking-wide text-muted-foreground">
+                  <th className="w-72 px-3 py-2 font-medium">job</th>
+                  <th className="w-28 px-3 py-2 font-medium">status</th>
+                  <th className="w-32 px-3 py-2 font-medium">queue</th>
+                  <th className="px-3 py-2 font-medium">input</th>
+                  <th className="px-3 py-2 font-medium">last error</th>
+                  <th className="w-24 px-3 py-2 font-medium">attempts</th>
+                  <th
+                    className="w-24 px-3 py-2 font-medium"
+                    title="First start to finish, including waits between attempts"
+                  >
+                    duration
+                  </th>
+                  <th className="w-40 px-3 py-2 font-medium">created</th>
+                </tr>
+              </thead>
+              <tbody>
+                {shownJobs.map((job) => (
+                  <JobRow
+                    key={job.id}
+                    job={job}
+                    today={today}
+                    now={job.status === 'running' ? now : undefined}
+                    selected={job.id === selectedJobId}
+                    onSelect={setSelectedJobId}
+                  />
+                ))}
+              </tbody>
+            </table>
+          </div>
+        )}
+      </div>
+
+      <QueueSchedules client={client} now={now} />
+
+      {selectedJob ? <JobDetail job={selectedJob} now={now} onClose={closeDetail} /> : null}
     </div>
   )
 }

@@ -1,6 +1,6 @@
 {
   "name": "@super-line/plugin-peer",
-  "version": "0.1.2",
+  "version": "0.1.3",
   "type": "module",
   "description": "Direct client-to-client rooms for super-line — the server admits and signals, then WebRTC data channels carry the data. A paired plugin (contract · server · client).",
   "license": "MIT",

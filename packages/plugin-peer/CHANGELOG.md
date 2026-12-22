@@ -3,6 +3,12 @@
 Generated from conventional commits by [git-cliff](https://git-cliff.org) —
 run `pnpm changelog` rather than editing by hand.
 
+## [plugin-peer-v0.1.3] — 2026-12-22
+
+### Bug Fixes
+
+- **plugin-peer:** Deliver a farewell before the link closes, so members of a room its creator ended no longer close as lost ([1ba5ca8])
+
 ## [plugin-peer-v0.1.2] — 2026-12-22
 
 ### Bug Fixes

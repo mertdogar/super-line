@@ -3,11 +3,33 @@
 Generated from conventional commits by [git-cliff](https://git-cliff.org) —
 run `pnpm changelog` rather than editing by hand.
 
-## Unreleased
+## 2026-12-22
 
 ### Features
 
+- **control-center:** Mask likely secrets in Queues and connection details ([d9a1706])
+- **control-center:** A Live feed that keeps thousands of events, says what failed, and survives switching views ([4a44367])
+- **control-center:** Topology shows real traffic, Connections can be filtered, sorted and linked ([b2b1716])
+- **control-center:** Safer Settings, recent endpoints, and Queues with linkable jobs ([4f0d136])
+- **control-center:** Show void for an entry that takes or returns nothing ([1a9f4d7])
 - **control-center:** Readable Collections with real columns, masked secrets and honest counts ([5922d92])
+
+### Bug Fixes
+
+- **control-center:** Mask API keys and JWTs under any name, count traffic as it arrives, and keep rows when a reload fails ([4b90ac4])
+- **server,collections-crdt-memory:** Send a document write made in reaction to another node's edit ([b459a50])
+- **server:** Report a relayed row change only on the node that wrote it ([7695b72])
+- **control-center:** Keep the whole graph visible beside a panel, and show a focus ring only after a key opens it ([92739b2])
+- **plugin-inspector:** Describe schemas that contain a transform, and ones that take nothing ([46237cc])
+
+### Testing
+
+- **multiplayer-cloudflare:** Wait for client peers to finish closing after a shutdown ([360e26c])
+
+### Documentation
+
+- Describe the Control Center as it is now, with links, shortcuts, Queues and masked secrets ([8a3dbb2])
+- **changelog:** Root aggregate for server 0.27.0, transport-websocket 0.11.1, transport-http 0.6.1, transport-libp2p 0.6.1 ([80d1833])
 
 ## 2026-12-21
 

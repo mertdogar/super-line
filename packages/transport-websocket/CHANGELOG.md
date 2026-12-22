@@ -3,6 +3,12 @@
 Generated from conventional commits by [git-cliff](https://git-cliff.org) —
 run `pnpm changelog` rather than editing by hand.
 
+## [transport-websocket-v0.12.0] — 2026-12-22
+
+### Features
+
+- **core,client,server,transport-websocket,transport-loopback:** A close carries its reason to the app ([a859a1a])
+
 ## [transport-websocket-v0.11.1] — 2026-12-21
 
 ### Bug Fixes

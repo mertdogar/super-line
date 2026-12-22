@@ -3,6 +3,16 @@
 Generated from conventional commits by [git-cliff](https://git-cliff.org) —
 run `pnpm changelog` rather than editing by hand.
 
+## [core-v0.25.0] — 2026-12-22
+
+### Features
+
+- **core,client,server,transport-websocket,transport-loopback:** A close carries its reason to the app ([a859a1a])
+
+### Bug Fixes
+
+- **server:** A malformed client frame can no longer crash the process ([d96f5cf])
+
 ## [core-v0.24.1] — 2026-12-13
 
 ### Features

@@ -3,6 +3,12 @@
 Generated from conventional commits by [git-cliff](https://git-cliff.org) —
 run `pnpm changelog` rather than editing by hand.
 
+## [transport-loopback-v0.8.0] — 2026-12-22
+
+### Features
+
+- **core,client,server,transport-websocket,transport-loopback:** A close carries its reason to the app ([a859a1a])
+
 ## [transport-loopback-v0.7.0] — 2026-10-18
 
 ### Features

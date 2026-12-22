@@ -7,6 +7,16 @@ run `pnpm changelog` rather than editing by hand.
 
 ### Bug Fixes
 
+- **client:** Keep growing the reconnect delay when a server accepts and then closes ([8004d66])
+
+### Documentation
+
+- **changelog:** Root aggregate for plugin-chat 0.13.2 ([71cb16b])
+
+## 2026-12-22
+
+### Bug Fixes
+
 - **plugin-chat:** Keep every message newer than the loaded pages in useChatHistory ([60538b2])
 
 ### Documentation

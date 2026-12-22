@@ -5,6 +5,23 @@ run `pnpm changelog` rather than editing by hand.
 
 ## 2026-12-22
 
+### Features
+
+- **plugin-chat:** Index messages by channel and time, and memberships by user and channel ([0c30b86])
+- **react-chat-cloudflare:** Message reactions and file attachments ([ec2391a])
+- **examples:** React-chat-cloudflare, a multi-tenant chat with one Durable Object per organization ([0aa9bbd])
+
+### Bug Fixes
+
+- **collections-sqlite,collections-cloudflare:** Keep a long list of strings in SQL on a Durable Object ([5d5e2cc])
+- **react-chat-cloudflare:** Keep a removed member out, and let a failed removal be retried ([43c7123])
+
+### Documentation
+
+- **changelog:** Root aggregate for plugin-peer 0.1.3 ([2647e4e])
+
+## 2026-12-22
+
 ### Bug Fixes
 
 - **plugin-peer:** Deliver a farewell before the link closes, so members of a room its creator ended no longer close as lost ([1ba5ca8])

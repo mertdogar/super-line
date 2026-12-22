@@ -1,5 +1,6 @@
 import { and, eq, lt, or } from '@super-line/core'
 import { docKeyOf } from './index.js'
+import { partsOfMessage } from './message-parts.js'
 import type { CollectionName, CollectionQuery, Contract, RoleOf, RowOf } from '@super-line/core'
 import type { LiveRowSet, SuperLineClient } from '@super-line/client'
 import { USER_PRESENCE_LIVE_MS } from '@super-line/plugin-auth'
@@ -446,7 +447,7 @@ export function chatClient<C extends Contract, R extends RoleOf<C>>(
 
   function makeMessagePartsStore(channelId: string, messageId: string): ChatLiveStore<MessagePartRowOf<C>> {
     const partsQuery = (): CollectionQuery => ({
-      filter: and(eq('channelId', channelId), eq('messageId', messageId)),
+      filter: and(eq('channelId', channelId), partsOfMessage(messageId)),
       orderBy: [{ field: 'idx', dir: 'asc' }],
     })
 

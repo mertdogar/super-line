@@ -3,9 +3,14 @@ import { afterEach, aroundEach, describe, expect, it } from 'vitest'
 import * as z from 'zod'
 import { cloudflareCollections } from '@super-line/collections-cloudflare'
 import { createSuperLineClient } from '@super-line/client'
-import { SuperLineError, and, eq, gte, ilike, isIn, like, neq, not, or } from '@super-line/core'
+import { SuperLineError, and, defineContract, eq, gte, ilike, isIn, like, neq, not, or } from '@super-line/core'
 import type { CollectionDef, CollectionStore } from '@super-line/core'
+import { userPresenceSchema, userSchema } from '@super-line/plugin-auth'
 import { chatContract } from '@super-line/plugin-chat'
+import { chatClient } from '@super-line/plugin-chat/client'
+import { chat } from '@super-line/plugin-chat/server'
+import { createSuperLineServer } from '@super-line/server'
+import { createLoopbackTransport } from '@super-line/transport-loopback'
 import { QUERY_COLLECTIONS, runRowConformance } from '../packages/core/test/collection-store-conformance.js'
 import { waitFor } from '../packages/core/test/wait.js'
 import { appContract, stubTransport } from './app.js'
@@ -196,6 +201,70 @@ describe('collections-cloudflare in a fresh Durable Object', () => {
       }
       const mine = measure('memberships', { filter: eq('userId', 'u1') })
       expect(mine.rowsRead).toBeLessThan(mine.found + 10)
+    })
+
+    it('reads one streamed message without reading the parts of the others', async () => {
+      const contract = defineContract({
+        collections: { users: { schema: userSchema, key: 'id' }, userPresence: { schema: userPresenceSchema, key: 'userId' } },
+        roles: { user: { clientToServer: {} } },
+        plugins: [chatContract()],
+      })
+      let partRowsRead = 0
+      const exec = (query: string, ...params: unknown[]) => {
+        const cursor = storage.sql.exec(query, ...params)
+        const found = cursor.toArray()
+        if (query.startsWith('SELECT') && query.includes('"col_messageParts"')) partRowsRead += cursor.rowsRead
+        return found
+      }
+      const collections = cloudflareCollections(
+        { sql: { exec }, transactionSync: (run: () => unknown) => storage.transactionSync(run) } as unknown as DurableObjectStorage,
+        contract.collections,
+      )
+      const chatKit = chat({ contract })
+      const loopback = createLoopbackTransport()
+      const server = createSuperLineServer(contract, {
+        nodeKey: 'parts',
+        transports: [loopback.server],
+        authenticate: () => ({ role: 'user' as const, ctx: { userId: 'u1' } }),
+        identify: () => 'u1',
+        collections,
+        plugins: [chatKit.plugin],
+      })
+      const messageId = (i: number) => `m${i}`
+      const message = (i: number) => ({ id: messageId(i), channelId: 'c1', authorId: 'u1', createdAt: i, editedAt: null, status: i === 3 ? 'streaming' : 'complete' })
+      const part = (i: number, idx: number) => ({
+        id: `m${i}:${idx}`, messageId: messageId(i), channelId: 'c1', idx, parent: null, done: true, lastActivityAt: i, type: 'text', text: `${i}/${idx}`, offset: 0,
+      })
+      collections.apply(
+        [
+          { op: 'insert', n: 'memberships', id: 'c1:u1', row: { id: 'c1:u1', channelId: 'c1', userId: 'u1', role: 'member', addedBy: null, createdAt: 0 } },
+          ...Array.from({ length: 1000 }, (_, i) => [
+            { op: 'insert' as const, n: 'messages', id: messageId(i), row: message(i) },
+            ...[0, 1, 2].map((idx) => ({ op: 'insert' as const, n: 'messageParts', id: `m${i}:${idx}`, row: part(i, idx) })),
+          ]).flat(),
+        ],
+        'o',
+      )
+      const partRowsReadBy = async (run: () => Promise<unknown>) => {
+        partRowsRead = 0
+        await run()
+        return partRowsRead
+      }
+      const client = createSuperLineClient(contract, { transport: loopback.client(), role: 'user' })
+      try {
+        const parts = chatClient(client, { userId: 'u1' }).messageParts('c1', 'm1')
+        expect(await partRowsReadBy(() => waitFor(() => parts.rows().length === 3))).toBeLessThan(20)
+        expect(parts.rows().map((p) => p.id)).toEqual(['m1:0', 'm1:1', 'm1:2'])
+        parts.close()
+
+        expect(await partRowsReadBy(async () => expect(await chatKit.messages.partsOf('m10')).toEqual([0, 1, 2].map((idx) => part(10, idx))))).toBeLessThan(20)
+        expect(await partRowsReadBy(async () => expect(await chatKit.messages.sweepStale({ olderThanMs: 0 })).toHaveLength(1))).toBeLessThan(20)
+        expect(await partRowsReadBy(() => chatKit.messages.delete('m1'))).toBeLessThan(20)
+        expect(await collections.snapshot('messageParts', { filter: isIn('id', ['m1:0', 'm10:0']) })).toEqual([part(10, 0)])
+      } finally {
+        client.close()
+        await server.close()
+      }
     })
 
     it('stores a 98-column row and refuses a 99-column collection without failing the others', () => {

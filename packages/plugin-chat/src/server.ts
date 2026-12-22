@@ -7,6 +7,7 @@ import type { Contract, Expr, OrderBy, Schema } from '@super-line/core'
 import type { PluginContext, ServerCrdtCollectionHandle, SuperLinePlugin } from '@super-line/server'
 import type { AuthContext } from '@super-line/plugin-auth'
 import { docKeyOf, memId, partId, presenceId, resourceId } from './index.js'
+import { partsOfMessage } from './message-parts.js'
 import type {
   ChatChannel,
   ChatMembership,
@@ -948,7 +949,7 @@ export function chat<C extends Contract>(opts: ChatServerOptions<C>): ChatServer
       if (!settled) await col('messages').update({ ...message, status: 'aborted', error: reason })
     }
     await col('messages').delete(message.id) // hard delete (decision 7) — archive in a before hook if needed
-    const parts = (await col('messageParts').snapshot({ filter: eq('messageId', message.id) })) as ChatMessagePart[]
+    const parts = (await col('messageParts').snapshot({ filter: partsOfMessage(message.id) })) as ChatMessagePart[]
     await Promise.all(parts.map((p) => col('messageParts').delete(p.id)))
     await hooks.deleteMessage?.after?.(message, initiator)
     return message
@@ -1640,7 +1641,7 @@ export function chat<C extends Contract>(opts: ChatServerOptions<C>): ChatServer
       return settled
     },
     partsOf: async (messageId) =>
-      ((await col('messageParts').snapshot({ filter: eq('messageId', messageId) })) as ChatMessagePart[]).sort(
+      ((await col('messageParts').snapshot({ filter: partsOfMessage(messageId) })) as ChatMessagePart[]).sort(
         (a, b) => a.idx - b.idx,
       ),
     sweepStale: async ({ olderThanMs }) => {
@@ -1649,7 +1650,7 @@ export function chat<C extends Contract>(opts: ChatServerOptions<C>): ChatServer
       const swept: ChatMessage[] = []
       for (const m of rows) {
         if (streams.has(m.id)) continue // live on THIS node — another node's liveness is the host's call
-        const parts = ((await col('messageParts').snapshot({ filter: eq('messageId', m.id) })) as ChatMessagePart[]).sort(
+        const parts = ((await col('messageParts').snapshot({ filter: partsOfMessage(m.id) })) as ChatMessagePart[]).sort(
           (a, b) => a.idx - b.idx,
         )
         const lastActivity = Math.max(m.createdAt, ...parts.map((p) => p.lastActivityAt))

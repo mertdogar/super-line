@@ -1042,6 +1042,35 @@ describe('reconnect and re-join', () => {
     expect(reasons).toEqual([[], []])
   })
 
+  it('ends a re-join when the link that was still connecting opens after all, and catches up on what it missed', async () => {
+    const { net, connect } = setup()
+    const document = fakeDocument()
+    net.block('tv', 'phone')
+    const host = await connect('tv').p.createRoom({ accept: () => true })
+    const phone = connect('phone', { document, rejoinBaseMs: 40, rejoinMaxMs: 40, rejoinAttempts: 5 })
+    const guest = await phone.p.join(host.key)
+    await waitFor(() => net.connections().length === 2 && net.connections().every((pc) => pc.gotCandidate))
+    const reasons = closes(guest)
+    const transitions = states(guest)
+
+    document.visibilityState = 'visible'
+    document.dispatch('visibilitychange')
+    expect(guest.state).toBe('rejoining')
+    const late = await connect('late').p.join(host.key)
+    net.unblock('tv', 'phone')
+    for (const pc of [...net.connections('tv'), ...net.connections('phone')]) {
+      pc.onicecandidate?.({ candidate: { candidate: `candidate:${pc.id}`, sdpMid: '0', sdpMLineIndex: 0 } })
+    }
+    await waitFor(() => open(host, [guest.self.id, late.self.id]), { label: 'the creator linked to both' })
+    await tick(300)
+    expect(reasons).toEqual([])
+    expect(transitions).toEqual(['rejoining', 'active'])
+    await waitFor(() => open(guest, [host.self.id, late.self.id]) && open(late, [host.self.id, guest.self.id]), {
+      label: 'the member that joined meanwhile is linked',
+    })
+    expect(phone.errors).toEqual([])
+  })
+
   it('re-joins when the page becomes visible and the link to the creator is not open', async () => {
     const { net, connect } = setup()
     const document = fakeDocument()

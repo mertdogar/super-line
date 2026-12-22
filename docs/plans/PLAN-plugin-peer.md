@@ -242,6 +242,9 @@ creator's own connect timeout removes a member from the list it sends in admissi
   room object stays the same; `onClose` fires only when re-join gives up or is refused.
 - The creator only re-admits a returning id it no longer lists, so a re-join under the same id waits for
   the creator's own liveness or connect timeout to drop the old entry.
+- A re-join under the same id also ends when the link to the creator opens after all (it was still
+  connecting when the page became visible): the creator ignores the join of a member it still lists, so
+  no admission would come. The held frames are replayed and the room is `'active'` again.
 - A plugin-auth session replacement builds a new `SuperLineClient`; the app builds a new `peerClient`.
   Documented, not automated.
 

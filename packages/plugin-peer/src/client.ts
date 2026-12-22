@@ -519,6 +519,7 @@ export function peerClient<C extends Contract, R extends RoleOf<C>, Ch extends P
         Math.max(1, Math.floor(pingIdleMs / 2)),
       )
       emitMember(room, { type: 'link', member: snapshot(member) })
+      if (peerId === room.creator) finishRejoin(room)
     }
 
     function deliver(index: number, data: string | ArrayBuffer) {
@@ -865,6 +866,10 @@ export function peerClient<C extends Contract, R extends RoleOf<C>, Ch extends P
     room.creator = a.by.connId
     addMember(room, { id: a.by.connId, role: a.by.role })
     for (const m of a.members) addMember(room, { id: m.connId, ...(m.info !== undefined ? { info: m.info } : {}) })
+    replayHeld(room)
+  }
+
+  function replayHeld(room: Room<Ch>) {
     for (const id of room.members.keys()) for (const frame of take(room.key, id)) onSignal(frame as PeerSignal)
     for (const frame of take(room.key, null)) onJoined(frame as PeerJoined)
   }
@@ -900,9 +905,18 @@ export function peerClient<C extends Contract, R extends RoleOf<C>, Ch extends P
 
   function finishRejoin(room: Room<Ch>) {
     const r = room.rejoin
-    if (!r?.self || !r.admitted) return
+    if (!r?.self) return
     const { self, admitted } = r
     const changed = self.connId !== room.self.connId
+    if (!admitted) {
+      // the creator ignores a join from a member it still lists, so a link that opened after all is the only answer
+      if (changed || room.members.get(room.creator!)?.link.state !== 'open') return
+      clearTimeout(r.timer)
+      room.rejoin = undefined
+      replayHeld(room)
+      emitState(room)
+      return
+    }
     const fresh = new Set([admitted.by.connId, ...admitted.members.map((m) => m.connId)])
     for (const [id, m] of room.members) {
       if (changed || id === admitted.by.connId || !fresh.has(id) || m.link.state !== 'open') removeMember(room, id)

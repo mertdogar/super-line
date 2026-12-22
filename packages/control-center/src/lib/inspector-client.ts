@@ -1,5 +1,6 @@
 import {
   INSPECTOR_SUBPROTOCOL,
+  SuperLineError,
   jsonSerializer,
   applyQuery,
   matchesFilter,
@@ -13,6 +14,7 @@ import {
   type CollectionQuery,
 } from '@super-line/core'
 import type { LiveRowSet, RowSetEvent } from '@super-line/client'
+import { hideCredentials } from './secrets'
 
 /**
  * `unauthorized` is terminal and distinct from `closed` on purpose: the server closes with 4401 when it
@@ -153,7 +155,9 @@ export function createInspector(opts: InspectorOptions): InspectorClient {
     if (!w) return
     waiters.delete(frame.i)
     if (frame.t === 'res') w.resolve(frame.d)
-    else if (frame.t === 'err') w.reject(new Error(frame.code ?? 'INSPECTOR_ERROR'))
+    else if (frame.t === 'err') {
+      w.reject(new SuperLineError(frame.code ?? 'INSPECTOR_ERROR', frame.m && hideCredentials(frame.m)))
+    }
   }
 
   function request<T>(method: string, input?: unknown): Promise<T> {

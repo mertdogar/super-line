@@ -1,6 +1,6 @@
 import * as React from 'react'
 import { RotateCw } from 'lucide-react'
-import type { ConnDescriptor, ConnView, InspectorEnvelope, NodeView } from '@super-line/core'
+import { SuperLineError, type ConnDescriptor, type ConnView, type InspectorEnvelope, type NodeView } from '@super-line/core'
 import type { InspectorClient } from '@/lib/inspector-client'
 import { trackConnection, type TrackedConnection } from '@/lib/connections'
 import { maskSecrets } from '@/lib/secrets'
@@ -17,7 +17,6 @@ import { RouteLink } from '@/components/route-link'
 import { SecretNotice } from '@/components/secret-notice'
 import { Badge } from '@/components/ui/badge'
 import { Button } from '@/components/ui/button'
-import { messageOf } from '@/lib/utils'
 import { DetailPanel } from '@/components/detail-panel'
 
 function Time({ ms, now }: { ms: number; now: number }): React.JSX.Element {
@@ -80,9 +79,9 @@ function useConnView(
   client: InspectorClient | null,
   connId: string | null,
   isGone: boolean,
-): { read: { view: ConnView; at: number } | null; error: string | null; refresh: () => void } {
+): { read: { view: ConnView; at: number } | null; error: Error | null; refresh: () => void } {
   const [read, setRead] = React.useState<{ view: ConnView; at: number } | null>(null)
-  const [error, setError] = React.useState<string | null>(null)
+  const [error, setError] = React.useState<Error | null>(null)
   const [requests, setRequests] = React.useState(0)
 
   React.useEffect(() => {
@@ -98,8 +97,8 @@ function useConnView(
         setRead({ view, at: Date.now() })
         setError(null)
       },
-      (failure: unknown) => {
-        if (live) setError(messageOf(failure))
+      (failure: Error) => {
+        if (live) setError(failure)
       },
     )
     return () => {
@@ -247,13 +246,13 @@ export function ConnDetail({
       ) : null}
 
       {error && !dropped ? (
-        !descriptor && error === 'NOT_FOUND' ? (
+        !descriptor && error instanceof SuperLineError && error.code === 'NOT_FOUND' ? (
           <p className="mt-4 text-sm text-muted-foreground">
             No node lists this connection now, so it has probably disconnected.
           </p>
         ) : (
           <div className="mt-4 text-sm">
-            <p className="text-destructive">Could not read this connection: {error}</p>
+            <p className="text-destructive">Could not read this connection: {error.message}</p>
             <Button size="xs" variant="ghost" onClick={refresh} className="mt-1">
               <RotateCw className="h-3 w-3" aria-hidden="true" />
               Try again

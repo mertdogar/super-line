@@ -67,7 +67,8 @@ node ../../packages/control-center/bin/control-center.js --url ws://localhost:87
 ```
 
 The Control Center channel is open, as befits a local example. The Collections view reads `storeRows` only with
-a filter that pins both `storeId` and `table` with equality, like any other read of this collection.
+a filter where `storeId` equals one store's id, like any other read of this collection. A filter where `table`
+equals one table's name narrows it further.
 
 ## How it fits together
 

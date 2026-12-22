@@ -178,7 +178,11 @@ describe('remoteRows reads', () => {
   it('refuses a snapshot that does not pin storeId by equality', async () => {
     const { store } = setup(rows)
     for (const filter of [undefined, eq('table', 'dishes'), and(isIn('storeId', ['s1']), eq('table', 'dishes'))])
-      await expect(store.snapshot('storeRows', { filter })).rejects.toMatchObject({ code: 'VALIDATION' })
+      await expect(store.snapshot('storeRows', { filter })).rejects.toMatchObject({
+        code: 'VALIDATION',
+        message:
+          "storeRows needs a filter where storeId equals one store's id; a filter where table equals one table's name narrows it further",
+      })
   })
 
   it('a snapshot pinned to the store alone spans every table', async () => {

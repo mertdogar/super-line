@@ -2,7 +2,7 @@ import http from 'node:http'
 import type { AddressInfo } from 'node:net'
 import { afterEach, describe, expect, it } from 'vitest'
 import * as z from 'zod'
-import { defineContract } from '@super-line/core'
+import { defineContract, SuperLineError } from '@super-line/core'
 import { memoryCollections } from '@super-line/collections-memory'
 import { inspector } from '@super-line/plugin-inspector'
 import { createSuperLineServer } from '@super-line/server'
@@ -120,6 +120,21 @@ describe('inspector client', () => {
 
     const contractView = await insp.getContract()
     expect(Object.keys(contractView.roles)).toContain('user')
+  })
+
+  it('rejects with the code and the message the server sent, a credential in it masked', async () => {
+    const { url } = await startThingsServer(() => {
+      throw new SuperLineError('VALIDATION', 'things needs a filter, not slp_0123456789abcdefghij')
+    })
+    const insp = createInspector({ url, reconnect: false })
+    cleanups.push(() => insp.close())
+    await whenOpen(insp)
+
+    await expect(insp.queryCollection('things')).rejects.toMatchObject({
+      code: 'VALIDATION',
+      message: 'things needs a filter, not ••••••',
+    })
+    await expect(insp.getConn('gone')).rejects.toMatchObject({ code: 'NOT_FOUND', message: 'Unknown connection: gone' })
   })
 
   it('receives live connect events', async () => {

@@ -155,7 +155,10 @@ export function remoteRows(opts: RemoteRowsOptions): RemoteRowsStore {
       const storeId = pinOf(parts, 'storeId')
       const table = pinOf(parts, 'table')
       if (typeof storeId !== 'string' || (table !== undefined && typeof table !== 'string'))
-        throw new SuperLineError('VALIDATION', `A ${collection} subscription must pin storeId with eq()`)
+        throw new SuperLineError(
+          'VALIDATION',
+          `${collection} needs a filter where storeId equals one store's id; a filter where table equals one table's name narrows it further`,
+        )
       await catchUp(storeId)
       // only a query the pins alone decide can stop reading at its own window
       const exact = !query.orderBy?.length && parts.every(isPin) && query.limit !== undefined

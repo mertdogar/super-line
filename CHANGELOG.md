@@ -7,6 +7,16 @@ run `pnpm changelog` rather than editing by hand.
 
 ### Bug Fixes
 
+- **plugin-peer:** Deliver a farewell before the link closes, so members of a room its creator ended no longer close as lost ([1ba5ca8])
+
+### Documentation
+
+- **changelog:** Root aggregate for plugin-peer 0.1.2 ([8788601])
+
+## 2026-12-22
+
+### Bug Fixes
+
 - **plugin-peer:** End a re-join when the link to the creator opens after all, so a working room no longer closes as lost ([6b484ef])
 
 ### Documentation

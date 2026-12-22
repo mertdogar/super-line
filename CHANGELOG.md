@@ -5,6 +5,25 @@ run `pnpm changelog` rather than editing by hand.
 
 ## 2026-12-22
 
+### Bug Fixes
+
+- **collections-cloudflare:** Read one remote row by its key alone, so the Control Center can open it ([d80fb51])
+- **control-center,collections-cloudflare:** Show the server's error message, and say which filter remote rows need ([1a3ceb6])
+- **control-center:** Name the Cloudflare wire instead of showing it as unknown ([d9c55a5])
+- **server:** Cluster.topology() lists the node that answers, even with no connections ([ff34d28])
+- **examples:** Wait for the chat client after sign-in in collections-chat and chat-supervisor ([8036adb])
+- **react-chat-transports:** Wait for the chat client after sign-in, and open documents in a token session ([a17d8da])
+
+### Chores
+
+- **docker:** Keep Unity output and worktrees out of the example images ([d40ccc3])
+
+### Documentation
+
+- **changelog:** Root aggregate for control-center 0.16.0 ([6316cfd])
+
+## 2026-12-22
+
 ### Features
 
 - **control-center:** Drag the edge of a details panel to resize it, with one saved width for every page ([e2ef56b])

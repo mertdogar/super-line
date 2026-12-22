@@ -55,7 +55,8 @@ connects to node-1's inspector; because the nodes share a libp2p presence mesh, 
 cluster** — both nodes and every tab — plus the `scene` collection and its live doc traffic. The agent's writes
 are stamped `agent:N` (distinct from human edits) and visible here.
 
-> A node with **zero connected clients is idle and invisible** in the topology (same as the Redis adapter —
+> Apart from node-1, which the Control Center inspects, a node with **zero connected clients is idle and
+> invisible** in the topology (same as the Redis adapter —
 > idle nodes don't broadcast presence). So node-2 only appears once a client connects to it: open the
 > **`?node=2`** window and it joins the Topology. This is presence, not the collection — the collection syncs over
 > Electric regardless of whether anyone is watching.

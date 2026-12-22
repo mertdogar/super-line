@@ -75,6 +75,8 @@ await srv.cluster.topology()        // [{ nodeId, connections, rooms, alive }]
 await srv.isOnline('u42')           // is this user connected anywhere?
 ```
 
+`topology()` always lists the node you ask, even with no connections. Another node appears only while it holds at least one connection.
+
 A `ConnDescriptor` is a **serializable snapshot** (not a live `Conn`): `{ id, role, nodeId, connectedAt, userId?, rooms, ...describeConn }`. It's taken at connect, so seed any descriptor fields in `onConnection` (which runs just before the snapshot). Live-updating values like `lastPongAt` stay node-local and are **not** in the registry.
 
 ::: tip Requires a presence-capable adapter

@@ -128,7 +128,8 @@ selects one replica, and the inspector renders the full libp2p cluster through
 the adapter's presence mesh. The inspector is read-only but unauthenticated, so
 use this deployment only on a trusted network.
 
-The topology view lists server nodes that own an application client connection.
+The topology view lists the inspected node and every other server node that owns
+an application client connection.
 Start clients on more than one replica to watch all nodes appear; the peer logs
 above show the direct libp2p links even when no application clients are present.
 

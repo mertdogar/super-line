@@ -191,7 +191,7 @@ srv.local.connections.filter((c) => c.role === 'agent')
 
 // cluster-wide (async): reads the presence registry (in-memory or Redis)
 await srv.cluster.count()                       // total everywhere
-await srv.cluster.topology()                    // [{ nodeId, connections, rooms, alive }]
+await srv.cluster.topology()                    // [{ nodeId, connections, rooms, alive }]; this node always, others only while they hold a connection
 await srv.cluster.room('lobby')                 // members across nodes
 await srv.isOnline(userId)                       // show an online dot
 ```

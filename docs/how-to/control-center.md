@@ -140,7 +140,7 @@ The Control Center masks a value when its field name looks like a secret, such a
 
 The nodes of the cluster, each with the connections it holds. With two or more nodes, a **Bus** sits between them: it is the Adapter that carries messages from one node to another. A single node has no bus.
 
-- **A node** shows its connections, its events per second over the last 10 seconds, and its errors in the last 60. *Inspected* marks the node you are connected to.
+- **A node** shows its connections, its events per second over the last 10 seconds, and its errors in the last 60. *Inspected* marks the node you are connected to; it is always listed, while another node appears only when it holds a connection.
 - **A connection** shows its role and id. With [`plugin-auth`](/how-to/plugin-auth) on the server it leads with the user's display name, so one person with six connections reads as one person six times. The dot is its transport.
 - **A bright line** carried an event in the last 3 seconds. A topic publish names no subscriber and a row change names no receiver, so neither lights up a connection.
 

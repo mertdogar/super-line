@@ -155,7 +155,7 @@ interface ClusterView {                                              // async; r
   count(): Promise<number>
   byUser(userId: string): Promise<ConnDescriptor[]>
   room(name: string): Promise<ConnDescriptor[]>
-  topology(): Promise<NodeStat[]>                                    // [{ nodeId, connections, rooms, alive }]
+  topology(): Promise<NodeStat[]>                                    // [{ nodeId, nodeName, connections, rooms, alive }]; this node always, another only while it holds a connection
 }
 interface ConnTarget<C> {                                            // single, unambiguous target
   emit<E extends keyof SharedEvents<C>>(event: E, data): void        // shared events only

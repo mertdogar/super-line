@@ -244,7 +244,7 @@ export interface ClusterView {
   byUser(userId: string): Promise<ConnDescriptor[]>
   /** Connections that are members of `room`, across nodes. */
   room(name: string): Promise<ConnDescriptor[]>
-  /** Per-node aggregates (the other nodes and their counts). */
+  /** Per-node aggregates: this node, plus every other node that holds a connection. */
   topology(): Promise<NodeStat[]>
 }
 
@@ -1843,7 +1843,9 @@ export function createSuperLineServer<
         return presenceOrThrow().roomMembers(name)
       },
       async topology() {
-        return presenceOrThrow().topology()
+        const nodeStats = await presenceOrThrow().topology()
+        if (nodeStats.some(({ nodeId }) => nodeId === instanceId)) return nodeStats
+        return [...nodeStats, { nodeId: instanceId, nodeName, connections: 0, rooms: 0, alive: true }]
       },
     },
     async isOnline(userId) {

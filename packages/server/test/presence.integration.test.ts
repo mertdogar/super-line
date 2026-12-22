@@ -94,6 +94,27 @@ describe('presence registry + cluster surface (slice 3)', () => {
     expect(topo.every((n) => n.connections === 1 && n.alive)).toBe(true)
   })
 
+  it('topology lists the node that answers while it holds no connections', async () => {
+    const bus = new MemoryBus()
+    const idle = await h.server(contract, {
+      authenticate: auth,
+      adapter: createInMemoryAdapter(bus),
+      nodeName: 'idle-node',
+    })
+    const busy = await h.server(contract, { authenticate: auth, adapter: createInMemoryAdapter(bus) })
+    const idleStat = { nodeId: idle.srv.nodeId, nodeName: 'idle-node', connections: 0, rooms: 0, alive: true }
+    expect(await idle.srv.cluster.topology()).toEqual([idleStat])
+
+    busy.srv.implement({ shared: { joinRoom: async () => ({ ok: true }) }, user: {}, agent: {} })
+    h.client(contract, { url: busy.url, role: 'user', params: { uid: 'u1' } })
+    await waitFor(() => busy.srv.local.connections.length === 1)
+
+    const topology = await idle.srv.cluster.topology()
+    expect(topology).toHaveLength(2)
+    expect(topology).toContainEqual(idleStat)
+    expect(topology.find(({ nodeId }) => nodeId === busy.srv.nodeId)?.connections).toBe(1)
+  })
+
   it('no identify => byUser/isOnline empty but connections still work', async () => {
     const { srv, url } = await h.server(contract, { authenticate: auth })
     srv.implement({ shared: { joinRoom: async () => ({ ok: true }) }, user: {}, agent: {} })

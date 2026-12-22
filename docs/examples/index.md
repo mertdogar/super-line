@@ -226,6 +226,18 @@ pnpm run deploy                              # to your Cloudflare account
 
 Demonstrates: [hosting on Cloudflare Durable Objects](/how-to/cloudflare-durable-objects), [backends](/collections/backends), [plugin-auth](/how-to/plugin-auth), [plugin-chat](/how-to/plugin-chat). See the [cloudflare README](https://github.com/mertdogar/super-line/tree/main/examples/cloudflare).
 
+## react-chat-cloudflare — a multi-tenant chat, one Durable Object per organization
+
+A Slack-shaped React chat where accounts and organizations live in one **Cloudflare D1** database ([Better Auth](https://better-auth.com) with its organization plugin) and each organization's channels, messages and documents live in **its own Durable Object**. The Worker checks the session and the membership before a socket reaches an organization, and removing someone closes the sockets they already have open. [`plugin-chat`](/how-to/plugin-chat) runs here without `plugin-auth`.
+
+```bash
+cd examples/react-chat-cloudflare
+cp .dev.vars.example .dev.vars   # BETTER_AUTH_SECRET for wrangler dev
+pnpm dev                         # vite build, local D1 migration, wrangler dev → http://localhost:8787
+```
+
+Demonstrates: [hosting on Cloudflare Durable Objects](/how-to/cloudflare-durable-objects), [bringing your own auth](/how-to/choose-an-auth-strategy), [plugin-chat](/how-to/plugin-chat), [channel documents](/how-to/chat-resources). See the [react-chat-cloudflare README](https://github.com/mertdogar/super-line/tree/main/examples/react-chat-cloudflare).
+
 ## cloudflare-remote-rows — another Durable Object's tables, live
 
 A `Store` Durable Object is a plain SQLite database whose tables are whatever SQL you run against it; the super-line node serves every store's tables to subscribers as one read-only collection. Run SQL in one window and watch the rows change in another. Local only: it has no authentication.

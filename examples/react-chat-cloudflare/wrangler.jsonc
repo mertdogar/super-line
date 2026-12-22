@@ -1,0 +1,30 @@
+// One Worker, one Durable Object class, one D1 database. The Worker serves the page from ./dist and Better Auth on
+// /api/auth/* against D1, and forwards a member's WebSocket upgrade on /ws?org=<id> to that org's Durable Object.
+{
+  "$schema": "node_modules/wrangler/config-schema.json",
+  "name": "super-line-react-chat-cloudflare",
+  "main": "./src/worker.ts",
+  "tsconfig": "./tsconfig.worker.json",
+  "compatibility_date": "2026-10-01",
+  // Better Auth uses node:crypto and AsyncLocalStorage
+  "compatibility_flags": ["nodejs_compat"],
+  "assets": {
+    "directory": "./dist",
+    // /o/<slug> and /invite/<id> are pages of the React app, so they answer with index.html
+    "not_found_handling": "single-page-application",
+    "run_worker_first": ["/api/*", "/ws"]
+  },
+  "d1_databases": [
+    {
+      "binding": "DB",
+      "database_name": "react-chat-cloudflare",
+      "database_id": "00000000-0000-0000-0000-000000000000",
+      "migrations_dir": "migrations"
+    }
+  ],
+  "durable_objects": {
+    "bindings": [{ "name": "ORGS", "class_name": "OrgNode" }]
+  },
+  "migrations": [{ "tag": "v1", "new_sqlite_classes": ["OrgNode"] }],
+  "observability": { "enabled": true }
+}

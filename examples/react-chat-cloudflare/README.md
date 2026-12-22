@@ -1,0 +1,88 @@
+# example: react-chat-cloudflare
+
+A multi-tenant, Slack-shaped chat on Cloudflare. Accounts and organizations are in one **D1** database. Each
+organization's channels, messages and documents are in its own **Durable Object**.
+
+```
+browser ── /api/auth/* ──▶ Worker ──▶ D1: users, sessions, organizations, members, invitations
+        ── /ws?org=<id> ─▶ Worker: is there a session, and is this person in this org? (D1)
+                             └──▶ the org's Durable Object: channels, messages, documents, who is online
+```
+
+- **[Better Auth](https://better-auth.com)** with its organization plugin owns accounts, organizations and invitations.
+- **`@super-line/plugin-chat`** owns channels, membership, message history and the document beside each channel.
+- **React** draws it. The interface comes from [`react-chat-transports`](../react-chat-transports).
+
+## Run it locally
+
+From the repo root, once:
+
+```bash
+pnpm install
+```
+
+Then, from this directory:
+
+```bash
+cp .dev.vars.example .dev.vars   # holds BETTER_AUTH_SECRET for wrangler dev
+pnpm dev                         # vite build, apply the D1 migration locally, wrangler dev
+```
+
+1. Open `http://localhost:8787`, sign up, and create an organization. You land in its `#general`.
+2. Open **People & invites** at the bottom left, enter a second email address, and copy the link. No email is sent.
+3. Open the link in a private window and sign up with that address. Only that address can accept.
+
+Tabs of one browser share the session cookie, so a second person needs a private window or another browser.
+
+## What to try
+
+- **Separate organizations.** Create a second one from the switcher at the top left. It has its own channels, people
+  and history. Each organization has its own address, `/o/<slug>`, so two can be open in two tabs.
+- **Removing someone.** With the second person connected, remove them in **People & invites**. Their page closes at
+  once.
+- **A wake.** Close any open document, stay idle for 15 seconds, then send a message. The terminal prints
+  `org node constructed` again: the object had left memory and came back, and neither window reconnected.
+- **The channel document.** Press **Doc** in two windows and type in both.
+
+## Deploy it
+
+```bash
+pnpm exec wrangler login
+pnpm exec wrangler d1 create react-chat-cloudflare   # paste the id it prints into wrangler.jsonc
+pnpm run deploy                                      # vite build, D1 migration, wrangler deploy
+pnpm exec wrangler secret put BETTER_AUTH_SECRET     # for example, from `openssl rand -base64 32`
+pnpm tail                                            # live logs
+```
+
+Anyone who can reach the URL can sign up and create an organization.
+
+## How it fits together
+
+- **`src/worker.ts`** has both halves of the server.
+  - The Worker runs Better Auth on `/api/auth/*`. On `/ws` it checks the session and the organization membership in
+    D1, writes the person's id and name into two request headers, and forwards the upgrade to the object named after
+    the organization's id. Anyone else is closed with code 4401, which the client does not retry, and no object wakes.
+  - `OrgNode` is one organization's super-line node. It trusts those two headers because only the Worker can reach it.
+    It never queries D1, and no code in it names another organization.
+- **`src/contract.ts`** is what a node serves. plugin-chat normally sits beside plugin-auth, which provides the `users`
+  and `userPresence` collections. Better Auth replaces plugin-auth here, so the contract declares both itself.
+- **`src/components/workspace.tsx`** opens one connection, to the organization in the address bar.
+- **`migrations/`** holds Better Auth's schema as plain SQL.
+
+## Things to know
+
+- **A socket is checked when it opens, not after.** So removing someone has a second step: Better Auth's
+  `afterRemoveMember` hook calls `removeOrgMember` on the organization's object, which ends their channel memberships
+  and closes their sockets. If they were the only owner of a channel, its longest-standing member takes over. Signing
+  out does not close sockets held by the same account elsewhere.
+- **Leaving and deleting an organization are turned off** (`disabledPaths`). Better Auth does not run
+  `afterRemoveMember` for them, so they would leave open sockets behind. Give them the same second step before
+  enabling them.
+- **A person appears in an organization's directory on their first visit**, when the node copies their name from the
+  session. Until then they cannot be added to a private channel.
+- **Presence means "has a socket open".** The node hears nothing between events, so it writes a row on connect and
+  disconnect instead of tracking heartbeats.
+- **An open document keeps waking the object.** The editor announces its caret every 15 seconds. The document starts
+  closed so an idle organization can hibernate.
+- **Only the open organization is live.** There are no unread counts for the others, because that would take a
+  connection to each.

@@ -272,6 +272,9 @@ pnpm --filter @super-line/example-transports start
 # idle 15 s, send again: the node woke as a new instance and no browser reconnected:
 cd examples/cloudflare && pnpm dev   # http://localhost:8787 (after `pnpm build` at the root)
 
+# Multi-tenant React chat on Cloudflare — accounts + orgs in D1 (Better Auth), one Durable Object per org:
+cd examples/react-chat-cloudflare && cp .dev.vars.example .dev.vars && pnpm dev   # http://localhost:8787
+
 # Token auth with roles (admin-only `secret`; user gets NOT_FOUND):
 pnpm --filter @super-line/example-auth start
 

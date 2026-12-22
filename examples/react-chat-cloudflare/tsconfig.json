@@ -1,0 +1,23 @@
+{
+  "extends": "../../tsconfig.base.json",
+  "compilerOptions": {
+    "jsx": "react-jsx",
+    "lib": ["ES2022", "DOM", "DOM.Iterable"],
+    "types": ["node", "vite/client"],
+    "noEmit": true,
+    "paths": {
+      "@/*": ["./src/*"],
+      "@super-line/core": ["../../packages/core/src/index.ts"],
+      "@super-line/client": ["../../packages/client/src/index.ts"],
+      "@super-line/react": ["../../packages/react/src/index.ts"],
+      "@super-line/collections-crdt-memory": ["../../packages/collections-crdt-memory/src/index.ts"],
+      "@super-line/plugin-auth": ["../../packages/plugin-auth/src/index.ts"],
+      "@super-line/plugin-chat": ["../../packages/plugin-chat/src/index.ts"],
+      "@super-line/plugin-chat/client": ["../../packages/plugin-chat/src/client.ts"],
+      "@super-line/plugin-chat/react": ["../../packages/plugin-chat/src/react.tsx"],
+      "@super-line/transport-websocket": ["../../packages/transport-websocket/src/index.ts"]
+    }
+  },
+  "include": ["src", "vite.config.ts"],
+  "exclude": ["src/worker.ts"]
+}

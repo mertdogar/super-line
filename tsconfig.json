@@ -21,6 +21,7 @@
     "examples/collections-chat",
     "examples/chat-supervisor",
     "examples/react-chat-transports",
+    "examples/react-chat-cloudflare",
     "examples/playground"
   ]
 }

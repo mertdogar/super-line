@@ -369,6 +369,7 @@ To watch a wake, log a line from your factory: it prints once on first use and a
 
 - [Hibernation & resumption](/concepts/hibernation) — why a wake is invisible, and what the design gives up.
 - [`examples/cloudflare`](https://github.com/mertdogar/super-line/tree/main/examples/cloudflare) — auth, chat, and the inspector in one Durable Object, ready to deploy.
+- [`examples/react-chat-cloudflare`](https://github.com/mertdogar/super-line/tree/main/examples/react-chat-cloudflare) — a multi-tenant React chat: accounts and organizations in D1, one Durable Object per organization.
 - [Choose a transport](/how-to/choose-a-transport) — every wire super-line speaks.
 - [Backends & clustering](/collections/backends) — how the Cloudflare backends compare with the others.
 - [Serve another Durable Object's tables](/how-to/cloudflare-remote-rows) — rows that live in other objects' SQLite, served live by this node.

@@ -1,6 +1,6 @@
 import { afterEach, describe, expect, it } from 'vitest'
 import * as z from 'zod'
-import { defineContract, type TapEvent } from '@super-line/core'
+import { defineContract, type CrdtServerReplica, type TapEvent } from '@super-line/core'
 import { createInMemoryAdapter, createSuperLineServer, MemoryBus, type SuperLinePlugin } from '@super-line/server'
 import { createSuperLineClient, type SuperLineClient } from '@super-line/client'
 import { createLoopbackTransport } from '@super-line/transport-loopback'
@@ -20,13 +20,13 @@ import { waitFor } from '../../core/test/wait.js'
 const contract = defineContract({
   collections: {
     messages: { schema: z.object({ id: z.string(), text: z.string() }), key: 'id' },
-    scenes: { schema: z.object({ title: z.string().optional() }), crdt: { mode: 'document' } },
+    scenes: { schema: z.object({ title: z.string().optional(), note: z.string().optional() }), crdt: { mode: 'document' } },
   },
   roles: { user: { clientToServer: {} } },
 })
 
 type Client = SuperLineClient<typeof contract, 'user'>
-type Scene = { title?: string }
+type Scene = { title?: string; note?: string }
 
 const tick = (ms = 10): Promise<void> => new Promise((r) => setTimeout(r, ms))
 
@@ -38,7 +38,7 @@ const clients: Client[] = []
 const rowChanges = (n: { taps: TapEvent[] }): string[] =>
   n.taps.flatMap((e) => (e.type === 'collection.change' ? [`${e.op} ${e.id}`] : []))
 
-function node(bus: MemoryBus, collections = memoryCollections()) {
+function node(bus: MemoryBus, collections = memoryCollections(), crdtCollections = crdtMemoryCollections()) {
   const loop = createLoopbackTransport()
   const taps: TapEvent[] = []
   const srv = createSuperLineServer(contract, {
@@ -47,7 +47,7 @@ function node(bus: MemoryBus, collections = memoryCollections()) {
     authenticate: (h) => ({ role: 'user' as const, ctx: { uid: h.query.uid ?? 'anon' } }),
     identify: (conn) => (conn.ctx as { uid: string }).uid,
     collections, // node-local replica: relay re-applies the batch on every node
-    crdtCollections: crdtMemoryCollections(),
+    crdtCollections,
     plugins: [{ name: 'tap', onEvent: (e) => taps.push(e) } satisfies SuperLinePlugin],
     policies: {
       messages: open,
@@ -241,6 +241,101 @@ describe('collections across nodes — CRDT relay', () => {
     // Without it each node re-publishes the other's delta forever — an echo storm, not a failed assertion.
     expect(a.taps.filter((e) => e.type === 'crdt.change')).toHaveLength(1)
     expect(b.taps.filter((e) => e.type === 'crdt.change')).toHaveLength(0)
+  })
+
+  const crdtChanges = (n: { taps: TapEvent[] }): Array<string | undefined> =>
+    n.taps.flatMap((e) => (e.type === 'crdt.change' ? [e.origin] : []))
+
+  // A co-writer that reacts from inside its subscribe callback writes while the edit it reacts to is still applying.
+  describe('a synchronous reaction to a relayed edit', () => {
+    const reactions: Array<[string, (replica: CrdtServerReplica) => void, Scene]> = [
+      ['set', (replica) => replica.set({ title: 'x', note: 'set' }), { title: 'x', note: 'set' }],
+      ['update', (replica) => replica.update({ note: 'updated' }), { title: 'x', note: 'updated' }],
+      ['delete', (replica) => replica.delete(['note']), { title: 'x' }],
+    ]
+
+    it.each(reactions)('%s: is published and tapped once, under its own origin, and reaches every client', async (_name, react, expected) => {
+      const bus = new MemoryBus()
+      const a = node(bus)
+      const b = node(bus)
+      for (const n of [a, b]) await n.srv.collection('scenes').create('s1', {})
+      const writer = a.client('alice').collection('scenes').open('s1', { origin: 'alice' })
+      const bystander = a.client('carol').collection('scenes').open('s1', { origin: 'carol' })
+      const remote = b.client('bob').collection('scenes').open('s1', { origin: 'bob' })
+      await Promise.all([writer.ready, bystander.ready, remote.ready])
+      writer.update({ note: 'initial' })
+      await waitFor(() => (remote.getSnapshot() as Scene).note === 'initial')
+
+      const bot = b.srv.collection('scenes').open('s1', { origin: 'bot' })
+      let reacted = false
+      bot.subscribe(() => {
+        if (reacted || (bot.getSnapshot() as Scene).title !== 'x') return
+        reacted = true
+        react(bot)
+      })
+      a.taps.length = 0
+      b.taps.length = 0
+      writer.update({ title: 'x' })
+      await waitFor(() => reacted)
+      await tick(50)
+
+      for (const doc of [writer, bystander, remote, bot]) expect(doc.getSnapshot()).toEqual(expected)
+      expect(await a.srv.collection('scenes').read('s1')).toEqual(expected)
+      expect(crdtChanges(a)).toEqual(['alice'])
+      expect(crdtChanges(b)).toEqual(['bot'])
+    })
+
+    it('two nodes that react to each other settle, and each change is tapped once', async () => {
+      const bus = new MemoryBus()
+      const a = node(bus)
+      const b = node(bus)
+      await seed(a, b)
+      const ca = a.client('alice').collection('scenes').open('s1')
+      const cb = b.client('bob').collection('scenes').open('s1')
+      await Promise.all([ca.ready, cb.ready])
+      const step = (n: typeof a, origin: string, from: string, to: string): void => {
+        const replica = n.srv.collection('scenes').open('s1', { origin })
+        replica.subscribe(() => {
+          if ((replica.getSnapshot() as Scene).title === from) replica.update({ title: to })
+        })
+      }
+      step(b, 'b1', 'start', 'one')
+      step(a, 'a1', 'one', 'two')
+      step(b, 'b2', 'two', 'three')
+
+      a.srv.collection('scenes').open('s1', { origin: 'human' }).update({ title: 'start' })
+      await waitFor(() => (ca.getSnapshot() as Scene).title === 'three' && (cb.getSnapshot() as Scene).title === 'three')
+      await tick(50)
+
+      expect(crdtChanges(a)).toEqual(['human', 'a1'])
+      expect(crdtChanges(b)).toEqual(['b1', 'b2'])
+    })
+
+    it('a co-write after a relayed edit that failed to apply is published', async () => {
+      const bus = new MemoryBus()
+      const a = node(bus)
+      const store = crdtMemoryCollections()
+      let failures = 0
+      const failing = {
+        ...store,
+        apply: () => {
+          failures++
+          throw new Error('cannot apply')
+        },
+      }
+      const b = node(bus, undefined, failing)
+      await seed(a, b)
+      const ca = a.client('alice').collection('scenes').open('s1')
+      const cb = b.client('bob').collection('scenes').open('s1')
+      await Promise.all([ca.ready, cb.ready])
+
+      ca.update({ title: 'refused by b' })
+      await waitFor(() => failures === 1)
+      b.srv.collection('scenes').open('s1', { origin: 'bot' }).update({ note: 'after' })
+
+      await waitFor(() => (ca.getSnapshot() as Scene).note === 'after')
+      expect(crdtChanges(b)).toEqual(['bot'])
+    })
   })
 
   it('a server-side delete fans out to clients on every node', async () => {

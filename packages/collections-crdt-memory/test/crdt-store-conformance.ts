@@ -53,12 +53,10 @@ export const requireTitle = (snapshot: unknown): void => {
 
 export function runCrdtConformance(name: string, { make }: CrdtConformanceOptions): void {
   describe(`CrdtCollectionStore conformance · ${name}`, () => {
-    // The relay-sync invariant (CrdtCollectionStore.apply), executable. The server's relay ingress sets a
-    // re-publish guard, applies, and clears the guard in `finally` — which only holds while apply emits
-    // onChange before returning. An async apply clears the guard first and the delta ping-pongs across the
-    // cluster forever. `origin` cannot substitute: it names the WRITER and survives the relay, so a receiving
-    // node cannot tell a relayed delta from a local write by that same writer.
-    it('applies SYNCHRONOUSLY — a relay backend that returns a promise echo-storms the cluster', async () => {
+    // The relay-sync invariant (CrdtCollectionStore.apply), executable. The server's relay ingress
+    // fires and forgets inside a `try`/`catch` that absorbs a doc this node doesn't hold; an async apply would
+    // reject outside it.
+    it('applies SYNCHRONOUSLY — a relay backend that returns a promise escapes the relay ingress catch', async () => {
       const store = make()
       expect(store.clustering).toBe('relay') // the invariant binds relay backends only
       store.create('scenes', 's1', { title: 'hello' }, { mode: 'document' })
@@ -118,6 +116,26 @@ export function runCrdtConformance(name: string, { make }: CrdtConformanceOption
       expect(replica.getSnapshot()).toMatchObject({ title: 'b' })
       expect(changes.some((c) => c.origin === 'server')) .toBe(true)
       replica.close()
+    })
+
+    it('stamps each change with its own writer when a co-writer reacts from its subscribe callback', async () => {
+      const store = make()
+      store.create('scenes', 's1', { title: 'a' }, { mode: 'document' })
+      const changes: DocChange[] = []
+      store.onChange((c) => changes.push(c))
+      const bot = store.open('scenes', 's1', { origin: 'bot' })
+      bot.subscribe(() => {
+        if ((bot.getSnapshot() as { title?: string }).title === 'b') bot.update({ title: 'c' })
+      })
+
+      const p = peer(await store.read('scenes', 's1'))
+      const delta = p.write(() => p.sv.update({ title: 'b' }))
+      store.apply({ n: 'scenes', id: 's1', update: delta, origin: 'alice' }, { mode: 'document' })
+      store.open('scenes', 's1').update({ title: 'b' })
+
+      expect(changes.map((c) => c.origin)).toEqual(['alice', 'bot', 'server', 'bot'])
+      for (const change of changes) p.sv.applyUpdate(fromB64(change.update))
+      expect(p.sv.getSnapshot()).toEqual({ title: 'c' })
     })
 
     it('enumerates ids (list) and deletes', async () => {

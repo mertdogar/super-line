@@ -19,6 +19,7 @@ import { StoreValue, type StoreMode } from '@super-store/store'
 // BEFORE the canonical doc is touched, so an invalid write never poisons the doc. `clustering: 'relay'`.
 
 type Doc = StoreValue<Record<string, unknown>, StoreMode>
+type Transaction = NonNullable<Doc['doc']['_transaction']>
 
 const b64 = (u: Uint8Array): string => {
   let s = ''
@@ -33,6 +34,7 @@ const fromB64 = (s: string): Uint8Array => {
 }
 
 const SERVER_ORIGIN = 'server'
+const ORIGIN = Symbol('origin') // the key a transaction's writer is stored under in its `meta`
 
 interface Entry {
   sv: Doc
@@ -45,7 +47,18 @@ export function crdtMemoryCollections(): CrdtCollectionStore {
   const collections = new Map<string, Map<string, Entry>>() // collection name → (doc id → entry)
   const cbs = new Set<(change: DocChange) => void>()
   const now = (): number => Date.now()
-  let currentOrigin = SERVER_ORIGIN // origin of the in-progress mutation; read synchronously by onUpdate
+  // The writer of the mutation being made. Each Yjs transaction records it as it starts, because Yjs may emit the
+  // update later: a write made from a subscribe callback is emitted only once the transaction it reacts to is done.
+  let currentOrigin = SERVER_ORIGIN
+  const writeAs = (origin: string, write: () => void): void => {
+    const outer = currentOrigin
+    currentOrigin = origin
+    try {
+      write()
+    } finally {
+      currentOrigin = outer
+    }
+  }
 
   const tableOf = (n: string): Map<string, Entry> => {
     let t = collections.get(n)
@@ -58,14 +71,22 @@ export function crdtMemoryCollections(): CrdtCollectionStore {
     return e
   }
 
-  // Build a doc, force-bind (so the initial-bind update isn't fanned as a change), and wire onUpdate → fan-out.
+  // Build a doc, force-bind (so the initial-bind update isn't fanned as a change), and wire its updates → fan-out.
   const build = (n: string, id: string, data: Record<string, unknown>, opts: DocOptions | undefined): Entry => {
     const sv = new StoreValue<Record<string, unknown>, StoreMode>(data, opts)
     sv.encodeState()
-    const off = sv.onUpdate((update) => {
-      const origin = currentOrigin
+    const { doc } = sv
+    const recordOrigin = (transaction: Transaction): void => void transaction.meta.set(ORIGIN, currentOrigin)
+    const fanOut = (update: Uint8Array, _yjsOrigin: unknown, _doc: unknown, transaction: Transaction): void => {
+      const origin = transaction.meta.get(ORIGIN) as string
       for (const cb of cbs) cb({ n, id, update: b64(update), origin })
-    })
+    }
+    doc.on('beforeTransaction', recordOrigin)
+    doc.on('update', fanOut)
+    const off = (): void => {
+      doc.off('beforeTransaction', recordOrigin)
+      doc.off('update', fanOut)
+    }
     return { sv, off, createdAt: now(), updatedAt: now() }
   }
 
@@ -98,12 +119,8 @@ export function crdtMemoryCollections(): CrdtCollectionStore {
           scratch.dispose()
         }
       }
-      currentOrigin = change.origin
-      try {
-        e.sv.applyUpdate(delta) // commit; onUpdate fans the delta out (idempotent no-op if already integrated)
-      } finally {
-        currentOrigin = SERVER_ORIGIN
-      }
+      // commit; the doc's update event fans the delta out (idempotent no-op if already integrated)
+      writeAs(change.origin, () => e.sv.applyUpdate(delta))
       e.updatedAt = now()
     },
     delete(n, id) {
@@ -133,16 +150,10 @@ export function crdtMemoryCollections(): CrdtCollectionStore {
       const e = entryOrThrow(n, id)
       const origin = openOpts?.origin ?? SERVER_ORIGIN
       const subs = new Set<() => void>()
-      // Mutate canonical state with this replica's origin so onUpdate stamps it onto the fanned-out change.
-      // Synchronous (no await gap) so the origin can't bleed across an interleaved apply.
-      const withOrigin = (fn: () => void): void => {
-        currentOrigin = origin
-        try {
-          fn()
-          e.updatedAt = now()
-        } finally {
-          currentOrigin = SERVER_ORIGIN
-        }
+      // Mutate canonical state with this replica's origin, so it is stamped onto the fanned-out change.
+      const withOrigin = (write: () => void): void => {
+        writeAs(origin, write)
+        e.updatedAt = now()
       }
       return {
         getSnapshot: () => e.sv.getSnapshot(),

@@ -46,9 +46,10 @@ const deltaBytes = (u: unknown): number =>
  */
 export function createCrdtCollections(config: CollectionRuntimeConfig, host: CollectionHost): CrdtCollections {
   const { crdtStore: store, defs, policies } = config
-  // true while applying a relayed change, so its onChange doesn't re-publish (echo loop). Sound only because a
-  // relay backend applies synchronously — see CrdtCollectionStore.apply. Async would clear it before onChange.
-  let relaying = false
+  // The origin a relayed change is applied under, so onChange can drop it instead of publishing it again. Random,
+  // because clients choose their own origins. A flag set around `apply` can't do this: a co-writer reacting from its
+  // subscribe callback writes during that apply, and its change must be published.
+  const relayedOrigin = globalThis.crypto.randomUUID()
 
   const defOf = (n: string): CrdtCollectionDef | undefined => {
     const d = defs[n]
@@ -176,13 +177,10 @@ export function createCrdtCollections(config: CollectionRuntimeConfig, host: Col
       }
       return
     }
-    relaying = true
     try {
-      void store.apply({ n: frame.n, id: frame.id, update: frame.u as string, origin: frame.o }, def.crdt)
+      void store.apply({ n: frame.n, id: frame.id, update: frame.u as string, origin: relayedOrigin }, def.crdt)
     } catch {
       // doc not present on this node yet (creates are node-local) — drop; it catches up on next open
-    } finally {
-      relaying = false
     }
   }
 
@@ -242,7 +240,7 @@ export function createCrdtCollections(config: CollectionRuntimeConfig, host: Col
         for (const conn of set) conn.sendRaw(payload)
         return
       }
-      if (relaying) return
+      if (change.origin === relayedOrigin) return
       host.tap(() => ({
         type: 'crdt.change',
         n: change.n,

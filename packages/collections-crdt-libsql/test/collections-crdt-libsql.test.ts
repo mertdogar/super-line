@@ -45,6 +45,28 @@ afterEach(() => {
 })
 
 describe('crdtLibsqlCollections (durable CRDT)', () => {
+  it('stamps a co-write made in reaction to an edit with its own origin, and persists it', async () => {
+    dir = mkdtempSync(join(tmpdir(), 'crdt-libsql-reaction-'))
+    const url = `file:${join(dir, 'reaction.db')}`
+    const store = await crdtLibsqlCollections({ url, debounceMs: 5, docOptions })
+    await store.create('scenes', 's1', { title: 'a' }, docOptions())
+    const origins: string[] = []
+    store.onChange((change) => origins.push(change.origin))
+    const bot = store.open('scenes', 's1', { origin: 'bot' })
+    bot.subscribe(() => {
+      if ((bot.getSnapshot() as { title?: string }).title === 'b') bot.update({ title: 'c' })
+    })
+
+    const p = peer(await store.read('scenes', 's1'))
+    store.apply({ n: 'scenes', id: 's1', update: p.write(() => p.sv.update({ title: 'b' })), origin: 'alice' }, docOptions())
+    expect(origins).toEqual(['alice', 'bot'])
+    await store.close?.()
+
+    const reopened = await crdtLibsqlCollections({ url, docOptions })
+    expect(reopened.open('scenes', 's1').getSnapshot()).toEqual({ title: 'c' })
+    await reopened.close?.()
+  })
+
   // The relay-sync invariant (CrdtCollectionStore.apply), executable. This backend is the reason the rule is
   // written down at all: it keeps its hot path sync and persists off a debounced onChange precisely so that
   // durability never makes `apply` async — a constraint that lived only in this file's doc comment until the

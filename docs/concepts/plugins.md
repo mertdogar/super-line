@@ -49,7 +49,7 @@ interface SuperLinePlugin<S extends Directional = {}> {
 - **Don't mutate.** You hold the real object, not a copy. Read it; never write it.
 - **A throwing tap is isolated.** The error is routed to `onError` and the underlying operation still succeeds — a tap can never break traffic.
 
-The tap sees only what happened on **this** node. A cluster-wide view is built by combining the tap with a plugin channel (below) — the same pattern the inspector itself uses.
+The tap sees only what happened on **this** node. A row change or CRDT edit in a relay backend (memory, SQLite, libSQL) fires `collection.change` / `crdt.change` only on the node that made the write, even though every node applies it and delivers it to its own clients. A `self` backend (such as PGlite) reports changes from its replication feed, so there the event fires on every node. A cluster-wide view is built by combining the tap with a plugin channel (below) — the same pattern the inspector itself uses.
 
 ### Middleware and lifecycle multiplex
 

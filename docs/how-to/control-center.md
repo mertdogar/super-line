@@ -209,7 +209,7 @@ Everything the cluster does, as it happens: an inspector on one node sees the ev
 
 - A request and its response are two rows. A failed response shows its [error code](/how-to/errors#codes) in red.
 - Requests that never reach a handler are here too. A validation error, a middleware rejection and an unknown method each show a `msg.request` with the input the client sent, then a `msg.response` with the error. That input is raw: a secret sent under a misspelled field name gets past both `redact` and the masking.
-- A row change appears once for every node that applies it.
+- A row change appears once, from the node that wrote it. With a backend where every node follows a shared database, such as [PGlite](/collections/backends), it appears once per node.
 - A `crdt.write` or `crdt.open` row shows the document as it was after the edit, because the delta itself is binary. A `crdt.change` row shows only who made the change (`origin`) and its size.
 
 <img src="/control-center/live-feed-payload.png" alt="Control Center live feed with a broadcast row expanded to show its JSON payload" class="sl-shot" />

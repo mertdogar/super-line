@@ -35,7 +35,10 @@ const open = { read: () => undefined, write: () => true }
 const nodes: Array<{ close: () => Promise<void> }> = []
 const clients: Client[] = []
 
-function node(bus: MemoryBus) {
+const rowChanges = (n: { taps: TapEvent[] }): string[] =>
+  n.taps.flatMap((e) => (e.type === 'collection.change' ? [`${e.op} ${e.id}`] : []))
+
+function node(bus: MemoryBus, collections = memoryCollections()) {
   const loop = createLoopbackTransport()
   const taps: TapEvent[] = []
   const srv = createSuperLineServer(contract, {
@@ -43,7 +46,7 @@ function node(bus: MemoryBus) {
     adapter: createInMemoryAdapter(bus),
     authenticate: (h) => ({ role: 'user' as const, ctx: { uid: h.query.uid ?? 'anon' } }),
     identify: (conn) => (conn.ctx as { uid: string }).uid,
-    collections: memoryCollections(), // node-local replica: relay re-applies the batch on every node
+    collections, // node-local replica: relay re-applies the batch on every node
     crdtCollections: crdtMemoryCollections(),
     plugins: [{ name: 'tap', onEvent: (e) => taps.push(e) } satisfies SuperLinePlugin],
     policies: {
@@ -117,6 +120,65 @@ describe('collections across nodes — row relay', () => {
 
     await waitFor(() => sub.rows().length === 1)
     expect(sub.rows()).toMatchObject([{ id: 'm1', text: 'from-server' }])
+  })
+
+  it.each(['client', 'server'] as const)(
+    'a %s write is tapped once, on the node that made it, and still reaches subscribers on the other',
+    async (writer) => {
+      const bus = new MemoryBus()
+      const a = node(bus)
+      const b = node(bus)
+      const sub = b.client('bob').collection('messages').subscribe({})
+      await sub.ready
+      const messages = writer === 'client' ? a.client('alice').collection('messages') : a.srv.collection('messages')
+
+      await messages.insert({ id: 'm1', text: 'hi' })
+      await waitFor(() => sub.rows()[0]?.text === 'hi')
+      await messages.update({ id: 'm1', text: 'edited' })
+      await waitFor(() => sub.rows()[0]?.text === 'edited')
+      await messages.delete('m1')
+      await waitFor(() => sub.rows().length === 0)
+      expect(await b.srv.collection('messages').read('m1')).toBeUndefined()
+
+      expect(rowChanges(a)).toEqual(['insert m1', 'update m1', 'delete m1'])
+      expect(rowChanges(b)).toEqual([])
+    },
+  )
+
+  it('a relayed batch that fails to apply leaves the next local write tapped', async () => {
+    const bus = new MemoryBus()
+    const a = node(bus)
+    const replica = memoryCollections()
+    replica.apply([{ op: 'insert', n: 'messages', id: 'm1', row: { id: 'm1', text: 'already here' } }], 'seed')
+    const b = node(bus, replica)
+
+    await a.srv.collection('messages').insert({ id: 'm1', text: 'conflicts on b' })
+    await tick(40)
+    expect(await b.srv.collection('messages').read('m1')).toMatchObject({ text: 'already here' })
+
+    await b.srv.collection('messages').insert({ id: 'm2', text: 'local' })
+    expect(rowChanges(b)).toEqual(['insert m2'])
+  })
+
+  it('a write made from a change callback is tapped, the relayed changes around it are not', async () => {
+    const bus = new MemoryBus()
+    const a = node(bus)
+    const replica = memoryCollections()
+    const b = node(bus, replica)
+    await b.srv.collection('messages').insert({ id: 'old', text: 'old' })
+    await waitFor(async () => (await a.srv.collection('messages').read('old')) !== undefined)
+    replica.onChange((change) => {
+      if (change.id === 'm1') void b.srv.collection('messages').delete('old') // applies before this callback returns
+    })
+
+    await a.srv.batch([
+      { op: 'insert', collection: 'messages', row: { id: 'm1', text: 'one' } },
+      { op: 'insert', collection: 'messages', row: { id: 'm2', text: 'two' } },
+    ])
+    await waitFor(async () => (await a.srv.collection('messages').read('old')) === undefined)
+
+    expect(rowChanges(b)).toEqual(['insert old', 'delete old'])
+    expect(rowChanges(a)).toEqual(['insert m1', 'insert m2'])
   })
 })
 

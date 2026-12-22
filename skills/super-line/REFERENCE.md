@@ -1376,6 +1376,8 @@ Note the name: the server plugin's tap is `onEvent` and carries the server's voc
 
 **Failed requests.** Every inbound request fires `msg.request`, and a failed one is followed by `msg.response` with `ok: false`, `error: { code, message }` and the same `connId` + `reqId`. `input` is the parsed value when the handler ran, and the client's raw, unvalidated input when the request failed before it (validation, middleware, unknown method; an unknown `name` is cut to 128 characters). A server plugin's `onEvent` tap receives the same events unredacted, so treat that input and name as untrusted.
 
+**Row and document changes.** `collection.change` / `crdt.change` fire on `onEvent` only on the node that made the write when the backend is `relay` (memory, sqlite, libsql, cloudflare); other nodes apply and deliver the change without an event. A `self` backend (pglite, `remoteRows`) fires them on every node its feed reaches. To see every node's changes, publish them on a plugin channel, as the inspector does.
+
 **Locking it.** Inspector connections bypass the host's `authenticate` (the reserved role isn't a contract role), so the plugin authorizes them itself. Unconfigured it admits **anyone who can reach the port** — and `queryCollection` bypasses row policies — so it warns at boot on `['super-line','plugin-inspector','auth']`.
 
 ```ts

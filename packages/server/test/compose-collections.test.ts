@@ -2,7 +2,7 @@ import { afterEach, describe, expect, it, vi } from 'vitest'
 import * as z from 'zod'
 import { defineContract, eq, type CollectionStore, type RowChange, type SelfCollectionStore } from '@super-line/core'
 import { memoryCollections } from '@super-line/collections-memory'
-import { composeCollections, createSuperLineServer } from '@super-line/server'
+import { composeCollections, createInMemoryAdapter, createSuperLineServer, MemoryBus, type SuperLinePlugin } from '@super-line/server'
 import { createSuperLineClient } from '@super-line/client'
 import { createLoopbackTransport } from '@super-line/transport-loopback'
 import { runRowConformance } from '../../core/test/collection-store-conformance.js'
@@ -186,5 +186,37 @@ describe('composeCollections — through a server', () => {
     await waitFor(() => sub.rows().length === 1)
     expect(sub.rows()).toEqual([note('r1')])
     await expect(srv.collection('remote').insert(note('r2'))).rejects.toMatchObject({ code: 'FORBIDDEN' })
+  })
+  it('taps a relayed row on its writer only, and a self feed on every node it reaches', async () => {
+    const bus = new MemoryBus()
+    const bootNode = () => {
+      const self = fakeSelf()
+      const changes: string[] = []
+      const srv = createSuperLineServer(contract, {
+        transports: [createLoopbackTransport().server],
+        adapter: createInMemoryAdapter(bus),
+        authenticate: () => ({ role: 'user' as const, ctx: {} }),
+        collections: composeCollections({ default: memoryCollections(), remote: self.store }),
+        plugins: [
+          {
+            name: 'tap',
+            onEvent: (e) => {
+              if (e.type === 'collection.change') changes.push(`${e.n} ${e.id}`)
+            },
+          } satisfies SuperLinePlugin,
+        ],
+      })
+      cleanups.push(() => srv.close())
+      return { srv, self, changes }
+    }
+    const a = bootNode()
+    const b = bootNode()
+
+    await a.srv.collection('notes').insert(note('n1'))
+    await waitFor(async () => (await b.srv.collection('notes').read('n1')) !== undefined)
+    for (const { self } of [a, b]) self.feed.apply([insert('remote', 'r1')], 'source')
+
+    expect(a.changes).toEqual(['notes n1', 'remote r1'])
+    expect(b.changes).toEqual(['remote r1'])
   })
 })

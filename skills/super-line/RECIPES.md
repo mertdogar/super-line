@@ -1556,7 +1556,7 @@ npx @super-line/control-center --url ws://localhost:3000   # opens the SPA; --ur
 
 It shows topology, connections, contract types, collections, `plugin-queue` jobs and schedules (**Queues**), plugins, and a live feed. Its URL holds the view, selection and filters, so link straight to one: `http://localhost:7777/?url=ws://localhost:3000#/queues?states=failed`.
 
-Telemetry fans out cluster-wide over the adapter, so one dashboard sees every node's traffic (requests · events · broadcasts · publishes · collection/CRDT writes), live topology, and presence.
+Telemetry fans out cluster-wide over the adapter, so one dashboard sees every node's traffic (requests · events · broadcasts · publishes · collection/CRDT writes), live topology, and presence. A row change shows once, from the node that wrote it; with a `self` backend such as pglite it shows once per node.
 
 ## Debug one tab's client (DevTools panel)
 

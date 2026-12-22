@@ -454,8 +454,8 @@ export function auth<C extends Contract>(opts: AuthServerOptions<C>): AuthServer
   const plugin: SuperLinePlugin<AuthSurface> = {
     name: 'auth',
     // No `collection.change` tap on `sessions`: every write path below already refreshes presence for the
-    // user it touched, so a tap would double each presence change — and, because it also sees changes
-    // relayed from other nodes, would have every node rewrite a row its owner had already fanned out.
+    // user it touched, so a tap would double each presence change — and, because a `self` backend taps
+    // each change on every node, would have every node rewrite a row its owner had already fanned out.
     setup: (ctx) => {
       if (!ctx.nodeKey) throw new Error(
         'plugin-auth requires a stable createSuperLineServer({ nodeKey }): it keys per-node session ' +

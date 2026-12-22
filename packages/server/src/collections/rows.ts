@@ -107,6 +107,9 @@ export function createRowCollections(config: CollectionRuntimeConfig, host: Coll
   const subscribers = new Map<string, Set<CollectionConn>>()
   // per-conn: subscription filters + cached policy read-filter
   const connState = new Map<CollectionConn, ConnCollState>()
+  // true while applying a relayed batch, so `route` doesn't tap a change its writing node already tapped. Sound
+  // only because a relay backend fires onChange before `apply` returns — see RelayCollectionStore.apply.
+  let relaying = false
 
   const policyOf = (n: string): CollectionPolicy<unknown, unknown> | undefined =>
     policies[n] as CollectionPolicy<unknown, unknown> | undefined
@@ -246,6 +249,17 @@ export function createRowCollections(config: CollectionRuntimeConfig, host: Coll
     return out
   }
 
+  // `relaying` is restored, not cleared: a change callback may write while a relayed batch is still applying.
+  function applyOps(rowStore: CollectionStore, { ops, origin }: CollRelay, relayed: boolean): ReturnType<CollectionStore['apply']> {
+    const outer = relaying
+    relaying = relayed
+    try {
+      return rowStore.apply(ops, origin)
+    } finally {
+      relaying = outer
+    }
+  }
+
   // Apply a resolved batch atomically, fan out locally (via onChange → route), and — under relay — publish the
   // whole batch to other nodes. Shared by client batches and server co-writes.
   // ponytail: the guard reads `prev` in resolveOps then applies here; the backend's synchronous apply is the
@@ -253,7 +267,7 @@ export function createRowCollections(config: CollectionRuntimeConfig, host: Coll
   // resolve+apply in one transaction later.
   async function commit(ops: ResolvedRowOp[], origin: string, relay: boolean): Promise<void> {
     if (ops.length === 0 || !store) return
-    await store.apply(ops, origin)
+    await applyOps(store, { ops, origin }, false)
     if (relay && isRelay) host.cluster.broadcast(COLL_CHANNEL, { ops, origin } satisfies CollRelay)
   }
 
@@ -317,14 +331,15 @@ export function createRowCollections(config: CollectionRuntimeConfig, host: Coll
   // it (pre-op OR post-op — so a row that leaves a filter on update is delivered too, and the client removes it).
   function route(change: RowChange): void {
     if (change.k === 'update' && sameValue(change.prev, change.next)) return // nothing changed, so nothing to send
-    host.tap(() => ({
-      type: 'collection.change',
-      n: change.n,
-      op: change.k,
-      id: change.id,
-      origin: change.origin,
-      row: change.next,
-    }))
+    if (!relaying)
+      host.tap(() => ({
+        type: 'collection.change',
+        n: change.n,
+        op: change.k,
+        id: change.id,
+        origin: change.origin,
+        row: change.next,
+      }))
     const targets = subscribers.get(change.n)
     if (!targets || targets.size === 0) return
     const fixed = store?.fixedFields?.(change.n) ?? []
@@ -365,7 +380,7 @@ export function createRowCollections(config: CollectionRuntimeConfig, host: Coll
     const env = msg.data as CollRelay
     try {
       // relay backends apply synchronously (see CollectionStore.apply) — an async one would escape this catch
-      void store.apply(env.ops, env.origin) // → onChange → route (this node's local conns)
+      void applyOps(store, env, true) // → onChange → route (this node's local conns)
     } catch {
       // insert-conflict / not-found from a cross-node race — drop; it converges on the next write.
       // ponytail: LWW-merge-on-conflict for concurrent same-id inserts is a phase-2 multi-node hardening.

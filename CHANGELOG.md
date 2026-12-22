@@ -7,6 +7,20 @@ run `pnpm changelog` rather than editing by hand.
 
 ### Features
 
+- **control-center:** Drag the edge of a details panel to resize it, with one saved width for every page ([e2ef56b])
+
+### Bug Fixes
+
+- **control-center:** Open a job beside the table instead of over it ([1b3b809])
+
+### Documentation
+
+- **changelog:** Root aggregate for server 0.28.0, collections-crdt-memory 0.3.1, plugin-inspector 0.5.2, control-center 0.15.0 ([13d14dc])
+
+## 2026-12-22
+
+### Features
+
 - **control-center:** Mask likely secrets in Queues and connection details ([d9a1706])
 - **control-center:** A Live feed that keeps thousands of events, says what failed, and survives switching views ([4a44367])
 - **control-center:** Topology shows real traffic, Connections can be filtered, sorted and linked ([b2b1716])

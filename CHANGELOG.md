@@ -7,6 +7,16 @@ run `pnpm changelog` rather than editing by hand.
 
 ### Bug Fixes
 
+- **plugin-chat:** Keep every message newer than the loaded pages in useChatHistory ([60538b2])
+
+### Documentation
+
+- **changelog:** Root aggregate for collections-sqlite 0.5.4, collections-cloudflare 0.3.6, plugin-chat 0.13.1 ([8a3da55])
+
+## 2026-12-22
+
+### Bug Fixes
+
 - **plugin-chat:** Load one message's parts without reading every part ([6608986])
 - **collections-sqlite,collections-cloudflare:** Find rows by key in a collection stored as one JSON column ([a63ec4b])
 

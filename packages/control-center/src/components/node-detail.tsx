@@ -5,17 +5,9 @@ import { breakdownLabel } from '@/lib/transport'
 import { Badge } from '@/components/ui/badge'
 import { Button } from '@/components/ui/button'
 import { DetailPanel } from '@/components/detail-panel'
+import { PanelSection } from '@/components/panel-section'
 import { RouteLink } from '@/components/route-link'
 import { plural } from '@/lib/utils'
-
-function Section({ title, children }: { title: string; children: React.ReactNode }): React.JSX.Element {
-  return (
-    <div className="mt-4">
-      <h4 className="mb-1.5 text-xs font-semibold uppercase tracking-wide text-muted-foreground">{title}</h4>
-      {children}
-    </div>
-  )
-}
 
 function Chips({ items, empty }: { items: string[]; empty: string }): React.JSX.Element {
   if (items.length === 0) return <p className="text-xs text-muted-foreground">{empty}</p>
@@ -83,12 +75,12 @@ export function NodeDetail({
 
         {isInspected ? (
           <>
-            <Section title={`rooms on ${name}`}>
+            <PanelSection title={`rooms on ${name}`}>
               <Chips items={node?.rooms ?? []} empty="no rooms on this node" />
-            </Section>
-            <Section title={`topics on ${name}`}>
+            </PanelSection>
+            <PanelSection title={`topics on ${name}`}>
               <Chips items={node?.topics ?? []} empty="no topics on this node" />
-            </Section>
+            </PanelSection>
           </>
         ) : (
           <p className="mt-3 text-xs leading-relaxed text-muted-foreground">
@@ -98,7 +90,7 @@ export function NodeDetail({
           </p>
         )}
 
-        <Section title={`connections · ${conns.length}`}>
+        <PanelSection title={`connections · ${conns.length}`}>
           {conns.length === 0 ? (
             <p className="text-xs text-muted-foreground">no connections on this node</p>
           ) : (
@@ -120,7 +112,7 @@ export function NodeDetail({
               })}
             </div>
           )}
-        </Section>
+        </PanelSection>
     </DetailPanel>
   )
 }

@@ -1,12 +1,10 @@
 import { describe, expect, it } from 'vitest'
-import type { InspectorEnvelope } from '@super-line/core'
-import { appendToFeed, emptyFeed } from '../src/lib/feed-buffer.js'
+import { appendToFeed, emptyFeed, type Arrival } from '../src/lib/feed-buffer.js'
 import { arrivedWhilePaused, LIVE_VIEW, sortBy, togglePause } from '../src/lib/feed-view.js'
 
-const publish = (ts: number): InspectorEnvelope => ({
-  event: { type: 'msg.publish', topic: 't', data: null },
-  ts,
-  originNodeId: 'node-a',
+const publish = (ts: number): Arrival => ({
+  envelope: { event: { type: 'msg.publish', topic: 't', data: null }, ts, originNodeId: 'node-a' },
+  receivedAt: ts,
 })
 const feed = appendToFeed(emptyFeed(0), [publish(1), publish(2)])
 

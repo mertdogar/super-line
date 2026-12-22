@@ -1,5 +1,6 @@
-import type { ConnDescriptor, InspectorEnvelope, InspectorEvent } from '@super-line/core'
-import { isErrorEvent } from './events'
+import type { ConnDescriptor } from '@super-line/core'
+import { eventConnId, isErrorEvent } from './events'
+import type { Arrival, Feed } from './feed-buffer'
 
 export const RATE_WINDOW_MS = 10_000
 export const ERROR_WINDOW_MS = 60_000
@@ -15,11 +16,34 @@ export interface Traffic {
   activeServers: ReadonlySet<string>
 }
 
-/** The connection or, for an event sent to a user, the user the event names. */
-function endpointOf(event: InspectorEvent): string | undefined {
-  if (event.type === 'connect') return event.descriptor.id
-  if ('connId' in event) return event.connId
-  return 'target' in event ? event.target : undefined
+const COUNT_STEP_MS = 250
+
+interface NodeCount {
+  events: number
+  errors: number
+}
+/** Per node, one step of {@link COUNT_STEP_MS} after another, oldest first, for the longest window above. */
+export type ArrivalCounts = readonly { from: number; servers: ReadonlyMap<string, NodeCount> }[]
+
+export function countArrivals(counts: ArrivalCounts, arrived: readonly Arrival[]): ArrivalCounts {
+  const next = [...counts]
+  let step: { from: number; servers: Map<string, NodeCount> } | undefined
+  for (const { envelope, receivedAt } of arrived) {
+    const from = Math.floor(receivedAt / COUNT_STEP_MS) * COUNT_STEP_MS
+    if (step?.from !== from) {
+      const last = next.at(-1)
+      if (last?.from === from) next.pop()
+      step = { from, servers: new Map(last?.from === from ? last.servers : []) }
+      next.push(step)
+    }
+    const { events, errors } = step.servers.get(envelope.originNodeId) ?? { events: 0, errors: 0 }
+    step.servers.set(envelope.originNodeId, {
+      events: events + 1,
+      errors: errors + (isErrorEvent(envelope.event) ? 1 : 0),
+    })
+  }
+  const oldest = (step?.from ?? 0) - ERROR_WINDOW_MS
+  return next.filter(({ from }) => from >= oldest)
 }
 
 /**
@@ -27,28 +51,28 @@ function endpointOf(event: InspectorEvent): string | undefined {
  * they move no connection.
  */
 export function trafficOf(
-  feed: readonly InspectorEnvelope[],
+  { entries, counts: arrivals }: Pick<Feed, 'entries' | 'counts'>,
   connections: readonly ConnDescriptor[],
   now: number,
 ): Traffic {
-  const counts = new Map<string, { events: number; errors: number }>()
+  const counts = new Map<string, NodeCount>()
+  for (const { from, servers } of arrivals) {
+    if (now - from > ERROR_WINDOW_MS) continue
+    for (const [nodeId, { events, errors }] of servers) {
+      const count = counts.get(nodeId) ?? { events: 0, errors: 0 }
+      if (now - from <= RATE_WINDOW_MS) count.events += events
+      count.errors += errors
+      if (count.events > 0 || count.errors > 0) counts.set(nodeId, count)
+    }
+  }
+
   const activeConnections = new Set<string>()
   const activeServers = new Set<string>()
   const nodeOf = new Map(connections.map(({ id, nodeId }) => [id, nodeId]))
-
-  for (const { event, ts, originNodeId } of feed) {
-    const age = now - ts
-    const isRecent = age < RATE_WINDOW_MS
-    const isRecentError = age < ERROR_WINDOW_MS && isErrorEvent(event)
-    if (isRecent || isRecentError) {
-      const count = counts.get(originNodeId) ?? { events: 0, errors: 0 }
-      if (isRecent) count.events++
-      if (isRecentError) count.errors++
-      counts.set(originNodeId, count)
-    }
-    if (age >= ACTIVE_WINDOW_MS) continue
-
-    const endpoint = endpointOf(event)
+  for (const { envelope, receivedAt } of entries) {
+    if (now - receivedAt >= ACTIVE_WINDOW_MS) break
+    const { event, originNodeId } = envelope
+    const endpoint = eventConnId(event)
     if (endpoint && nodeOf.has(endpoint)) {
       activeConnections.add(endpoint)
       const holder = nodeOf.get(endpoint)!

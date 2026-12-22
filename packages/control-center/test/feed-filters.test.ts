@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest'
 import { emptyFilters, sizeBytesToSlider, sliderToLatencyFilter, sliderToSizeFilter, latencyMsToSlider } from '../src/lib/events.js'
-import { CLEARED_FILTER_PARAMS, filterParams, filtersFromParams } from '../src/lib/feed-filters.js'
+import { filterParams, filtersFromParams } from '../src/lib/feed-filters.js'
 import { formatRoute, mergeParams, parseRoute, routeTo } from '../src/lib/navigation.js'
 
 const throughTheUrl = (patch: Parameters<typeof filterParams>[0]) =>
@@ -51,6 +51,6 @@ describe('feed filters in the URL', () => {
     expect(filterParams({ errorsOnly: true })).toEqual({ errors: '1' })
     expect(filterParams({ errorsOnly: false, types: new Set() })).toEqual({ errors: undefined, types: undefined })
     const everything = filterParams({ ...emptyFilters(), conn: 'c', errorsOnly: true })
-    expect(mergeParams(mergeParams({}, everything), CLEARED_FILTER_PARAMS)).toEqual({})
+    expect(mergeParams(mergeParams({}, everything), filterParams(emptyFilters()))).toEqual({})
   })
 })

@@ -1,14 +1,17 @@
 import { describe, expect, it } from 'vitest'
-import type { ConnDescriptor, InspectorEnvelope, InspectorEvent } from '@super-line/core'
-import { formatRate, sameTraffic, trafficOf } from '../src/lib/traffic.js'
+import type { ConnDescriptor, InspectorEvent } from '@super-line/core'
+import { appendToFeed, emptyFeed, type Arrival } from '../src/lib/feed-buffer.js'
+import { formatRate, sameTraffic, trafficOf as trafficOfFeed, type Traffic } from '../src/lib/traffic.js'
 
 const NOW = 1_000_000
 
-const at = (secondsAgo: number, event: InspectorEvent, originNodeId = 'n1'): InspectorEnvelope => ({
-  event,
-  ts: NOW - secondsAgo * 1000,
-  originNodeId,
+/** Every node's clock is an hour behind: only the time of arrival may count. */
+const at = (secondsAgo: number, event: InspectorEvent, originNodeId = 'n1'): Arrival => ({
+  envelope: { event, ts: NOW - secondsAgo * 1000 - 3_600_000, originNodeId },
+  receivedAt: NOW - secondsAgo * 1000,
 })
+const trafficOf = (newestFirst: readonly Arrival[], held: readonly ConnDescriptor[], now: number): Traffic =>
+  trafficOfFeed(appendToFeed(emptyFeed(0), [...newestFirst].reverse()), held, now)
 const request = (connId: string): InspectorEvent => ({
   type: 'msg.request',
   connId,
@@ -43,16 +46,19 @@ describe('trafficOf', () => {
   })
 
   it('counts the errors of the last minute and forgets older ones', () => {
-    const feed = [at(5, failure('c1')), at(59, failure('c1')), at(61, failure('c1')), at(5, failure('c2'), 'n2')]
+    const feed = [at(5, failure('c1')), at(5, failure('c2'), 'n2'), at(59, failure('c1')), at(61, failure('c1'))]
     const { servers } = trafficOf(feed, connections, NOW)
     expect(servers.get('n1')?.errors).toBe(2)
     expect(servers.get('n2')?.errors).toBe(1)
     expect(servers.has('n3')).toBe(false)
   })
 
-  it('finds recent events behind a late one, because nodes report with their own clocks', () => {
-    const feed = [at(1, request('c1')), at(70, request('c1')), at(2, request('c1'))]
-    expect(trafficOf(feed, connections, NOW).servers.get('n1')?.eventsPerSecond).toBe(0.2)
+  it('counts events and errors that the buffer has already dropped', () => {
+    const busy = Array.from({ length: 12_000 }, (_, i) => at(6 - i / 2000, i % 100 === 0 ? failure('c1') : request('c1')))
+    let feed = emptyFeed(0)
+    for (let start = 0; start < busy.length; start += 200) feed = appendToFeed(feed, busy.slice(start, start + 200))
+    expect(feed.entries.length).toBeLessThan(6001)
+    expect(trafficOfFeed(feed, connections, NOW).servers.get('n1')).toEqual({ eventsPerSecond: 1200, errors: 120 })
   })
 
   it('moves the line of a connection for 3 s after its last event', () => {

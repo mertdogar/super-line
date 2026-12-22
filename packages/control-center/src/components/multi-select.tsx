@@ -8,31 +8,17 @@ export interface MultiSelectGroup<T extends string = string> {
   options: { value: T; label: string }[]
 }
 
-/** One async page of options; `offset` is how many results are already loaded. */
-export type OptionSearch<T extends string = string> = (
-  query: string,
-  offset: number,
-) => Promise<{ value: T; label: string }[]>
-
-/**
- * A compact popover multi-select. Empty selection means "all" (filter off); checking narrows.
- * Two modes: static `groups` (type/node/wire filters) or, when `onSearch` is given, a server-backed
- * async search (debounced box + load-more) with the current selection pinned + checked at the top.
- */
+/** A compact popover multi-select. Empty selection means "all" (filter off); checking narrows. */
 export function MultiSelect<T extends string = string>({
   label,
-  groups = [],
+  groups,
   selected,
   onChange,
-  onSearch,
-  pageSize = 50,
 }: {
   label: string
-  groups?: MultiSelectGroup<T>[]
+  groups: MultiSelectGroup<T>[]
   selected: Set<T>
   onChange: (next: Set<T>) => void
-  onSearch?: OptionSearch<T>
-  pageSize?: number
 }): React.JSX.Element {
   const toggle = (v: T): void => {
     const next = new Set(selected)
@@ -55,7 +41,7 @@ export function MultiSelect<T extends string = string>({
   return (
     <Popover
       label={label}
-      className={cn('w-56', onSearch ? 'overflow-hidden' : 'max-h-72 overflow-auto')}
+      className="max-h-72 w-56 overflow-auto"
       trigger={(triggerProps) => (
         <button
           {...triggerProps}
@@ -69,30 +55,26 @@ export function MultiSelect<T extends string = string>({
         </button>
       )}
     >
-      {onSearch ? (
-        <AsyncOptions selected={selected} toggle={toggle} onSearch={onSearch} pageSize={pageSize} />
-      ) : (
-        groups.map((g) => {
-          const grouped = groups.length > 1 || g.label !== ''
-          const allOn = g.options.every((o) => selected.has(o.value))
-          return (
-            <div key={g.label} className="mb-1 last:mb-0">
-              {grouped ? (
-                <button type="button"
-                  onClick={() => toggleGroup(g)}
-                  className="flex w-full items-center justify-between rounded px-2 py-1 text-[10px] uppercase tracking-wide text-muted-foreground hover:text-foreground focus-visible:-outline-offset-2"
-                >
-                  {g.label}
-                  <span>{allOn ? 'clear' : 'all'}</span>
-                </button>
-              ) : null}
-              {g.options.map((o) => (
-                <OptionRow key={o.value} label={o.label} checked={selected.has(o.value)} onClick={() => toggle(o.value)} />
-              ))}
-            </div>
-          )
-        })
-      )}
+      {groups.map((g) => {
+        const grouped = groups.length > 1 || g.label !== ''
+        const allOn = g.options.every((o) => selected.has(o.value))
+        return (
+          <div key={g.label} className="mb-1 last:mb-0">
+            {grouped ? (
+              <button type="button"
+                onClick={() => toggleGroup(g)}
+                className="flex w-full items-center justify-between rounded px-2 py-1 text-[10px] uppercase tracking-wide text-muted-foreground hover:text-foreground focus-visible:-outline-offset-2"
+              >
+                {g.label}
+                <span>{allOn ? 'clear' : 'all'}</span>
+              </button>
+            ) : null}
+            {g.options.map((o) => (
+              <OptionRow key={o.value} label={o.label} checked={selected.has(o.value)} onClick={() => toggle(o.value)} />
+            ))}
+          </div>
+        )
+      })}
     </Popover>
   )
 }
@@ -123,92 +105,5 @@ function OptionRow({
       </span>
       <span className="truncate font-mono">{label}</span>
     </button>
-  )
-}
-
-/** Server-backed body: debounced search, selection pinned + checked at top, in-popover load-more. */
-function AsyncOptions<T extends string>({
-  selected,
-  toggle,
-  onSearch,
-  pageSize,
-}: {
-  selected: Set<T>
-  toggle: (v: T) => void
-  onSearch: OptionSearch<T>
-  pageSize: number
-}): React.JSX.Element {
-  const [query, setQuery] = React.useState('')
-  const [results, setResults] = React.useState<{ value: T; label: string }[]>([])
-  const [more, setMore] = React.useState(false)
-  const [loading, setLoading] = React.useState(true)
-
-  // (re)fetch page 1 on a debounced query; remounts on each open ⇒ always starts fresh
-  React.useEffect(() => {
-    let alive = true
-    setLoading(true)
-    const t = setTimeout(() => {
-      onSearch(query, 0)
-        .then((page) => {
-          if (!alive) return
-          setResults(page)
-          setMore(page.length === pageSize)
-        })
-        .finally(() => {
-          if (alive) setLoading(false)
-        })
-    }, 200)
-    return () => {
-      alive = false
-      clearTimeout(t)
-    }
-  }, [query, onSearch, pageSize])
-
-  const loadMore = (): void => {
-    setLoading(true)
-    onSearch(query, results.length)
-      .then((page) => {
-        setResults((prev) => [...prev, ...page])
-        setMore(page.length === pageSize)
-      })
-      .finally(() => setLoading(false))
-  }
-
-  // pin the current selection at the top; drop those from the result list to avoid duplicate rows
-  const pinned = [...selected]
-  const shown = results.filter((r) => !selected.has(r.value))
-
-  return (
-    <div className="flex flex-col">
-      <input
-        autoFocus
-        value={query}
-        onChange={(e) => setQuery(e.target.value)}
-        placeholder="Search users…"
-        aria-label="Search users"
-        className="mb-1 w-full rounded border bg-transparent px-2 py-1 text-xs"
-      />
-      <div className="max-h-64 overflow-auto">
-        {pinned.map((v) => (
-          <OptionRow key={`sel-${v}`} label={v} checked onClick={() => toggle(v)} />
-        ))}
-        {pinned.length > 0 && shown.length > 0 ? <div className="my-1 border-t" /> : null}
-        {shown.map((o) => (
-          <OptionRow key={o.value} label={o.label} checked={false} onClick={() => toggle(o.value)} />
-        ))}
-        {!loading && pinned.length === 0 && shown.length === 0 ? (
-          <p className="px-2 py-1.5 text-xs text-muted-foreground">No users.</p>
-        ) : null}
-        {more ? (
-          <button type="button"
-            onClick={loadMore}
-            disabled={loading}
-            className="w-full rounded px-2 py-1 text-center text-xs text-muted-foreground hover:bg-accent/40 disabled:opacity-50"
-          >
-            {loading ? 'Loading…' : 'Load more'}
-          </button>
-        ) : null}
-      </div>
-    </div>
   )
 }

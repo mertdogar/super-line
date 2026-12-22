@@ -2,16 +2,17 @@ import * as React from 'react'
 import type { CollectionInfo } from '@super-line/core'
 import type { InspectorClient } from '@/lib/inspector-client'
 import { useCollectionRow } from '@/hooks/use-collection-snapshot'
-import { CollectionError } from '@/components/collection-error'
+import { LoadError } from '@/components/load-error'
 import { DetailPanel } from '@/components/detail-panel'
 import { Json } from '@/components/json-view'
 import { RouteLink } from '@/components/route-link'
 import { SecretNotice } from '@/components/secret-notice'
 import { Button } from '@/components/ui/button'
-import { cellOf, isKeySecret, isStoreField, MASK, maskSecrets, type Field, type Row } from '@/lib/collection-fields'
-import { formatDuration } from '@/lib/events'
+import { cellOf, isKeySecret, isStoreField, type Field, type Row } from '@/lib/collection-fields'
+import { hideCredentials, MASK, maskSecrets } from '@/lib/secrets'
+import { formatDuration, formatFullTimestamp, formatTimestamp } from '@/lib/time'
 import { routeTo } from '@/lib/navigation'
-import { formatFullTimestamp, formatTimestamp, QUEUE_JOBS_COLLECTION } from '@/lib/queue'
+import { QUEUE_JOBS_COLLECTION } from '@/lib/queue'
 
 /** What the store and the references say about a row; its own fields are in the JSON below. */
 function RowFacts({ row, fields }: { row: Row; fields: Field[] }): React.JSX.Element {
@@ -98,7 +99,7 @@ export function CollectionRowDetail({
   onClose: () => void
 }): React.JSX.Element {
   const { row, loading, error, retry } = useCollectionRow(client, info, id)
-  const shownId = isKeySecret(info) ? MASK : id
+  const shownId = isKeySecret(info) ? MASK : hideCredentials(id)
   const noun = info.crdt ? 'document' : 'row'
   return (
     <DetailPanel label={`${info.name} ${noun} ${shownId}`} onClose={onClose} placement="sibling">
@@ -120,9 +121,9 @@ export function CollectionRowDetail({
       ) : null}
       {error ? (
         <div className="mt-3">
-          <CollectionError onRetry={retry}>
+          <LoadError onRetry={retry}>
             Could not read this {noun}: {error}
-          </CollectionError>
+          </LoadError>
         </div>
       ) : null}
       {row ? (

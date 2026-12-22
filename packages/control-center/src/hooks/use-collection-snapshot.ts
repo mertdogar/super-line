@@ -39,7 +39,6 @@ export function useCollectionSnapshot(
   React.useEffect(() => {
     if (!client) return
     const { state: previous } = latest.current
-    const isSameQuery = previous.queryKey === queryKey
     const open = openSnapshot(
       client,
       { name, key },
@@ -49,7 +48,7 @@ export function useCollectionSnapshot(
           // until there is an answer, the rows on screen stay, marked as outdated when the query is another one
           snapshot.asOf === null && snapshot.loading ? { ...shown, snapshot: { ...shown.snapshot, loading: true, error: null } } : { queryKey, snapshot },
         ),
-      isSameQuery && previous.snapshot.rows.length > 0 ? previous.snapshot.rows.length : undefined,
+      previous.queryKey === queryKey ? previous.snapshot : undefined,
     )
     openRef.current = open
     return () => {
@@ -63,7 +62,6 @@ export function useCollectionSnapshot(
   return { ...state.snapshot, outdated: state.queryKey !== queryKey, reload, loadMore }
 }
 
-/** One row, kept current. */
 export function useCollectionRow(
   client: InspectorClient | null,
   { name, key, crdt }: CollectionInfo,

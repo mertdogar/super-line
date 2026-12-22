@@ -1,7 +1,7 @@
 import * as React from 'react'
 import { Plus, X } from 'lucide-react'
 import type { CollectionInfo } from '@super-line/core'
-import { setRouteParams, useTextParam } from '@/hooks/use-navigation'
+import { setRouteParams, useSettledDraft, useTextParam } from '@/hooks/use-navigation'
 import { hasSchemaFields, isMaskedField, type Field } from '@/lib/collection-fields'
 import {
   conditionFilter,
@@ -200,21 +200,8 @@ function ConditionRow({
   )
 }
 
-/** The conditions being edited. They reach the route, and so the server, once typing settles. */
 function useConditions(param: string | undefined, fields: Field[]): [Condition[], (next: Condition[]) => void] {
-  const [draft, setDraft] = React.useState<Condition[] | null>(null)
-  const latestFields = React.useRef(fields)
-  React.useEffect(() => {
-    latestFields.current = fields
-  })
-  React.useEffect(() => {
-    if (draft === null) return
-    const timer = setTimeout(() => {
-      setRouteParams({ filter: formatConditions(draft, latestFields.current) })
-      setDraft(null)
-    }, 250)
-    return () => clearTimeout(timer)
-  }, [draft])
+  const [draft, setDraft] = useSettledDraft((next: Condition[]) => setRouteParams({ filter: formatConditions(next, fields) }))
   const conditions = React.useMemo(() => draft ?? parseConditions(param), [draft, param])
   return [conditions, setDraft]
 }

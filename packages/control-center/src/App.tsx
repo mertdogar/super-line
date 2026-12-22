@@ -215,7 +215,8 @@ export default function App(): React.JSX.Element {
       }
       if (target?.closest('[role="dialog"]')) return
       if (e.key === '/') {
-        const input = document.querySelector<HTMLInputElement>('main input:not([type="range"])')
+        const inputs = [...document.querySelectorAll<HTMLInputElement>('main input:not([type="range"])')]
+        const input = inputs.find((candidate) => candidate.checkVisibility())
         if (input) {
           e.preventDefault()
           input.focus()
@@ -402,7 +403,7 @@ export default function App(): React.JSX.Element {
                     topology={topology}
                     connections={connections}
                     node={nodeView}
-                    feed={events}
+                    feed={cluster.feed}
                     live={cluster.current}
                     highlight={highlight}
                     directory={directory}

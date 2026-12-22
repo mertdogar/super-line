@@ -40,18 +40,6 @@ export function filterParams(patch: Partial<FeedFilters>): RouteParamsPatch {
   )
 }
 
-export const CLEARED_FILTER_PARAMS: RouteParamsPatch = {
-  text: undefined,
-  conn: undefined,
-  types: undefined,
-  nodes: undefined,
-  wires: undefined,
-  window: undefined,
-  latency: undefined,
-  size: undefined,
-  errors: undefined,
-}
-
 export function filtersFromParams(params: RouteParams): FeedFilters {
   return {
     text: params.text ?? '',

@@ -37,7 +37,7 @@ describe('feed keys', () => {
   const inside = (tag: string) => ({ closest: (selector: string) => (selector.split(',').includes(tag) ? {} : null) })
 
   it('act anywhere on the page', () => {
-    expect([' ', 'e', 'j', 'k', 'x'].map((name) => feedAction(key(name), null))).toEqual([
+    expect(['p', 'e', 'j', 'k', 'x'].map((name) => feedAction(key(name), null))).toEqual([
       'pause',
       'errors',
       'next',
@@ -48,19 +48,21 @@ describe('feed keys', () => {
 
   it('are left alone while typing, in a popover and with a modifier', () => {
     for (const tag of ['input', 'textarea', 'select', '[contenteditable="true"]', '[role="dialog"]'])
-      for (const name of [' ', 'e', 'j', 'k']) expect(feedAction(key(name), inside(tag))).toBeUndefined()
+      for (const name of ['p', 'e', 'j', 'k']) expect(feedAction(key(name), inside(tag))).toBeUndefined()
     expect(feedAction(key('e', { metaKey: true }), null)).toBeUndefined()
-    expect(feedAction(key(' ', { shiftKey: true }), null)).toBeUndefined()
+    expect(feedAction(key('p', { shiftKey: true }), null)).toBeUndefined()
   })
 
-  it('Space still presses the focused button, and the letters still work on it', () => {
-    expect(feedAction(key(' '), inside('button'))).toBeUndefined()
+  it('work with an event focused, whose Space and Enter are left to unfold it', () => {
+    expect(feedAction(key('p'), inside('button'))).toBe('pause')
     expect(feedAction(key('j'), inside('button'))).toBe('next')
+    expect(feedAction(key(' '), inside('button'))).toBeUndefined()
+    expect(feedAction(key(' '), null)).toBeUndefined()
   })
 
   it('a held key moves on, but toggles once', () => {
     expect(feedAction(key('j', { repeat: true }), null)).toBe('next')
     expect(feedAction(key('e', { repeat: true }), null)).toBeUndefined()
-    expect(feedAction(key(' ', { repeat: true }), null)).toBeUndefined()
+    expect(feedAction(key('p', { repeat: true }), null)).toBeUndefined()
   })
 })

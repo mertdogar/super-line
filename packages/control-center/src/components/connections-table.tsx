@@ -1,8 +1,7 @@
 import * as React from 'react'
 import { X } from 'lucide-react'
 import type { ConnDescriptor, NodeStat } from '@super-line/core'
-import { formatDuration } from '@/lib/events'
-import { formatFullTimestamp, formatTimestamp } from '@/lib/queue'
+import { formatDuration, formatFullTimestamp, formatTimestamp } from '@/lib/time'
 import {
   connectionFilterParams,
   connectionFiltersActive,

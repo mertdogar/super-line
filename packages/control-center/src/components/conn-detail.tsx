@@ -3,9 +3,8 @@ import { RotateCw } from 'lucide-react'
 import type { ConnDescriptor, ConnView, InspectorEnvelope, NodeView } from '@super-line/core'
 import type { InspectorClient } from '@/lib/inspector-client'
 import { trackConnection, type TrackedConnection } from '@/lib/connections'
-import { maskSecrets } from '@/lib/collection-fields'
-import { formatDuration } from '@/lib/events'
-import { formatFullTimestamp, formatTimestamp } from '@/lib/queue'
+import { maskSecrets } from '@/lib/secrets'
+import { formatDuration, formatFullTimestamp, formatTimestamp } from '@/lib/time'
 import { transportLabel } from '@/lib/transport'
 import { DIRECTORY_COLLECTION, shortId, type Directory, type Identity } from '@/lib/identity'
 import { routeTo } from '@/lib/navigation'
@@ -13,20 +12,13 @@ import { useRoute } from '@/hooks/use-navigation'
 import { useNow } from '@/hooks/use-now'
 import { useReveal } from '@/hooks/use-reveal'
 import { Json } from '@/components/json-view'
+import { PanelSection } from '@/components/panel-section'
 import { RouteLink } from '@/components/route-link'
 import { SecretNotice } from '@/components/secret-notice'
 import { Badge } from '@/components/ui/badge'
 import { Button } from '@/components/ui/button'
+import { messageOf } from '@/lib/utils'
 import { DetailPanel } from '@/components/detail-panel'
-
-function Section({ title, children }: { title: string; children: React.ReactNode }): React.JSX.Element {
-  return (
-    <div className="mt-4">
-      <h4 className="mb-1 text-xs font-semibold uppercase tracking-wide text-muted-foreground">{title}</h4>
-      {children}
-    </div>
-  )
-}
 
 function Time({ ms, now }: { ms: number; now: number }): React.JSX.Element {
   return (
@@ -42,7 +34,7 @@ function Time({ ms, now }: { ms: number; now: number }): React.JSX.Element {
  */
 function UserSection({ identity, now }: { identity: Identity; now: number }): React.JSX.Element {
   return (
-    <Section title="user · auth directory">
+    <PanelSection title="user · auth directory">
       <div className="rounded-md border p-3 text-xs">
         <div className="flex flex-wrap items-center gap-2">
           <span className="text-sm font-semibold">{identity.displayName ?? shortId(identity.userId)}</span>
@@ -75,11 +67,11 @@ function UserSection({ identity, now }: { identity: Identity; now: number }): Re
         ) : null}
       </div>
       {identity.metadata && Object.keys(identity.metadata).length > 0 ? (
-        <Section title="metadata">
+        <PanelSection title="metadata">
           <Json data={identity.metadata} className="max-h-72" />
-        </Section>
+        </PanelSection>
       ) : null}
-    </Section>
+    </PanelSection>
   )
 }
 
@@ -107,7 +99,7 @@ function useConnView(
         setError(null)
       },
       (failure: unknown) => {
-        if (live) setError(failure instanceof Error ? failure.message : String(failure))
+        if (live) setError(messageOf(failure))
       },
     )
     return () => {
@@ -216,9 +208,9 @@ export function ConnDetail({
 
       {identity ? <UserSection identity={{ ...identity, metadata: shown.metadata }} now={now} /> : null}
       {descriptor ? (
-        <Section title="descriptor">
+        <PanelSection title="descriptor">
           <Json data={shown.descriptor} className="max-h-72" />
-        </Section>
+        </PanelSection>
       ) : null}
 
       {read?.view.ctxAvailable ? (
@@ -234,16 +226,16 @@ export function ConnDetail({
               </Button>
             )}
           </div>
-          <Section title="ctx">
+          <PanelSection title="ctx">
             <Json data={shown.ctx} className="max-h-72" />
-          </Section>
-          <Section title="conn.data">
+          </PanelSection>
+          <PanelSection title="conn.data">
             <Json data={shown.data} className="max-h-72" />
-          </Section>
+          </PanelSection>
           {read.view.env !== undefined && read.view.env !== null ? (
-            <Section title="conn.env · values hidden unless in revealEnvKeys">
+            <PanelSection title="conn.env · values hidden unless in revealEnvKeys">
               <Json data={read.view.env} className="max-h-72" />
-            </Section>
+            </PanelSection>
           ) : null}
         </>
       ) : read ? (

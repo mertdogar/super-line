@@ -1,6 +1,7 @@
 import { eq } from '@super-line/core'
 import type { CollectionInfo, CollectionQuery, InspectorEvent } from '@super-line/core'
 import type { InspectorClient } from './inspector-client'
+import { messageOf } from './utils'
 import { rowId, type Row } from './collection-fields'
 
 export const PAGE_SIZE = 100
@@ -42,8 +43,6 @@ export interface OpenSnapshot {
   close: () => void
 }
 
-const messageOf = (error: unknown): string => (error instanceof Error ? error.message : String(error))
-
 /**
  * Read one page of a collection and count what changes after it. Only the answer to the latest request is used,
  * and none after `close`, so an answer never lands in a table that has moved on to another query.
@@ -54,13 +53,15 @@ export function openSnapshot(
   /** Called for each full read, so a window such as "within the last hour" ends at the time of that read. */
   buildQuery: () => CollectionQuery,
   onSnapshot: (snapshot: CollectionSnapshot) => void,
-  rowCount = PAGE_SIZE,
+  /** What was read before the inspector reconnected. It stays until a new read succeeds. */
+  previous = EMPTY_SNAPSHOT,
 ): OpenSnapshot {
-  let snapshot = EMPTY_SNAPSHOT
+  let snapshot = previous
   let query: CollectionQuery = {}
   let latestRequest = 0
   let closed = false
-  let changed = new Set<string>()
+  let hasRead = false
+  let changed = new Set(previous.changed)
   let changedSinceRequest = new Set<string>()
   let notifyTimer: ReturnType<typeof setTimeout> | undefined
 
@@ -90,6 +91,7 @@ export function openSnapshot(
     query = buildQuery()
     changedSinceRequest = new Set()
     request(0, count, (rows) => {
+      hasRead = true
       changed = new Set(changedSinceRequest)
       snapshot = { ...snapshot, rows, asOf, changed: new Set(changed) }
     })
@@ -106,14 +108,15 @@ export function openSnapshot(
       publish({ changed: new Set(changed) })
     }, NOTIFY_MS)
   })
-  read(rowCount)
+  const reload = (): void => read(Math.max(PAGE_SIZE, snapshot.rows.length))
+  reload()
 
   return {
-    reload: () => read(Math.max(PAGE_SIZE, snapshot.rows.length)),
+    reload,
     loadMore: () => {
-      const { rows, asOf } = snapshot
+      const { rows } = snapshot
       // a changed collection has moved its offsets, so the next page alone could repeat or skip rows
-      if (asOf === null || changed.size > 0) return read(rows.length + PAGE_SIZE)
+      if (!hasRead || changed.size > 0) return read(rows.length + PAGE_SIZE)
       const loadedIds = new Set(rows.map((row) => rowId(row, info.key)))
       request(rows.length, PAGE_SIZE, (page) => {
         const added = page.filter((row) => {

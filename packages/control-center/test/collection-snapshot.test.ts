@@ -125,6 +125,33 @@ describe('openSnapshot', () => {
     expect(latest()).toMatchObject({ rows: [{ id: 't1' }], asOf: 1_000, error: 'Inspector disconnected', loading: false })
   })
 
+  it('starts from the rows of before a reconnect, and keeps them when the first read fails', async () => {
+    const before: CollectionSnapshot = {
+      rows: rowsFrom(0, 250),
+      more: true,
+      asOf: 500,
+      changed: new Set(['t5']),
+      loading: false,
+      error: null,
+    }
+    const { client, requests } = fakeClient()
+    let latest: CollectionSnapshot | undefined
+    const handle = openSnapshot(client, info, () => ({}), (snapshot) => (latest = snapshot), before)
+    expect(requests[0]!.query).toMatchObject({ offset: 0, limit: 251 })
+    expect(latest).toEqual({ ...before, loading: true })
+    requests[0]!.reject(new Error('timeout'))
+    await flush()
+    expect(latest).toEqual({ ...before, error: 'timeout' })
+
+    // changes during the drop were not seen, so the next page alone could not be trusted
+    handle.loadMore()
+    expect(requests[1]!.query).toMatchObject({ offset: 0, limit: 351 })
+    requests[1]!.resolve(rowsFrom(0, 3))
+    await flush()
+    expect(latest).toMatchObject({ asOf: 1_300, error: null, changed: new Set() })
+    expect(latest!.rows).toHaveLength(3)
+  })
+
   it('does not merge rows whose key the server redacts', async () => {
     const { client, requests } = fakeClient()
     const { handle, latest } = open(client)

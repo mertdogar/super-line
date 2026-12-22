@@ -97,7 +97,7 @@ export const VIEW_HELP: readonly ViewHelp[] = [
     reading: [
       'It starts when you connect and keeps the newest events. Nothing from before that is here.',
       'A request and its response are two rows. A failed response carries the error code.',
-      'A row change appears once for every node that applies it.',
+      'A row change appears once, from the node that wrote it. When every node follows a shared database, it appears once per node.',
     ],
     links: [
       { label: 'Error codes', path: '/how-to/errors#codes' },

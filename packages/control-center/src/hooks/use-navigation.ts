@@ -33,26 +33,32 @@ export function setRouteParams(patch: RouteParamsPatch, { push = false }: { push
   navigate({ view, params: mergeParams(params, patch) }, { replace: !push })
 }
 
-/** The current route, kept in step with the location hash. */
 export function useRoute(): Route {
   const hash = React.useSyncExternalStore(subscribe, readHash)
   return React.useMemo(() => parseRoute(hash), [hash])
 }
 
-/**
- * A text input bound to a param of the current view. Typing is instant; the hash follows once it settles,
- * because browsers rate-limit history writes.
- */
-export function useTextParam(name: string): [value: string, setValue: (next: string) => void] {
-  const { params } = useRoute()
-  const [draft, setDraft] = React.useState<string | null>(null)
+/** An edit that is applied once it settles, because browsers rate-limit history writes. Null while there is none. */
+export function useSettledDraft<Draft>(apply: (draft: Draft) => void): [draft: Draft | null, setDraft: (next: Draft) => void] {
+  const [draft, setDraft] = React.useState<{ value: Draft } | null>(null)
+  const latestApply = React.useRef(apply)
+  React.useEffect(() => {
+    latestApply.current = apply
+  })
   React.useEffect(() => {
     if (draft === null) return
     const timer = setTimeout(() => {
-      setRouteParams({ [name]: draft })
+      latestApply.current(draft.value)
       setDraft(null)
     }, 250)
     return () => clearTimeout(timer)
-  }, [name, draft])
+  }, [draft])
+  return [draft && draft.value, React.useCallback((value: Draft) => setDraft({ value }), [])]
+}
+
+/** A text input bound to a param of the current view. */
+export function useTextParam(name: string): [value: string, setValue: (next: string) => void] {
+  const { params } = useRoute()
+  const [draft, setDraft] = useSettledDraft((text: string) => setRouteParams({ [name]: text }))
   return [draft ?? params[name] ?? '', setDraft]
 }

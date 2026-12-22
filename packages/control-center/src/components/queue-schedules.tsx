@@ -2,9 +2,9 @@ import * as React from 'react'
 import type { QueueSchedule } from '@super-line/plugin-queue'
 import type { InspectorClient } from '@/lib/inspector-client'
 import { useInspectorCollection } from '@/hooks/use-inspector-collection'
-import { formatDuration, formatSpan } from '@/lib/events'
-import { formatFullTimestamp, formatTimestamp, QUEUE_SCHEDULES_COLLECTION, shortJobId } from '@/lib/queue'
-import { QueueError } from '@/components/queue-error'
+import { formatDuration, formatFullTimestamp, formatSpan, formatTimestamp } from '@/lib/time'
+import { QUEUE_SCHEDULES_COLLECTION, shortJobId } from '@/lib/queue'
+import { LoadError } from '@/components/load-error'
 import { ColumnHeader, Table, TableHeader } from '@/components/ui/table'
 
 export function QueueSchedules({ client, now }: { client: InspectorClient | null; now: number }): React.JSX.Element {
@@ -17,7 +17,7 @@ export function QueueSchedules({ client, now }: { client: InspectorClient | null
         Schedules
       </h2>
       {error ? (
-        <QueueError subject="schedules" error={error} onRetry={retry} />
+        <LoadError onRetry={retry}>Could not load schedules: {error}</LoadError>
       ) : loading ? (
         <p className="text-sm text-muted-foreground">Loading schedules…</p>
       ) : schedules.length === 0 ? (

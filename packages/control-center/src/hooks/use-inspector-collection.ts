@@ -2,6 +2,7 @@ import { useCallback, useEffect, useState } from 'react'
 import type { CollectionQuery } from '@super-line/core'
 import type { LiveRowSet } from '@super-line/client'
 import type { InspectorClient } from '@/lib/inspector-client'
+import { messageOf } from '../lib/utils'
 
 export interface CollectionState<Row> {
   rows: Row[]
@@ -42,7 +43,7 @@ export function watchCollection<Row>(
       (error: unknown) => {
         if (current !== rowSet) return
         closeCurrent()
-        onState({ rows: [], loading: false, error: error instanceof Error ? error.message : String(error) })
+        onState({ rows: [], loading: false, error: messageOf(error) })
       },
     )
   })

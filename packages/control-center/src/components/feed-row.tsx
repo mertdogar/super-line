@@ -11,17 +11,15 @@ import {
   eventSubject,
   eventWire,
   formatBytes,
-  formatDuration,
-  formatTime,
   LARGE_BYTES,
   SLOW_MS,
   summarizeEvent,
   type FeedResolver,
 } from '@/lib/events'
+import { formatDuration, formatFullTimestamp, formatTime } from '@/lib/time'
 import type { FeedEntry } from '@/lib/feed-buffer'
 import { maskEvent, maskEventIds, type CollectionSecrets } from '@/lib/feed-secrets'
 import { routeTo } from '@/lib/navigation'
-import { formatFullTimestamp } from '@/lib/queue'
 import { Json } from '@/components/json-view'
 import { MiniBar } from '@/components/mini-bar'
 import { RouteLink } from '@/components/route-link'
@@ -136,7 +134,8 @@ export function FeedRow({
         {nodeName}
       </td>
       <td className="tabular-nums" title={formatFullTimestamp(ts)}>
-        {formatTime(ts)} · {formatDuration(ts, now)}
+        {formatTime(ts)}
+        <span className="@max-6xl:hidden"> · {formatDuration(entry.receivedAt, now)}</span>
       </td>
       <td className="text-right">
         {byteSize === undefined ? (
@@ -203,7 +202,7 @@ export function FeedRowDetail({
 
   const [revealed, setRevealed] = React.useState(false)
   const { event, detail, names } = React.useMemo(() => {
-    const masked = maskEvent(rawEvent, secrets)
+    const masked = maskEvent(rawEvent, secrets, request)
     const maskedRequest = request && eventError(rawEvent) ? maskEvent(request, secrets) : undefined
     return {
       event: masked.event,

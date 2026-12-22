@@ -2,7 +2,7 @@ import * as React from 'react'
 import { TriangleAlert } from 'lucide-react'
 import { Button } from '@/components/ui/button'
 
-export function CollectionError({
+export function LoadError({
   children,
   onRetry,
 }: {

@@ -115,17 +115,18 @@ A link never holds the inspector password. It does hold the text you typed into 
 | `/` | Focus the filter |
 | `Esc` | Close a menu or a panel, or clear a highlight |
 | `?` | Show the shortcuts |
-| `Space` | Live feed: pause or resume |
+| `p` | Live feed: pause or resume |
 | `e` | Live feed: show only errors, or all |
 | `j` / `k` | Live feed: next or previous event |
+| `Space` | Live feed: unfold or fold the focused event |
 
 ### Masked secrets
 
-The Control Center masks a value when its field name looks like a secret, such as `password`, `apiKey` or `accessToken`: in Collections, in Live feed, in the input and result of a job, and in a connection's details. Open the row, event, job or connection and press **Reveal** to see it. **Reveal** applies only to the one you opened. This protects you when you share your screen, and has three limits:
+The Control Center masks a value when its field name looks like a secret, such as `password`, `apiKey` or `accessToken`. It also masks super-line API keys (`slp_…`) and JWTs under any name, and inside longer text. This applies in Collections, in Live feed, in the input and result of a job, and in a connection's details. Open the row, event, job or connection and press **Reveal** to see it. **Reveal** applies only to the one you opened. This protects you when you share your screen, and has three limits:
 
-- **It goes by name.** A secret in a field called `value` or `note` is shown.
+- **Any other secret goes by name.** An opaque token in a field called `value` or `note` is shown.
 - **It happens in the browser.** The value has already left the server. To keep it there, name the field in `inspector({ redact: ['token'] })`: the server then sends `[Redacted]` in payloads, rows, `ctx` and `conn.data`.
-- **Free text is masked only in part.** If an error message or a cancel reason repeats a value that is masked beside it, that value is masked there too, unless it is very short or a common word. Any other secret in the text is shown, and `redact` does not change such text.
+- **Free text is masked only in part.** If an error message or a cancel reason repeats a value that is masked beside it, that value is masked there too, unless it is very short or a common word. Any other secret in the text is shown, except an API key or a JWT, and `redact` does not change such text.
 
 `conn.env` works the other way round: the server masks every value unless you list its key in `revealEnvKeys`.
 
@@ -201,14 +202,14 @@ Everything the cluster does, as it happens: an inspector on one node sees the ev
 | **Collections** | `collection.sub`, `collection.unsub`, `collection.write`, `collection.change`, `crdt.open`, `crdt.write`, `crdt.close`, `crdt.change`, `crdt.delete` |
 | **Env** | `env.set`, when a connection's [`env`](/how-to/connection-env) is set |
 
-**What it keeps.** The feed starts when the page connects; nothing from before is there. It holds the newest 5,000 events, and up to 1,000 older errors together with their requests. The line above the table says from when on it is complete. It goes on collecting while you are in another view.
+**What it keeps.** The feed starts when the page connects; nothing from before is there. It holds the newest 5,000 events, and up to 1,000 older errors together with their requests. The line above the table says from when on it is complete. That line and the time window go by when this page received an event, because the clocks of your nodes can differ; the time column shows the clock of the node. It goes on collecting while you are in another view.
 
 **Finding an event.** Filter by text, type, node, wire, time window, latency or size, or press **Errors** to see only failures. From a connection's details, **Show in feed** limits the feed to that connection. **Pause** holds the rows still while new events are counted. Sorting by time, size or latency pauses too. **Export** saves the listed events as JSON, JSONL or CSV, with likely secrets masked.
 
 **Reading a row.** Click it for the payload, with links to the connection, the contract entry or the row it is about.
 
 - A request and its response are two rows. A failed response shows its [error code](/how-to/errors#codes) in red.
-- Requests that never reach a handler are here too. A validation error, a middleware rejection and an unknown method each show a `msg.request` with the input the client sent, then a `msg.response` with the error. That input is raw: a secret sent under a misspelled field name gets past both `redact` and the masking.
+- Requests that never reach a handler are here too. A validation error, a middleware rejection and an unknown method each show a `msg.request` with the input the client sent, then a `msg.response` with the error. That input is raw: a password sent under a misspelled field name gets past both `redact` and the masking.
 - A row change appears once, from the node that wrote it. With a backend where every node follows a shared database, such as [PGlite](/collections/backends), it appears once per node.
 - A `crdt.write` or `crdt.open` row shows the document as it was after the edit, because the delta itself is binary. A `crdt.change` row shows only who made the change (`origin`) and its size.
 

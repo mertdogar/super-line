@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest'
 import type { CollectionInfo, InspectorEnvelope, InspectorEvent } from '@super-line/core'
-import { MASK } from '../src/lib/collection-fields.js'
+import { MASK } from '../src/lib/secrets.js'
 import { eventSearchText, eventSubject, exportCsv, exportJsonl, exportRecord, summarizeEvent } from '../src/lib/events.js'
 import { collectionSecrets, maskEvent, maskEventIds } from '../src/lib/feed-secrets.js'
 
@@ -89,6 +89,36 @@ describe('secrets in the feed', () => {
   it('does not mask env again: the server already did, except for the keys it was told to reveal', () => {
     const event: InspectorEvent = { type: 'env.set', connId: 'c1', nodeId: 'n', env: { apiKey: '•••' } }
     expect(maskEvent(event, secrets)).toEqual({ event, masked: [] })
+  })
+
+  it('masks an API key wherever an event carries it, also as an id, a room or a topic', () => {
+    const apiKey = `slp_${'Ab3-_9xY'.repeat(5)}abc`
+    const events: InspectorEvent[] = [
+      { type: 'msg.response', connId: 'c1', name: 'createApiKey', ok: true, output: { id: 'k1', key: apiKey }, reqId: 1 },
+      { type: 'msg.response', connId: 'c1', name: 'use', ok: false, error: { code: 'NOT_FOUND', message: `no ${apiKey}` }, reqId: 1 },
+      { type: 'room.add', connId: 'c1', room: `key:${apiKey}` },
+      { type: 'msg.publish', topic: apiKey, data: apiKey },
+      change('users', apiKey, { id: apiKey }),
+      { ...writer, ops: [{ op: 'delete', n: 'users', id: apiKey }], ok: false, error: { code: 'FORBIDDEN', message: `users/${apiKey}` } },
+      { type: 'collection.sub', connId: 'c1', role: 'user', n: 'users', sid: 1, query: { filter: { op: 'eq', field: 'key', value: apiKey } }, ok: true },
+    ]
+    for (const event of events) {
+      const { event: masked } = maskEvent(event, secrets)
+      const record = exportRecord({ event: masked, ts: 0, originNodeId: 'n' }, summarizeEvent(masked), undefined, { conn: () => undefined, nodeName: () => 'n' })
+      const listed = maskEventIds(event, secrets)
+      const shown = [exportJsonl([record]), exportCsv([record]), summarizeEvent(listed), eventSearchText(listed), JSON.stringify(eventSubject(masked) ?? null)]
+      for (const text of shown) expect(text, event.type).not.toContain('slp_')
+    }
+    expect(eventSubject(maskEvent(events[4]!, secrets).event)?.to.params).toEqual({ collection: 'users', row: undefined })
+  })
+
+  it('hides in an error what is masked in the request that failed', () => {
+    const request: InspectorEvent = { type: 'msg.request', connId: 'c1', role: 'user', name: 'signIn', input: { password: 'hunter2222' }, reqId: 1 }
+    const failed: InspectorEvent = {
+      type: 'msg.response', connId: 'c1', name: 'signIn', ok: false, reqId: 1,
+      error: { code: 'BAD', message: 'hunter2222 is wrong' },
+    }
+    expect(maskEvent(failed, secrets, request).event).toMatchObject({ error: { message: `${MASK} is wrong` } })
   })
 
   it('an export of masked events holds no secret in any format', () => {

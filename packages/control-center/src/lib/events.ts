@@ -6,7 +6,7 @@ import {
   type MessageError,
   type MessageFlavor,
 } from '@super-line/core'
-import { MASK } from './collection-fields'
+import { MASK } from './secrets'
 import { shortId } from './identity'
 import { routeTo, type RouteTarget } from './navigation'
 import {
@@ -43,8 +43,8 @@ function wireOf(transport: string | undefined): WireAttribution {
   }
 }
 
-function connWire(connId: string, r?: FeedResolver): WireAttribution | undefined {
-  const d = r?.conn(connId)
+function connWire(connId: string, resolver?: FeedResolver): WireAttribution | undefined {
+  const d = resolver?.conn(connId)
   return d ? wireOf(d.transport) : undefined // no chip when the conn is unknown/already purged
 }
 
@@ -55,7 +55,7 @@ function connWire(connId: string, r?: FeedResolver): WireAttribution | undefined
  * `msg.serverRequest`/`serverReply` (the node↔node adapter axis, not a client wire) are intentionally
  * left unattributed.
  */
-export function eventWire(event: InspectorEvent, r?: FeedResolver): WireAttribution | undefined {
+export function eventWire(event: InspectorEvent, resolver?: FeedResolver): WireAttribution | undefined {
   switch (event.type) {
     case 'connect':
       return wireOf(event.descriptor.transport)
@@ -66,11 +66,11 @@ export function eventWire(event: InspectorEvent, r?: FeedResolver): WireAttribut
     case 'topic.unsub':
     case 'msg.request':
     case 'msg.response':
-      return connWire(event.connId, r)
+      return connWire(event.connId, resolver)
     case 'msg.event':
-      return connWire(event.target, r)
+      return connWire(event.target, resolver)
     case 'msg.broadcast': {
-      const wires = r?.roomWires?.(event.room) ?? []
+      const wires = resolver?.roomWires?.(event.room) ?? []
       return wires.length
         ? {
             kind: 'many',
@@ -94,13 +94,13 @@ export function eventWire(event: InspectorEvent, r?: FeedResolver): WireAttribut
     case 'crdt.open':
     case 'crdt.write':
     case 'crdt.close':
-      return connWire(event.connId, r)
+      return connWire(event.connId, resolver)
     case 'collection.change':
     case 'crdt.change':
     case 'crdt.delete':
       return undefined
     case 'env.set':
-      return connWire(event.connId, r)
+      return connWire(event.connId, resolver)
   }
 }
 
@@ -112,23 +112,23 @@ export function eventConnId(event: InspectorEvent): string | undefined {
 }
 
 /** The display name, else the id: whole when a person could have written it, else its short form. */
-function userLabel(userId: string, r?: FeedResolver): string {
-  return r?.userName?.(userId) ?? (userId.length > 16 ? shortId(userId) : userId)
+function userLabel(userId: string, resolver?: FeedResolver): string {
+  return resolver?.userName?.(userId) ?? (userId.length > 16 ? shortId(userId) : userId)
 }
 
-function connectionLabel(descriptor: ConnDescriptor, r?: FeedResolver): string {
-  return descriptor.userId ? userLabel(descriptor.userId, r) : `${descriptor.role} ${shortId(descriptor.id)}`
+function connectionLabel(descriptor: ConnDescriptor, resolver?: FeedResolver): string {
+  return descriptor.userId ? userLabel(descriptor.userId, resolver) : `${descriptor.role} ${shortId(descriptor.id)}`
 }
 
 /** Who an event is about, short: the display name, else a short id. Undefined when the event names nobody. */
-function eventWho(event: InspectorEvent, r?: FeedResolver): string | undefined {
-  if (event.type === 'connect') return connectionLabel(event.descriptor, r)
-  if (event.type === 'disconnect' && event.userId) return userLabel(event.userId, r)
+function eventWho(event: InspectorEvent, resolver?: FeedResolver): string | undefined {
+  if (event.type === 'connect') return connectionLabel(event.descriptor, resolver)
+  if (event.type === 'disconnect' && event.userId) return userLabel(event.userId, resolver)
   // a write's origin is the writer's principal: a user id, else a connection id, or 'server' for a co-write
   const connId = eventConnId(event) ?? ('origin' in event ? event.origin : undefined)
   if (connId === undefined) return undefined
-  const descriptor = r?.conn(connId)
-  return descriptor ? connectionLabel(descriptor, r) : userLabel(connId, r)
+  const descriptor = resolver?.conn(connId)
+  return descriptor ? connectionLabel(descriptor, resolver) : userLabel(connId, resolver)
 }
 
 /** `insert messages/m1`, or `3 writes to messages, users`. The ops are what the client sent, valid or not. */
@@ -139,12 +139,12 @@ function describeOps(ops: unknown): string {
   return writes.length === 0 ? 'no writes' : `${writes.length} writes to ${[...collections].join(', ')}`
 }
 
-function describeAction(event: InspectorEvent, r?: FeedResolver): string {
+function describeAction(event: InspectorEvent, resolver?: FeedResolver): string {
   switch (event.type) {
     case 'connect':
       return `connected to ${event.descriptor.nodeName}`
     case 'disconnect':
-      return `disconnected from ${r?.nodeName(event.nodeId) ?? shortId(event.nodeId)}`
+      return `disconnected from ${resolver?.nodeName(event.nodeId) ?? shortId(event.nodeId)}`
     case 'room.add':
       return `joined ${event.room}`
     case 'room.remove':
@@ -189,31 +189,31 @@ export interface EventSummary {
   who?: string
 }
 
-export function describeEvent(event: InspectorEvent, r?: FeedResolver): EventSummary {
+export function describeEvent(event: InspectorEvent, resolver?: FeedResolver): EventSummary {
   const error = eventError(event)
   const success =
     event.type === 'collection.sub' ? `${event.count ?? 0} row${event.count === 1 ? '' : 's'}` : 'ok'
   return {
-    action: describeAction(event, r),
+    action: describeAction(event, resolver),
     result: error ? error.code : 'ok' in event ? success : undefined,
-    who: eventWho(event, r),
+    who: eventWho(event, resolver),
   }
 }
 
 /** {@link describeEvent} as one line, for tooltips and exports. */
-export function summarizeEvent(event: InspectorEvent, r?: FeedResolver): string {
-  const { action, result, who } = describeEvent(event, r)
+export function summarizeEvent(event: InspectorEvent, resolver?: FeedResolver): string {
+  const { action, result, who } = describeEvent(event, resolver)
   return [action, result, who].filter((part) => part !== undefined).join(' · ')
 }
 
 /** Everything the text filter looks in: what the row shows, the full ids behind it, and the error message. */
-export function eventSearchText(event: InspectorEvent, r?: FeedResolver): string {
+export function eventSearchText(event: InspectorEvent, resolver?: FeedResolver): string {
   const connId = eventConnId(event)
   return [
     event.type,
-    summarizeEvent(event, r),
+    summarizeEvent(event, resolver),
     connId,
-    event.type === 'disconnect' ? event.userId : connId && r?.conn(connId)?.userId,
+    event.type === 'disconnect' ? event.userId : connId && resolver?.conn(connId)?.userId,
     'origin' in event ? event.origin : undefined,
     eventError(event)?.message,
   ]
@@ -224,12 +224,12 @@ export function eventSearchText(event: InspectorEvent, r?: FeedResolver): string
 /** The page about what an event touched: the contract entry it used, or the row or document it changed. */
 export function eventSubject(
   event: InspectorEvent,
-  r?: FeedResolver,
+  resolver?: FeedResolver,
 ): { label: string; text: string; to: RouteTarget } | undefined {
   const connId = eventConnId(event)
-  const role = connId === undefined ? undefined : r?.conn(connId)?.role
+  const role = connId === undefined ? undefined : resolver?.conn(connId)?.role
   // a masked id leads nowhere, and the real one must not end up in the URL
-  if ('n' in event && 'id' in event && event.id === MASK)
+  if ('n' in event && 'id' in event && event.id.includes(MASK))
     return { label: 'Collection', text: event.n, to: routeTo.collection(event.n) }
   switch (event.type) {
     case 'msg.request':
@@ -347,37 +347,6 @@ export function flavorColor(flavor: MessageFlavor): string {
   return FLAVOR_COLORS[flavor]
 }
 
-/** Clock time of an epoch-ms instant, e.g. "9:58:42 PM". */
-export function formatTime(ms: number): string {
-  return new Date(ms).toLocaleTimeString()
-}
-
-/** Compact elapsed time since an epoch-ms instant, e.g. "14m", "2h 3m". */
-export function formatDuration(ms: number, now: number = Date.now()): string {
-  const s = Math.max(0, Math.floor((now - ms) / 1000))
-  if (s < 60) return `${s}s`
-  const m = Math.floor(s / 60)
-  if (m < 60) return `${m}m`
-  const h = Math.floor(m / 60)
-  if (h < 24) return `${h}h ${m % 60}m`
-  const d = Math.floor(h / 24)
-  return `${d}d ${h % 24}h`
-}
-
-/** Compact length of a span already measured in ms, e.g. "820ms", "14m". Unlike {@link formatDuration}, which
- * takes an epoch-ms *instant* and reports how long ago it was, this takes the elapsed amount itself. */
-export function formatSpan(ms: number): string {
-  if (!Number.isFinite(ms) || ms < 0) return '--'
-  if (ms < 1000) return `${Math.round(ms)}ms`
-  const s = Math.floor(ms / 1000)
-  if (s < 60) return `${s}s`
-  const m = Math.floor(s / 60)
-  if (m < 60) return `${m}m ${s % 60}s`
-  const h = Math.floor(m / 60)
-  if (h < 24) return `${h}h ${m % 60}m`
-  return `${Math.floor(h / 24)}d ${h % 24}h`
-}
-
 /** A round trip a person waits for: past a second it no longer feels like a response. */
 export const SLOW_MS = 1000
 /** One payload of a megabyte holds up every other frame on its connection. */
@@ -410,24 +379,24 @@ export function requestKey(event: InspectorEvent): string | undefined {
   }
 }
 
-/** The request/serverRequest envelopes in `envs`, keyed for pairing. */
-export function requestsIn(envs: Iterable<InspectorEnvelope>): Map<string, InspectorEnvelope> {
+/** The request/serverRequest envelopes in `envelopes`, keyed for pairing. */
+export function requestsIn(envelopes: Iterable<InspectorEnvelope>): Map<string, InspectorEnvelope> {
   const requests = new Map<string, InspectorEnvelope>()
-  for (const en of envs)
-    if (en.event.type === 'msg.request' || en.event.type === 'msg.serverRequest') requests.set(requestKey(en.event)!, en)
+  for (const envelope of envelopes)
+    if (envelope.event.type === 'msg.request' || envelope.event.type === 'msg.serverRequest') requests.set(requestKey(envelope.event)!, envelope)
   return requests
 }
 
 /** Round-trip ms for a response/reply envelope, or undefined if its request isn't in `requests`. */
-export function latencyOf(en: InspectorEnvelope, requests: ReadonlyMap<string, InspectorEnvelope>): number | undefined {
-  if (en.event.type !== 'msg.response' && en.event.type !== 'msg.serverReply') return undefined
-  const request = requests.get(requestKey(en.event)!)
-  return request && Math.max(0, en.ts - request.ts)
+export function latencyOf(envelope: InspectorEnvelope, requests: ReadonlyMap<string, InspectorEnvelope>): number | undefined {
+  if (envelope.event.type !== 'msg.response' && envelope.event.type !== 'msg.serverReply') return undefined
+  const request = requests.get(requestKey(envelope.event)!)
+  return request && Math.max(0, envelope.ts - request.ts)
 }
 
 /** The wire families a row is attributable to ([] when none — publish/server-axis). */
-export function eventWireFamilies(event: InspectorEvent, r?: FeedResolver): TransportFamily[] {
-  const w = eventWire(event, r)
+export function eventWireFamilies(event: InspectorEvent, resolver?: FeedResolver): TransportFamily[] {
+  const w = eventWire(event, resolver)
   if (!w) return []
   return w.kind === 'one' ? [w.family] : w.parts.map((p) => p.family)
 }
@@ -558,36 +527,38 @@ export interface RowMatch {
   searchText: string
   latency?: number
   families: TransportFamily[]
+  /** When this page received the event. A node's own clock can be off, so windows do not go by `ts`. */
+  receivedAt: number
   nowAnchor: number // see windowAnchor — wall-clock now (live) or freeze time (paused)
 }
 
 /** True if an envelope passes every engaged filter (AND across dimensions, OR within a multi-select). */
-export function matchesFilters(en: InspectorEnvelope, f: FeedFilters, row: RowMatch): boolean {
-  if (f.errorsOnly && !isErrorEvent(en.event)) return false
-  if (f.conn !== null && eventConnId(en.event) !== f.conn) return false
-  if (f.types.size > 0 && !f.types.has(en.event.type)) return false
-  if (f.nodes.size > 0 && !f.nodes.has(en.originNodeId)) return false
+export function matchesFilters(envelope: InspectorEnvelope, f: FeedFilters, row: RowMatch): boolean {
+  if (f.errorsOnly && !isErrorEvent(envelope.event)) return false
+  if (f.conn !== null && eventConnId(envelope.event) !== f.conn) return false
+  if (f.types.size > 0 && !f.types.has(envelope.event.type)) return false
+  if (f.nodes.size > 0 && !f.nodes.has(envelope.originNodeId)) return false
   if (f.wires.size > 0) {
     // restrict: no-wire rows drop when the filter is engaged
     if (!row.families.some((fam) => f.wires.has(fam))) return false
   }
-  if (f.windowMs !== null && en.ts < row.nowAnchor - f.windowMs) return false
+  if (f.windowMs !== null && row.receivedAt < row.nowAnchor - f.windowMs) return false
   if (f.latency) {
     const { latency } = row
     if (latency === undefined) return false // restrict: only latency-bearing rows
     if (latency < f.latency[0] || latency > f.latency[1]) return false
   }
   if (f.size) {
-    if (en.byteSize === undefined) return false // restrict: only rows with a payload
-    if (en.byteSize < f.size[0] || en.byteSize > f.size[1]) return false
+    if (envelope.byteSize === undefined) return false // restrict: only rows with a payload
+    if (envelope.byteSize < f.size[0] || envelope.byteSize > f.size[1]) return false
   }
   if (f.text && !row.searchText.includes(f.text.toLowerCase())) return false
   return true
 }
 
 /** The chip text of a row's wire attribution ("WebSocket", "ws×2 http×1"), or undefined when unattributed. */
-export function wireLabel(event: InspectorEvent, r?: FeedResolver): string | undefined {
-  const w = eventWire(event, r)
+export function wireLabel(event: InspectorEvent, resolver?: FeedResolver): string | undefined {
+  const w = eventWire(event, resolver)
   if (!w) return undefined
   return w.kind === 'one' ? w.label : w.parts.map((p) => `${p.short}×${p.count}`).join(' ')
 }
@@ -605,28 +576,28 @@ export interface ExportRecord {
 }
 
 export function exportRecord(
-  en: InspectorEnvelope,
+  envelope: InspectorEnvelope,
   summary: string,
   latencyMs: number | undefined,
-  r: FeedResolver,
+  resolver: FeedResolver,
 ): ExportRecord {
-  return { ...en, summary, node: r.nodeName(en.originNodeId), latencyMs, wire: wireLabel(en.event, r) }
+  return { ...envelope, summary, node: resolver.nodeName(envelope.originNodeId), latencyMs, wire: wireLabel(envelope.event, resolver) }
 }
 
 const csvCell = (v: string): string => (/[",\n]/.test(v) ? `"${v.replaceAll('"', '""')}"` : v)
 
 /** CSV of the visible columns (RFC-4180 quoting); the payload lands JSON-stringified in the last cell. */
 export function exportCsv(records: ExportRecord[]): string {
-  const lines = records.map((r) => {
-    const payload = eventPayload(r.event)
+  const lines = records.map((record) => {
+    const payload = eventPayload(record.event)
     return [
-      r.event.type,
-      r.summary,
-      r.node,
-      new Date(r.ts).toISOString(),
-      r.byteSize?.toString() ?? '',
-      r.latencyMs?.toString() ?? '',
-      r.wire ?? '',
+      record.event.type,
+      record.summary,
+      record.node,
+      new Date(record.ts).toISOString(),
+      record.byteSize?.toString() ?? '',
+      record.latencyMs?.toString() ?? '',
+      record.wire ?? '',
       payload === undefined ? '' : JSON.stringify(payload),
     ]
       .map(csvCell)
@@ -637,7 +608,7 @@ export function exportCsv(records: ExportRecord[]): string {
 
 /** JSONL: one compact record per line (no wrapper — line formats carry no metadata). */
 export function exportJsonl(records: ExportRecord[]): string {
-  return records.map((r) => JSON.stringify(r)).join('\n')
+  return records.map((record) => JSON.stringify(record)).join('\n')
 }
 
 /** The .json export: records wrapped with provenance — when, which filters produced it, node id→name map. */

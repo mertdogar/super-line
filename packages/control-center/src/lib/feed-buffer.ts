@@ -1,10 +1,17 @@
 import type { InspectorEnvelope } from '@super-line/core'
-import { formatDuration, formatTime, isErrorEvent, requestKey, TIME_WINDOWS } from './events'
+import { isErrorEvent, requestKey, TIME_WINDOWS } from './events'
+import { formatDuration, formatTime } from './time'
+import { countArrivals, type ArrivalCounts } from './traffic'
 
-export interface FeedEntry {
+export interface Arrival {
+  envelope: InspectorEnvelope
+  /** By the clock of this page. `envelope.ts` is by the clock of the node, which can be off. */
+  receivedAt: number
+}
+
+export interface FeedEntry extends Arrival {
   /** Arrival number, unique for the life of the page. */
   id: number
-  envelope: InspectorEnvelope
 }
 
 export interface Feed {
@@ -13,10 +20,12 @@ export interface Feed {
   heldCount: number
   /** How many events ever arrived. */
   received: number
-  /** Nothing that happened after this instant is missing. */
+  /** Every event received after this instant is here. */
   completeSince: number
   /** `completeSince` moves forward because older events were dropped, not because the page connected then. */
   trimmed: boolean
+  /** What arrived in the last minute, whether or not its entries are still here. */
+  counts: ArrivalCounts
 }
 
 const FEED_LIMITS = { recent: 5000, held: 1000 }
@@ -27,6 +36,7 @@ export const emptyFeed = (now: number): Feed => ({
   received: 0,
   completeSince: now,
   trimmed: false,
+  counts: [],
 })
 
 /** The event stream (re)opened. Rows from before stay, but whatever happened in between was missed. */
@@ -34,10 +44,10 @@ export function feedConnected(feed: Feed, now: number): Feed {
   return { ...feed, completeSince: now, trimmed: false }
 }
 
-export function appendToFeed(feed: Feed, arrived: readonly InspectorEnvelope[], limits = FEED_LIMITS): Feed {
+export function appendToFeed(feed: Feed, arrived: readonly Arrival[], limits = FEED_LIMITS): Feed {
   if (arrived.length === 0) return feed
   const recentCount = feed.entries.length - feed.heldCount
-  const recent = arrived.map((envelope, index): FeedEntry => ({ id: feed.received + index, envelope })).reverse()
+  const recent = arrived.map((arrival, index): FeedEntry => ({ ...arrival, id: feed.received + index })).reverse()
   for (let index = 0; index < recentCount; index++) recent.push(feed.entries[index]!)
   const dropped = recent.splice(limits.recent)
   let held = feed.entries.slice(recentCount)
@@ -52,7 +62,7 @@ export function appendToFeed(feed: Feed, arrived: readonly InspectorEnvelope[], 
       ({ envelope }) => isErrorEvent(envelope.event) || failedRequests.has(requestKey(envelope.event)),
     )
     held = [...kept, ...held].slice(0, limits.held)
-    const oldest = recent.at(-1)!.envelope.ts
+    const oldest = recent.at(-1)!.receivedAt
     if (oldest >= completeSince) {
       completeSince = oldest
       trimmed = true
@@ -65,16 +75,17 @@ export function appendToFeed(feed: Feed, arrived: readonly InspectorEnvelope[], 
     received: feed.received + arrived.length,
     completeSince,
     trimmed,
+    counts: countArrivals(feed.counts, arrived),
   }
 }
 
 /** One line on how far back the feed can be trusted, for `windowMs` as the picked time window. */
 export function describeReach(feed: Feed, now: number, windowMs: number | null): string {
-  const since = `Every event since ${formatTime(feed.completeSince)} (${formatDuration(feed.completeSince, now)} ago)`
+  const since = `Every event received since ${formatTime(feed.completeSince)} (${formatDuration(feed.completeSince, now)} ago)`
   const oldestHeld = feed.heldCount > 0 ? feed.entries.at(-1) : undefined
   const parts = [
     feed.trimmed
-      ? `${since}. Older ones are dropped${oldestHeld ? `, except errors since ${formatTime(oldestHeld.envelope.ts)}` : ''}.`
+      ? `${since}. Older ones are dropped${oldestHeld ? `, except errors since ${formatTime(oldestHeld.receivedAt)}` : ''}.`
       : `${since}, when this page last connected.`,
   ]
   if (windowMs !== null && now - feed.completeSince < windowMs) {

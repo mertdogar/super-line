@@ -1,8 +1,9 @@
 import * as React from 'react'
-import type { ConnDescriptor, InspectedContract, InspectorEnvelope, NodeStat, NodeView } from '@super-line/core'
+import type { ConnDescriptor, InspectedContract, NodeStat, NodeView } from '@super-line/core'
 import type { InspectorClient, InspectorStatus } from '@/lib/inspector-client'
 import { createRefreshScheduler, partsChangedBy, type ClusterPart } from '@/lib/cluster-refresh'
-import { appendToFeed, emptyFeed, feedConnected, type Feed } from '@/lib/feed-buffer'
+import { messageOf } from '@/lib/utils'
+import { appendToFeed, emptyFeed, feedConnected, type Arrival, type Feed } from '@/lib/feed-buffer'
 
 // one render for a burst of events, not one each
 const FEED_FLUSH_MS = 100
@@ -76,7 +77,7 @@ export function useCluster(url: string, client: InspectorClient | null, status: 
               update(({ errors }) => ({ [part]: value, loaded: true, errors: { ...errors, [part]: undefined } })),
             (error: unknown) =>
               update(({ errors }) => ({
-                errors: { ...errors, [part]: error instanceof Error ? error.message : String(error) },
+                errors: { ...errors, [part]: messageOf(error) },
               })),
           ),
         ),
@@ -86,7 +87,7 @@ export function useCluster(url: string, client: InspectorClient | null, status: 
     void load(['topology', 'connections', 'node', 'contract']).then(() => update(() => ({ current: true })))
 
     const scheduler = createRefreshScheduler({ refresh: (parts) => void load(parts) })
-    let arrived: InspectorEnvelope[] = []
+    let arrived: Arrival[] = []
     let flushTimer: ReturnType<typeof setTimeout> | undefined
     const flushFeed = (): void => {
       clearTimeout(flushTimer)
@@ -96,7 +97,7 @@ export function useCluster(url: string, client: InspectorClient | null, status: 
       update(({ feed }) => ({ feed: appendToFeed(feed, batch) }))
     }
     const offEvent = client.onEvent((envelope) => {
-      arrived.push(envelope)
+      arrived.push({ envelope, receivedAt: Date.now() })
       flushTimer ??= setTimeout(flushFeed, FEED_FLUSH_MS)
       scheduler.request(partsChangedBy(envelope.event))
     })

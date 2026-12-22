@@ -9,3 +9,5 @@ export function cn(...inputs: ClassValue[]): string {
 export function plural(n: number, unit: string): string {
   return `${n} ${unit}${n === 1 ? '' : 's'}`
 }
+
+export const messageOf = (error: unknown): string => (error instanceof Error ? error.message : String(error))

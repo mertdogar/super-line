@@ -1,6 +1,6 @@
 import type { InspectedContract } from '@super-line/core'
 import type { QueueJob, QueueSlot } from '@super-line/plugin-queue'
-import { hideValues, maskSecrets } from './collection-fields'
+import { hideValues, maskSecrets } from './secrets'
 import { formatList, parseList, type RouteParams, type RouteParamsPatch } from './navigation'
 
 export const QUEUE_PLUGIN = 'queue'
@@ -120,7 +120,7 @@ type JobContent = Pick<QueueJob, 'input' | 'result' | 'lastError' | 'cancelReaso
 export interface MaskedJob extends JobContent {
   /** The names of the fields that were masked. */
   masked: string[]
-  /** The error message or the cancel reason repeats a masked value. */
+  /** The error message or the cancel reason repeats the value of a masked field, and is not in `masked` itself. */
   isRepeatedInText: boolean
 }
 
@@ -131,13 +131,14 @@ export function maskJob(job: QueueJob): MaskedJob {
   const known = maskedJobs.get(job)
   if (known) return known
   const { input, result, lastError, cancelReason } = job
-  const { row, masked, hidden } = maskSecrets({ input, result, lastError })
+  const { row, masked, hidden } = maskSecrets({ input, result, lastError, cancelReason })
   const content = { ...row, cancelReason: cancelReason && hideValues(cancelReason, hidden) } as JobContent
   const maskedJob = {
     ...content,
     masked,
     isRepeatedInText:
-      content.lastError?.message !== lastError?.message || content.cancelReason !== cancelReason,
+      (content.lastError?.message !== lastError?.message && !masked.includes('message')) ||
+      (content.cancelReason !== cancelReason && !masked.includes('cancelReason')),
   }
   maskedJobs.set(job, maskedJob)
   return maskedJob
@@ -184,19 +185,4 @@ export function slotUsage(slots: readonly QueueSlot[]): SlotUsage[] {
     usageByQueue.set(slot.queue, usage)
   }
   return [...usageByQueue.values()].sort((a, b) => a.queue.localeCompare(b.queue))
-}
-
-/** Clock time, with the date in front when the instant is not on the same day as `now`. */
-export function formatTimestamp(ms: number, now: number): string {
-  const date = new Date(ms)
-  const today = new Date(now)
-  const time = date.toLocaleTimeString()
-  if (date.toDateString() === today.toDateString()) return time
-  const year = date.getFullYear() === today.getFullYear() ? undefined : 'numeric'
-  return `${date.toLocaleDateString(undefined, { month: 'short', day: 'numeric', year })} ${time}`
-}
-
-/** The unabbreviated instant, for tooltips. */
-export function formatFullTimestamp(ms: number): string {
-  return new Date(ms).toLocaleString(undefined, { dateStyle: 'full', timeStyle: 'long' })
 }

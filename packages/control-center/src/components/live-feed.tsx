@@ -1,11 +1,12 @@
 import * as React from 'react'
 import { CircleAlert, Download, Pause, Play, SlidersHorizontal, X } from 'lucide-react'
-import type { ConnDescriptor, NodeStat } from '@super-line/core'
+import type { ConnDescriptor, InspectorEnvelope, InspectorEvent, NodeStat } from '@super-line/core'
 import type { FeedViewState } from '@/hooks/use-feed-view'
 import { setRouteParams, useRoute, useTextParam } from '@/hooks/use-navigation'
 import {
   ALL_EVENT_TYPES,
   describeEvent,
+  emptyFilters,
   eventCategory,
   eventSearchText,
   eventWireFamilies,
@@ -14,9 +15,8 @@ import {
   exportJsonl,
   exportRecord,
   filtersActive,
+  isErrorEvent,
   formatBytes,
-  formatSpan,
-  formatTime,
   latencyMsToSlider,
   latencyOf,
   matchesFilters,
@@ -31,14 +31,15 @@ import {
   type FeedCategory,
   type FeedFilters,
 } from '@/lib/events'
+import { formatSpan, formatTime } from '@/lib/time'
 import { describeReach, type FeedEntry } from '@/lib/feed-buffer'
-import { CLEARED_FILTER_PARAMS, filterParams, filtersFromParams } from '@/lib/feed-filters'
+import { filterParams, filtersFromParams } from '@/lib/feed-filters'
 import { maskEvent, maskEventIds } from '@/lib/feed-secrets'
 import { arrivedWhilePaused, sortBy, togglePause, type SortColumn } from '@/lib/feed-view'
 import { rowTop, scrollToShow, visibleRows, type RowList } from '@/lib/feed-window'
 import { shortId } from '@/lib/identity'
 import { feedAction } from '@/lib/shortcuts'
-import { transportsOf, type TransportFamily } from '@/lib/transport'
+import { FAMILY_LABELS, transportsOf, type TransportFamily } from '@/lib/transport'
 import { FeedRow, FeedRowDetail, ROW_HEIGHT } from '@/components/feed-row'
 import { MultiSelect, type MultiSelectGroup } from '@/components/multi-select'
 import { Popover } from '@/components/ui/popover'
@@ -60,14 +61,6 @@ const TYPE_GROUPS: MultiSelectGroup[] = CATEGORIES.map((category) => ({
     label: type,
   })),
 }))
-
-const WIRE_LABELS: Record<TransportFamily, string> = {
-  websocket: 'WebSocket',
-  http: 'HTTP',
-  libp2p: 'libp2p',
-  loopback: 'Loopback',
-  unknown: 'unknown',
-}
 
 const TOOLBAR_BUTTON = 'inline-flex items-center gap-1.5 rounded-md border px-2 py-1 text-xs transition-colors'
 const TOOLBAR_BUTTON_IDLE = 'text-muted-foreground hover:bg-accent/40'
@@ -266,6 +259,7 @@ export function LiveFeed({
 
   // requests over the whole buffer, so a response can pair even if its request is filtered out
   const requests = React.useMemo(() => requestsIn(source.entries.map((entry) => entry.envelope)), [source])
+  const requestOf = ({ event }: InspectorEnvelope): InspectorEvent | undefined => requests.get(requestKey(event) ?? '')?.event
   // an event's text only changes with the names, and is what makes filtering thousands of rows slow
   const searchTexts = React.useMemo(() => new WeakMap<FeedEntry, string>(), [resolver, secrets])
   const rows = React.useMemo(() => {
@@ -274,7 +268,10 @@ export function LiveFeed({
         get searchText() {
           let searchText = searchTexts.get(entry)
           if (searchText === undefined) {
-            searchText = eventSearchText(maskEventIds(entry.envelope.event, secrets), resolver)
+            const { event } = entry.envelope
+            // the text holds an error's message, which can repeat a secret of the payload
+            const shown = isErrorEvent(event) ? maskEvent(event, secrets, requestOf(entry.envelope)).event : maskEventIds(event, secrets)
+            searchText = eventSearchText(shown, resolver)
             searchTexts.set(entry, searchText)
           }
           return searchText
@@ -285,6 +282,7 @@ export function LiveFeed({
         get families() {
           return eventWireFamilies(entry.envelope.event, resolver)
         },
+        receivedAt: entry.receivedAt,
         nowAnchor: filterAnchor,
       }),
     )
@@ -461,9 +459,9 @@ export function LiveFeed({
     {
       label: '',
       options: optionsWithSelected(
-        wireFamilies.map((fam) => ({ value: fam, label: WIRE_LABELS[fam] })),
+        wireFamilies.map((fam) => ({ value: fam, label: FAMILY_LABELS[fam] })),
         filters.wires,
-        (fam) => WIRE_LABELS[fam],
+        (fam) => FAMILY_LABELS[fam],
       ),
     },
   ]
@@ -474,7 +472,7 @@ export function LiveFeed({
   // export exactly the rows of the list (filters, pause and sort respected), in display order
   const onExport = (format: ExportFormat): void => {
     const records = rows.map(({ envelope }) => {
-      const { event } = maskEvent(envelope.event, secrets)
+      const { event } = maskEvent(envelope.event, secrets, requestOf(envelope))
       return exportRecord({ ...envelope, event }, summarizeEvent(event, resolver), latencyOf(envelope, requests), resolver)
     })
     const exportedAt = new Date().toISOString()
@@ -586,7 +584,7 @@ export function LiveFeed({
               type="button"
               onClick={() => {
                 setText('')
-                setRouteParams(CLEARED_FILTER_PARAMS)
+                changeFilters(emptyFilters())
               }}
               className={cn(TOOLBAR_BUTTON, TOOLBAR_BUTTON_IDLE)}
             >
@@ -598,8 +596,8 @@ export function LiveFeed({
           <button
             type="button"
             onClick={onPauseToggle}
-            aria-keyshortcuts="Space"
-            title={paused ? 'Resume the live feed (press Space)' : 'Hold these rows still (press Space)'}
+            aria-keyshortcuts="p"
+            title={paused ? 'Resume the live feed (press p)' : 'Hold these rows still (press p)'}
             className={cn(
               TOOLBAR_BUTTON,
               // paused is a held/active toggle, not "live" — cyan is reserved for the live signal
@@ -628,31 +626,31 @@ export function LiveFeed({
         <div
           ref={scrollRef}
           onScroll={(event) => setScrollTop(event.currentTarget.scrollTop)}
-          className="min-h-0 overflow-auto rounded-md border [overflow-anchor:none]"
+          className="@container min-h-0 overflow-auto rounded-md border [overflow-anchor:none]"
         >
           <table
             aria-rowcount={rows.length + 1}
-            className="w-full min-w-6xl table-fixed border-separate border-spacing-0 text-sm"
+            className="w-full min-w-[57rem] table-fixed border-separate border-spacing-0 text-sm"
           >
             <TableHeader>
               <ColumnHeader className="w-44">
                 <div ref={headerRef}>type</div>
               </ColumnHeader>
               <ColumnHeader>what</ColumnHeader>
-              <ColumnHeader className="w-28">who</ColumnHeader>
+              <ColumnHeader className="w-28 @max-6xl:w-24">who</ColumnHeader>
               <ColumnHeader className="w-20">
-                <span title="The node that reported the event. A row change is reported by every node that applies it">node</span>
+                <span title="The node that reported the event. For a row change, the node that wrote it, or every node when they follow a shared database">node</span>
               </ColumnHeader>
-              <ColumnHeader className="w-36" {...sortable('time')}>
+              <ColumnHeader className="w-36 @max-6xl:w-26" {...sortable('time')}>
                 <span title={sortTitle}>time</span>
               </ColumnHeader>
-              <ColumnHeader className="w-26 text-right" {...sortable('size')}>
+              <ColumnHeader className="w-26 text-right @max-6xl:w-20" {...sortable('size')}>
                 <span title={sortTitle}>size</span>
               </ColumnHeader>
-              <ColumnHeader className="w-26 text-right" {...sortable('latency')}>
+              <ColumnHeader className="w-26 text-right @max-6xl:w-24" {...sortable('latency')}>
                 <span title={sortTitle}>latency</span>
               </ColumnHeader>
-              <ColumnHeader className="w-28">wire</ColumnHeader>
+              <ColumnHeader className="w-28 @max-6xl:w-26">wire</ColumnHeader>
             </TableHeader>
             <tbody onKeyDown={onRowKeyDown}>
               <tr aria-hidden="true" style={{ height: rowWindow.before }} />
@@ -674,7 +672,7 @@ export function LiveFeed({
                   {openIds.has(entry.id) ? (
                     <FeedRowDetail
                       entry={entry}
-                      request={requests.get(requestKey(entry.envelope.event) ?? '')?.event}
+                      request={requestOf(entry.envelope)}
                       resolver={resolver}
                       secrets={secrets}
                       onHeight={onDetailHeight}

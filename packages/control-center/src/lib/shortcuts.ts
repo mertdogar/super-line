@@ -24,9 +24,10 @@ export function viewShortcut(items: readonly ViewItem[]): { keys: string; label:
 }
 
 export const FEED_SHORTCUTS = [
-  { keys: 'Space', label: 'Live feed: pause or resume' },
+  { keys: 'p', label: 'Live feed: pause or resume' },
   { keys: 'e', label: 'Live feed: show only errors, or all' },
   { keys: 'j / k', label: 'Live feed: next or previous event' },
+  { keys: 'Space', label: 'Live feed: unfold or fold the focused event' },
 ]
 
 export type FeedAction = 'pause' | 'errors' | 'next' | 'previous'
@@ -42,5 +43,5 @@ export function feedAction(
   if (event.key === 'k') return 'previous'
   if (event.repeat) return undefined
   if (event.key === 'e') return 'errors'
-  return event.key === ' ' && !target?.closest('button,a') ? 'pause' : undefined
+  return event.key === 'p' ? 'pause' : undefined
 }

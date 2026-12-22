@@ -15,7 +15,7 @@ import {
 } from '@xyflow/react'
 import '@xyflow/react/dist/style.css'
 import { X } from 'lucide-react'
-import type { ConnDescriptor, InspectorEnvelope, NodeStat, NodeView } from '@super-line/core'
+import type { ConnDescriptor, NodeStat, NodeView } from '@super-line/core'
 import {
   BUS_ID,
   RENDER_CAP,
@@ -35,6 +35,7 @@ import {
   trafficOf,
   type Traffic,
 } from '@/lib/traffic'
+import type { Feed } from '@/lib/feed-buffer'
 import { connLabel, displayNameOf, shortId, type Directory } from '@/lib/identity'
 import {
   FAMILY_LABELS,
@@ -46,8 +47,11 @@ import {
 } from '@/lib/transport'
 import { cn, plural } from '@/lib/utils'
 
-/** At this zoom the 13px labels are 12px on screen. A bigger graph runs off the canvas instead. */
-const FIT_OPTIONS = { padding: '8px', minZoom: 12 / 13, maxZoom: 1.25 } as const
+/**
+ * At the smallest zoom the 13px labels are 12px on screen. A bigger graph runs off the canvas instead.
+ * The bottom strip is for the zoom buttons and the note.
+ */
+const FIT_OPTIONS = { padding: { x: '8px', top: '8px', bottom: '48px' }, minZoom: 12 / 13, maxZoom: 1.25 } as const
 
 type ServerData = { server: GraphNode; selected: boolean; eventsPerSecond?: number; errors: number }
 type ConnData = {
@@ -87,7 +91,7 @@ function ServerNode({ data }: NodeProps<Node<ServerData>>): React.JSX.Element {
         ) : null}
       </div>
       <div className="truncate text-muted-foreground">
-        {server.breakdown?.includes('/') ? server.breakdown : plural(server.connCount ?? 0, 'connection')}
+        {(server.wireCount ?? 0) > 1 ? server.breakdown : plural(server.connCount ?? 0, 'connection')}
       </div>
       <div className="flex justify-between gap-2 whitespace-nowrap tabular-nums text-muted-foreground">
         <span>{eventsPerSecond === undefined ? '— events/s' : `${formatRate(eventsPerSecond)} events/s`}</span>
@@ -148,7 +152,7 @@ const subscribeReducedMotion = (onChange: () => void): (() => void) => {
 const prefersReducedMotion = (): boolean => window.matchMedia('(prefers-reduced-motion: reduce)').matches
 
 /** Recomputed twice a second rather than per event, and also while nothing arrives, so rates and lines settle. */
-function useTraffic(feed: InspectorEnvelope[], connections: ConnDescriptor[]): Traffic {
+function useTraffic(feed: Feed, connections: ConnDescriptor[]): Traffic {
   const latest = React.useRef({ feed, connections })
   React.useEffect(() => {
     latest.current = { feed, connections }
@@ -221,7 +225,7 @@ export function TopologyGraph({
   topology: NodeStat[]
   connections: ConnDescriptor[]
   node: NodeView | null
-  feed: InspectorEnvelope[]
+  feed: Feed
   /** False while the inspector is disconnected: there is no traffic to report then, not zero traffic. */
   live: boolean
   highlight: Highlight | null
@@ -361,6 +365,7 @@ export function TopologyGraph({
         <ViewportKeeper nodes={graph.nodes} selectedId={selectedId} movedByUser={movedByUser} />
         <Background color="var(--graph-grid)" gap={20} />
         <Controls
+          orientation="horizontal"
           showInteractive={false}
           fitViewOptions={FIT_OPTIONS}
           onZoomIn={() => (movedByUser.current = true)}

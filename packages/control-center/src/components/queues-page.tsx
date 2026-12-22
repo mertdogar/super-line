@@ -6,12 +6,11 @@ import type { InspectorClient } from '@/lib/inspector-client'
 import { useInspectorCollection } from '@/hooks/use-inspector-collection'
 import { setRouteParams, useRoute, useTextParam } from '@/hooks/use-navigation'
 import { useNow } from '@/hooks/use-now'
-import { formatSpan } from '@/lib/events'
+import { formatFullTimestamp, formatSpan, formatTimestamp } from '@/lib/time'
 import {
-  formatFullTimestamp,
-  formatTimestamp,
   inputPreview,
   jobDurationMs,
+  emptyJobFilters,
   jobFilterParams,
   jobFiltersActive,
   jobFiltersFromParams,
@@ -31,7 +30,7 @@ import {
 import { JobDetail, JobPanel } from '@/components/job-detail'
 import { JobStateLabel } from '@/components/job-state'
 import { MultiSelect, type MultiSelectGroup } from '@/components/multi-select'
-import { QueueError } from '@/components/queue-error'
+import { LoadError } from '@/components/load-error'
 import { QueueSchedules } from '@/components/queue-schedules'
 import { Button } from '@/components/ui/button'
 import { ColumnHeader, RowButton, rowClick, Table, TableHeader } from '@/components/ui/table'
@@ -232,7 +231,7 @@ export function QueuesPage({ client }: { client: InspectorClient | null }): Reac
             className="ml-auto"
             onClick={() => {
               setText('')
-              setRouteParams({ queues: undefined, states: undefined, window: undefined })
+              setRouteParams(jobFilterParams(emptyJobFilters()))
             }}
           >
             <X className="h-3 w-3" aria-hidden="true" />
@@ -259,11 +258,11 @@ export function QueuesPage({ client }: { client: InspectorClient | null }): Reac
           ) : null}
         </div>
       )}
-      {slots.error ? <QueueError subject="slots" error={slots.error} onRetry={slots.retry} /> : null}
+      {slots.error ? <LoadError onRetry={slots.retry}>Could not load slots: {slots.error}</LoadError> : null}
 
       <div className="flex min-h-0 flex-1 flex-col">
         {jobs.error ? (
-          <QueueError subject="jobs" error={jobs.error} onRetry={jobs.retry} />
+          <LoadError onRetry={jobs.retry}>Could not load jobs: {jobs.error}</LoadError>
         ) : jobs.loading ? (
           <p className="text-sm text-muted-foreground">Loading jobs…</p>
         ) : jobs.rows.length === 0 ? (
@@ -307,7 +306,7 @@ export function QueuesPage({ client }: { client: InspectorClient | null }): Reac
       ) : jobId && !linked.loading ? (
         <JobPanel id={jobId} onClose={closeJob}>
           {linked.error ? (
-            <QueueError subject="this job" error={linked.error} onRetry={linked.retry} />
+            <LoadError onRetry={linked.retry}>Could not load this job: {linked.error}</LoadError>
           ) : (
             <p className="mt-3 text-sm text-muted-foreground">
               No job has this id. Finished jobs are removed after a while.

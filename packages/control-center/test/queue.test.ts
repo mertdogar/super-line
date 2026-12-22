@@ -4,7 +4,6 @@ import {
   emptyJobFilters,
   jobFiltersFromParams,
   jobFilterParams,
-  formatTimestamp,
   inputPreview,
   jobDurationMs,
   jobFiltersActive,
@@ -15,7 +14,8 @@ import {
   slotUsage,
   summarizeJobs,
 } from '../src/lib/queue.js'
-import { MASK } from '../src/lib/collection-fields.js'
+import { formatTimestamp } from '../src/lib/time.js'
+import { MASK } from '../src/lib/secrets.js'
 import { mergeParams } from '../src/lib/navigation.js'
 
 const MINUTE = 60_000

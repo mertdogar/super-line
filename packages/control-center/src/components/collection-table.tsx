@@ -3,9 +3,10 @@ import { History } from 'lucide-react'
 import type { CollectionInfo, OrderBy } from '@super-line/core'
 import { RouteLink } from '@/components/route-link'
 import { ColumnHeader, RowButton, rowClick, Table, TableHeader } from '@/components/ui/table'
-import { cellOf, isSortable, isStoreField, MASK, type Field, type Row } from '@/lib/collection-fields'
+import { cellOf, isSortable, isStoreField, type Field, type Row } from '@/lib/collection-fields'
+import { MASK } from '@/lib/secrets'
 import { routeTo } from '@/lib/navigation'
-import { formatFullTimestamp, formatTimestamp } from '@/lib/queue'
+import { formatFullTimestamp, formatTimestamp } from '@/lib/time'
 import { cn } from '@/lib/utils'
 
 function CellContent({ row, field, today }: { row: Row; field: Field; today: number }): React.JSX.Element {
@@ -15,7 +16,7 @@ function CellContent({ row, field, today }: { row: Row; field: Field; today: num
       return <span className="text-muted-foreground">—</span>
     case 'masked':
       return (
-        <span className="text-muted-foreground" title="Masked, because the field name looks like a secret">
+        <span className="text-muted-foreground" title="Masked, because it looks like a secret">
           {MASK}
         </span>
       )

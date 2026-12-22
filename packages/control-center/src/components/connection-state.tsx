@@ -5,7 +5,7 @@ import { BrandMark } from '@/components/brand-mark'
 import { Banner } from '@/components/ui/banner'
 import { Button } from '@/components/ui/button'
 import { displayEndpoint } from '@/lib/endpoint'
-import { formatTime } from '@/lib/events'
+import { formatTime } from '@/lib/time'
 
 /**
  * The first-class content-area state for when nothing has loaded yet — it DIAGNOSES instead of

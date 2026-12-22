@@ -2,7 +2,7 @@ import * as React from 'react'
 import { RefreshCw } from 'lucide-react'
 import type { CollectionInfo, InspectedContract } from '@super-line/core'
 import { CollectionColumns } from '@/components/collection-columns'
-import { CollectionError } from '@/components/collection-error'
+import { LoadError } from '@/components/load-error'
 import { CollectionFilters } from '@/components/collection-filters'
 import { CollectionList } from '@/components/collection-list'
 import { CollectionRowDetail } from '@/components/collection-row-detail'
@@ -15,7 +15,6 @@ import {
   collectionFields,
   groupCollections,
   isKeySecret,
-  maskSecrets,
   parsePreferences,
   rowContains,
   rowId,
@@ -23,13 +22,15 @@ import {
   shownColumns,
   type CollectionPreferences,
 } from '@/lib/collection-fields'
+import { hideCredentials, maskSecrets } from '@/lib/secrets'
 import { TRACKED_CHANGES } from '@/lib/collection-snapshot'
 import { buildQuery, parseConditions, parseSort, toggleSort } from '@/lib/collection-query'
 import type { InspectorClient } from '@/lib/inspector-client'
 import type { RouteParams } from '@/lib/navigation'
-import { formatFullTimestamp, formatTimestamp, queueLensActive } from '@/lib/queue'
+import { queueLensActive } from '@/lib/queue'
+import { formatFullTimestamp, formatTimestamp } from '@/lib/time'
 import { readStored, writeStored } from '@/lib/storage'
-import { cn, plural } from '@/lib/utils'
+import { cn, messageOf, plural } from '@/lib/utils'
 
 const PREFERENCES_KEY = 'superline.cc.collections'
 
@@ -64,7 +65,7 @@ function useCollectionList(client: InspectorClient | null): CollectionListState 
     setError(null)
     client.listCollections().then(
       (next) => live && setCollections(next),
-      (reason: unknown) => live && setError(reason instanceof Error ? reason.message : String(reason)),
+      (reason: unknown) => live && setError(messageOf(reason)),
     )
     return () => {
       live = false
@@ -168,9 +169,13 @@ function CollectionView({
   // a key that is a secret must not end up in the address bar
   const keySecret = isKeySecret(info)
   const [unlistedId, setUnlistedId] = React.useState<string>()
-  const selectedId = keySecret ? unlistedId : params.row
+  const selectedId = keySecret ? unlistedId : (unlistedId ?? params.row)
   const select = React.useCallback(
-    (id: string | undefined) => (keySecret ? setUnlistedId(id) : setRouteParams({ row: id }, { push: true })),
+    (id: string | undefined) => {
+      const isSecret = keySecret || (id !== undefined && hideCredentials(id) !== id)
+      setUnlistedId(isSecret ? id : undefined)
+      if (!keySecret) setRouteParams({ row: isSecret ? undefined : id }, { push: true })
+    },
     [keySecret],
   )
   const close = React.useCallback(() => select(undefined), [select])
@@ -212,10 +217,10 @@ function CollectionView({
           </p>
         ) : null}
         {snapshot.error ? (
-          <CollectionError onRetry={snapshot.reload}>
+          <LoadError onRetry={snapshot.reload}>
             Could not read {info.name}: {snapshot.error}
             {answered ? '. The table still shows the rows from before.' : null}
-          </CollectionError>
+          </LoadError>
         ) : null}
         <div className="flex min-h-0 flex-1 flex-col">
           {foundRows.length > 0 ? (
@@ -311,7 +316,7 @@ export function CollectionsExplorer({
       <div className={cn('flex w-56 shrink-0 flex-col border-r', params.row && 'max-[1280px]:hidden')}>
         {error ? (
           <div className="p-1.5">
-            <CollectionError onRetry={retry}>Could not list the collections: {error}</CollectionError>
+            <LoadError onRetry={retry}>Could not list the collections: {error}</LoadError>
           </div>
         ) : null}
         {collections === null ? (

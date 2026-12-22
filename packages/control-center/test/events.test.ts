@@ -20,7 +20,6 @@ import {
   filtersActive,
   flavorColor,
   formatBytes,
-  formatDuration,
   isErrorEvent,
   latencyMsToSlider,
   latencyOf,
@@ -40,6 +39,7 @@ import {
   type FeedResolver,
   type RowMatch,
 } from '../src/lib/events.js'
+import { formatDuration } from '../src/lib/time.js'
 import type { TransportFamily } from '../src/lib/transport.js'
 
 const envelope = (event: InspectorEvent, ts: number, byteSize?: number): InspectorEnvelope => ({
@@ -304,6 +304,7 @@ describe('feed filters', () => {
   const row = (over: Partial<RowMatch> = {}): RowMatch => ({
     searchText: '',
     families: [],
+    receivedAt: anchor,
     nowAnchor: anchor,
     ...over,
   })
@@ -407,12 +408,11 @@ describe('feed filters', () => {
     expect(matchesFilters(noPayload, f, row())).toBe(false) // no payload → dropped when engaged
   })
 
-  it('time window measures back from the anchor', () => {
+  it('time window measures back from the anchor, by arrival and not by the clock of the node', () => {
     const f = { ...emptyFilters(), windowMs: 1000 }
-    const fresh = envelope({ type: 'connect', descriptor }, anchor - 500)
-    const stale = envelope({ type: 'connect', descriptor }, anchor - 5000)
-    expect(matchesFilters(fresh, f, row())).toBe(true)
-    expect(matchesFilters(stale, f, row())).toBe(false)
+    const hourBehind = envelope({ type: 'connect', descriptor }, anchor - 3_600_000)
+    expect(matchesFilters(hourBehind, f, row({ receivedAt: anchor - 500 }))).toBe(true)
+    expect(matchesFilters(hourBehind, f, row({ receivedAt: anchor - 5000 }))).toBe(false)
   })
 
   it('windowAnchor: live measures from wall-clock now, paused from freeze time', () => {
@@ -425,11 +425,9 @@ describe('feed filters', () => {
     // regression: anchoring to the newest event's ts surfaced hours-old events under a 15s window
     const now = 5_000_000
     const f = { ...emptyFilters(), windowMs: 15_000 }
-    const stale = envelope({ type: 'connect', descriptor }, now - 2 * 3_600_000) // 2h old, newest in buffer
-    const recent = envelope({ type: 'connect', descriptor }, now - 5_000) // 5s old
     const liveAnchor = windowAnchor(false, null, now)
-    expect(matchesFilters(stale, f, row({ nowAnchor: liveAnchor }))).toBe(false)
-    expect(matchesFilters(recent, f, row({ nowAnchor: liveAnchor }))).toBe(true)
+    expect(matchesFilters(connectEnv, f, row({ receivedAt: now - 2 * 3_600_000, nowAnchor: liveAnchor }))).toBe(false)
+    expect(matchesFilters(connectEnv, f, row({ receivedAt: now - 5_000, nowAnchor: liveAnchor }))).toBe(true)
   })
 
   it('eventWireFamilies returns [] for unattributable events and the family otherwise', () => {

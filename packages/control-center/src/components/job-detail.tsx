@@ -1,25 +1,17 @@
 import * as React from 'react'
 import type { QueueJob } from '@super-line/plugin-queue'
-import { formatDuration, formatSpan } from '@/lib/events'
-import { formatFullTimestamp, formatTimestamp, jobDurationMs, jobState, maskJob, shortJobId } from '@/lib/queue'
+import { formatDuration, formatFullTimestamp, formatSpan, formatTimestamp } from '@/lib/time'
+import { jobDurationMs, jobState, maskJob, shortJobId } from '@/lib/queue'
 import { DetailPanel } from '@/components/detail-panel'
 import { JobStateLabel } from '@/components/job-state'
 import { Json } from '@/components/json-view'
+import { PanelSection } from '@/components/panel-section'
 import { RouteLink } from '@/components/route-link'
 import { SecretNotice } from '@/components/secret-notice'
 import { Button } from '@/components/ui/button'
 import { useReveal } from '@/hooks/use-reveal'
 import { routeTo } from '@/lib/navigation'
 import { cn } from '@/lib/utils'
-
-function Section({ title, children }: { title: string; children: React.ReactNode }): React.JSX.Element {
-  return (
-    <div className="mt-4">
-      <div className="mb-1 text-xs font-semibold uppercase tracking-wide text-muted-foreground">{title}</div>
-      {children}
-    </div>
-  )
-}
 
 function Fact({ name, children }: { name: string; children: React.ReactNode }): React.JSX.Element {
   return (
@@ -52,9 +44,9 @@ export function JobPanel({
   return (
     <DetailPanel label={`Job ${shortJobId(id)}`} onClose={onClose}>
       <div className="flex items-center justify-between gap-2">
-        <h2 className="min-w-0 truncate text-sm font-semibold" title={id}>
+        <h3 className="min-w-0 truncate text-sm font-semibold" title={id}>
           Job {shortJobId(id)}
-        </h2>
+        </h3>
         <Button size="sm" variant="ghost" onClick={onClose}>
           Close
         </Button>
@@ -151,7 +143,7 @@ export function JobDetail({
         </div>
       ) : null}
       {lastError ? (
-        <Section title={job.status === 'failed' ? 'error' : 'last error'}>
+        <PanelSection title={job.status === 'failed' ? 'error' : 'last error'}>
           <div
             className={cn(
               'rounded-md border p-3 text-xs',
@@ -166,19 +158,19 @@ export function JobDetail({
               {lastError.code ? ` · ${lastError.code}` : ''} · <Timestamp at={lastError.at} now={now} />
             </p>
           </div>
-        </Section>
+        </PanelSection>
       ) : null}
-      <Section title="input">
+      <PanelSection title="input">
         {input === undefined ? (
           <p className="text-xs text-muted-foreground">No input.</p>
         ) : (
           <Json data={input} className="max-h-96" />
         )}
-      </Section>
+      </PanelSection>
       {result !== undefined ? (
-        <Section title="result">
+        <PanelSection title="result">
           <Json data={result} className="max-h-96" />
-        </Section>
+        </PanelSection>
       ) : null}
     </JobPanel>
   )

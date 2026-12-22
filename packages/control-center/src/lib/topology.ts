@@ -1,5 +1,5 @@
 import type { ConnDescriptor, NodeStat, NodeView } from '@super-line/core'
-import { breakdownLabel, transportFamily } from './transport'
+import { breakdownLabel, transportFamily, transportsOf } from './transport'
 
 /** A single active highlight in the topology lens — one dimension at a time. */
 export type Highlight = { kind: 'role' | 'transport' | 'user' | 'room'; value: string }
@@ -22,6 +22,8 @@ export interface GraphNode extends Rect {
   inspected?: boolean
   /** server nodes: per-node wire breakdown, e.g. `'3 ws / 2 http'`. */
   breakdown?: string
+  /** server nodes: how many wires `breakdown` names. */
+  wireCount?: number
   connection?: ConnDescriptor
 }
 
@@ -136,6 +138,7 @@ export function buildGraph(topology: NodeStat[], connections: ConnDescriptor[], 
       connCount: stat?.connections ?? held.length,
       inspected: node?.nodeId === id,
       breakdown: breakdownLabel(held),
+      wireCount: transportsOf(held).length,
     }
   }
 

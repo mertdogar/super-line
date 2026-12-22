@@ -5,6 +5,7 @@ import type { QueueJob, QueueSlot } from '@super-line/plugin-queue'
 import type { InspectorClient } from '@/lib/inspector-client'
 import { useInspectorCollection } from '@/hooks/use-inspector-collection'
 import { setRouteParams, useRoute, useTextParam } from '@/hooks/use-navigation'
+import { useNow } from '@/hooks/use-now'
 import { formatSpan } from '@/lib/events'
 import {
   formatFullTimestamp,
@@ -52,15 +53,6 @@ const STATE_GROUPS: MultiSelectGroup<JobState>[] = [
 
 const openJob = (id: string): void => setRouteParams({ job: id }, { push: true })
 const closeJob = (): void => setRouteParams({ job: undefined }, { push: true })
-
-function useNow(): number {
-  const [now, setNow] = React.useState(Date.now)
-  React.useEffect(() => {
-    const timer = setInterval(() => setNow(Date.now()), 1000)
-    return () => clearInterval(timer)
-  }, [])
-  return now
-}
 
 /** Memoized, with `now` passed to running jobs only, so the clock and each job update re-render only what moved. */
 const JobRow = React.memo(function JobRow({
@@ -167,7 +159,7 @@ function JobCounts({
 export function QueuesPage({ client }: { client: InspectorClient | null }): React.JSX.Element {
   const jobs = useInspectorCollection<QueueJob>(client, QUEUE_JOBS_COLLECTION, JOB_QUERY)
   const slots = useInspectorCollection<QueueSlot>(client, QUEUE_SLOTS_COLLECTION)
-  const now = useNow()
+  const now = useNow(1000)
   const today = new Date(now).setHours(0, 0, 0, 0)
 
   const { params } = useRoute()

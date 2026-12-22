@@ -73,18 +73,19 @@
   --radius-lg: var(--radius);
 }
 
-* {
-  border-color: var(--border);
-}
-
-/* a field has no other edge than its border */
-input,
-select,
-textarea {
-  border-color: var(--input);
-}
-::placeholder {
-  color: var(--placeholder);
+@layer base {
+  * {
+    border-color: var(--border);
+  }
+  /* a field has no other edge than its border */
+  input,
+  select,
+  textarea {
+    border-color: var(--input);
+  }
+  ::placeholder {
+    color: var(--placeholder);
+  }
 }
 
 body {

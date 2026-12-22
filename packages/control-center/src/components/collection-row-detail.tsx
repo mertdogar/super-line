@@ -107,7 +107,7 @@ export function CollectionRowDetail({
           {info.name} <span className="break-all font-mono text-xs font-normal">{shownId}</span>
         </h3>
         <Button size="sm" variant="ghost" onClick={onClose} className="-my-1.5">
-          close
+          Close
         </Button>
       </div>
       {linkToQueues && info.name === QUEUE_JOBS_COLLECTION ? (

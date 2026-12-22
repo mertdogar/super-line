@@ -140,7 +140,7 @@ A cool-slate instrument field lit by a single cyan trace, with one red reserved 
 - **Slate Panel** (`oklch(0.2 0.012 260)`): Cards, popovers, the sidebar (at 40% over abyss). The first lift.
 - **Slate Raised** (`oklch(0.27 0.015 260)`): Secondary buttons, muted badges, raised chips — the second tonal step.
 - **Slate Active** (`oklch(0.3 0.02 260)`): The active nav row and hover accent surface. The top of the neutral ramp.
-- **Hairline** (`oklch(0.3 0.015 260)`): Every border, divider, and input stroke. Applied globally (`* { border-color }`) so structure reads as fine ruled lines, never heavy boxes.
+- **Hairline** (`oklch(0.3 0.015 260)`): Every border and divider. The default for all borders (`* { border-color }` in `@layer base`, so a `border-*` color class still wins), so structure reads as fine ruled lines, never heavy boxes.
 - **Foreground** (`oklch(0.96 0 0)`): Near-white primary text and headings.
 - **Muted Foreground** (`oklch(0.7 0.02 260)`): Secondary text, meta, idle nav labels, timestamps. Still clears 4.5:1 on abyss and panel — do not push it lighter for "elegance."
 
@@ -215,7 +215,7 @@ The system is **flat by default with tonal layering**. There is exactly one real
 - **Shape:** Gently rounded (8px, `rounded-md`). 36px default height (`h-9`), `px-4 py-2`; small is 32px (`h-8`, `px-3`, 12px text); icon is a 36px square.
 - **Primary:** Signal cyan background, signal-ink text. Hover drops to `primary/90`. The one loud control — used sparingly, one primary per view.
 - **Secondary:** Slate-raised background, foreground text; hover `secondary/80`.
-- **Outline:** Transparent on a hairline border; hover fills to slate-active with foreground text.
+- **Outline:** Transparent on a field border; hover fills to slate-active with foreground text.
 - **Ghost:** No chrome at rest; hover fills to slate-active. Default for dense toolbars.
 - **Destructive:** Alarm-red background with dark ink in dark and white in light; hover `destructive/90`. Reserved for irreversible actions.
 - **Focus:** One global cyan outline in `src/index.css`. Components add no ring classes of their own — keyboard use is first-class.
@@ -242,7 +242,7 @@ The system is **flat by default with tonal layering**. There is exactly one real
 - **Style:** Fixed 224px (`w-56`) left rail on `bg-card/40`, split into a top group (Topology, Contract, Collections, Queues, Connections, Live feed, Plugins) and a bottom group (Settings, Resources, Shortcuts) pinned with `mt-auto`.
 - **Nav item:** `rounded-md px-3 py-2`, 14px, with a 16px Lucide icon. **Active** = slate-active background, foreground text. **Idle** = muted-foreground; hover lifts to `accent/50` background and foreground text.
 - **Top bar:** Page title + icon + inline count on the left; connection StatusDot and muted count badges on the right.
-- **Narrow windows:** Under 1100px the rail collapses to icons (`w-14`), with each label kept as the accessible name and tooltip, and the topology lens hides behind a button on the graph. With a detail panel open, that happens under 1400px.
+- **Narrow windows:** Under 1100px the rail collapses to icons (`w-14`), with each label kept as the accessible name and tooltip. The topology lens hides behind a button on the graph under 1320px, or under 1735px with a detail panel open: below that a two-node graph would be cut off.
 - **Mobile:** Not a target — this is a desktop instrument. Density over responsive fluidity.
 
 ### Brand Mark (signature component)

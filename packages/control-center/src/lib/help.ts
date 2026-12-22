@@ -27,7 +27,7 @@ export const VIEW_HELP: readonly ViewHelp[] = [
     shows: 'The nodes of the cluster and the connections each one holds.',
     reading: [
       'The adapter bus in the middle appears when there are two nodes or more. It carries messages between them.',
-      'The dot on a connection is its transport. Pick a transport, user or room in the lens to find its connections.',
+      'The dot on a connection is its transport. Pick a role, transport, user or room in the lens to find its connections.',
       'Topics in the lens are those of the node you are connected to, not of the whole cluster.',
     ],
     links: [

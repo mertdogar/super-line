@@ -47,7 +47,7 @@ import {
 import { cn, plural } from '@/lib/utils'
 
 /** At this zoom the 13px labels are 12px on screen. A bigger graph runs off the canvas instead. */
-const FIT_OPTIONS = { padding: '16px', minZoom: 12 / 13, maxZoom: 1.25 } as const
+const FIT_OPTIONS = { padding: '8px', minZoom: 12 / 13, maxZoom: 1.25 } as const
 
 type ServerData = { server: GraphNode; selected: boolean; eventsPerSecond?: number; errors: number }
 type ConnData = {

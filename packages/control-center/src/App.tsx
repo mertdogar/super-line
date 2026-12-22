@@ -395,6 +395,7 @@ export default function App(): React.JSX.Element {
                 />
               </div>
             ) : view === 'topology' ? (
+              // The lens folds where a two-node graph would be cut off: 224 rail + 240 lens + 851 graph, + 416 panel.
               <div className="flex min-h-0 min-w-0 flex-1">
                 <div className="relative min-w-0 flex-1">
                   <TopologyGraph
@@ -416,16 +417,18 @@ export default function App(): React.JSX.Element {
                     aria-controls="topology-lens"
                     className={cn(
                       'absolute right-3 top-3 z-[5] inline-flex items-center gap-1.5 rounded-md border bg-card px-2 py-1 text-xs hover:bg-accent',
-                      detailOpen ? 'min-[1400px]:hidden' : 'min-[1100px]:hidden',
+                      detailOpen ? 'min-[1735px]:hidden' : 'min-[1320px]:hidden',
                     )}
                   >
                     <PanelRight className="h-3.5 w-3.5" aria-hidden="true" />
                     {lensOpen ? 'Hide lens' : 'Lens'}
                   </button>
                 </div>
-                <div id="topology-lens" className={cn(
+                <div
+                  id="topology-lens"
+                  className={cn(
                     'flex min-h-0',
-                    !lensOpen && (detailOpen ? 'max-[1400px]:hidden' : 'max-[1100px]:hidden'),
+                    !lensOpen && (detailOpen ? 'max-[1735px]:hidden' : 'max-[1320px]:hidden'),
                   )}
                 >
                   <RoomLens

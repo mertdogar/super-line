@@ -82,7 +82,7 @@ export function ContractEntryDetail({
       <div className="flex items-start justify-between gap-2">
         <h2 className="min-w-0 break-all pt-1.5 font-mono text-sm font-semibold">{message.name}</h2>
         <Button size="sm" variant="ghost" onClick={onClose}>
-          close
+          Close
         </Button>
       </div>
       <p className="mt-1 text-xs text-muted-foreground">

@@ -191,6 +191,11 @@ describe('graph layout', () => {
     expect(xOf(BUS_ID)).toBeLessThan(xOf('id-1'))
   })
 
+  it('fits two nodes beside the rail and an open panel in a 1495px window, with 12px labels', () => {
+    const [rail, panel, padding, zoom] = [224, 416, 2 * 8, 12 / 13]
+    expect(rail + graphBounds(graphOf(4, 4).nodes).width * zoom + padding + panel).toBeLessThanOrEqual(1495)
+  })
+
   it('does not move when the server lists the same cluster in another order', () => {
     const topology: NodeStat[] = ['node-10', 'node-2'].map((name) => ({
       nodeId: name,

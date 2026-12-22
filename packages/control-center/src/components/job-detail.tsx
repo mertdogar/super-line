@@ -54,7 +54,7 @@ export function JobPanel({
           Job {shortJobId(id)}
         </h2>
         <Button size="sm" variant="ghost" onClick={onClose}>
-          close
+          Close
         </Button>
       </div>
       {children}

@@ -50,8 +50,9 @@ export const RENDER_CAP = 500
 const BUS_SIZE = { width: 84, height: 36 }
 const SERVER_SIZE = { width: 188, height: 76 }
 const CONN_SIZE = { width: 156, height: 46 }
-/** Room for the lines between bus, server and connections. */
-const LINE_GAP = 52
+/** Room for the lines, kept short: the width of a two-node graph sets the breakpoints of the lens in App.tsx. */
+const BUS_LINE_GAP = 28
+const CONN_LINE_GAP = 38
 const COLUMN_PITCH = CONN_SIZE.width + 16
 const ROW_PITCH = CONN_SIZE.height + 10
 const CLUSTER_GAP = 44
@@ -71,7 +72,7 @@ function placeConnections(connections: ConnDescriptor[], server: GraphNode, side
   const rows = rowsFor(connections.length)
   const top = server.y + server.height / 2 - heightFor(connections.length) / 2
   const nodes = connections.map((connection, i): GraphNode => {
-    const outward = LINE_GAP + Math.floor(i / rows) * COLUMN_PITCH
+    const outward = CONN_LINE_GAP + Math.floor(i / rows) * COLUMN_PITCH
     return {
       ...CONN_SIZE,
       id: connection.id,
@@ -161,7 +162,7 @@ export function buildGraph(topology: NodeStat[], connections: ConnDescriptor[], 
     const heights = onSide.map(([id]) =>
       Math.max(SERVER_SIZE.height, heightFor(connectionsByNode.get(id)!.length)),
     )
-    const inner = BUS_SIZE.width / 2 + LINE_GAP
+    const inner = BUS_SIZE.width / 2 + BUS_LINE_GAP
     let top = -(heights.reduce((sum, height) => sum + height + CLUSTER_GAP, -CLUSTER_GAP) / 2)
     for (const [i, entry] of onSide.entries()) {
       const server = serverNode(

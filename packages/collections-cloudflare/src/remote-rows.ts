@@ -75,8 +75,9 @@ const splitKey = (key: string): [string, string, string] | undefined => {
  * `changesSince` when a push skips a clock, carries no changes or comes from a new epoch. A store's feed starts at
  * its first subscribe, and every subscribe pulls first.
  *
- * A snapshot must pin `storeId` by equality (`VALIDATION` otherwise) and may pin `table`; without it the read spans
- * every table of the store. The rest of the query runs on the rows read. Changes carry no prior row, so the server sends a data-less delete to a subscriber the new row doesn't
+ * A snapshot must pin `storeId` or `key` by equality (`VALIDATION` otherwise). A `key` reads that one row. With
+ * `storeId` it may pin `table`; without it the read spans every table of the store. The rest of the query runs on the
+ * rows read. Changes carry no prior row, so the server sends a data-less delete to a subscriber the new row doesn't
  * match — unless its filter rules out the row's `storeId` or `table`, which never change for a key. Writes throw
  * `FORBIDDEN`: they go through the source's own path.
  *
@@ -152,14 +153,20 @@ export function remoteRows(opts: RemoteRowsOptions): RemoteRowsStore {
     },
     async snapshot(_n, query) {
       const parts = conjuncts(query.filter)
-      const storeId = pinOf(parts, 'storeId')
-      const table = pinOf(parts, 'table')
+      const key = pinOf(parts, 'key')
+      const keyParts = typeof key === 'string' ? splitKey(key) : undefined
+      const storeId = pinOf(parts, 'storeId') ?? keyParts?.[0]
+      const table = pinOf(parts, 'table') ?? keyParts?.[1]
       if (typeof storeId !== 'string' || (table !== undefined && typeof table !== 'string'))
         throw new SuperLineError(
           'VALIDATION',
           `${collection} needs a filter where storeId equals one store's id; a filter where table equals one table's name narrows it further`,
         )
       await catchUp(storeId)
+      if (keyParts && table !== undefined) {
+        const row = await stub(storeId).get(table, keyParts[2])
+        return applyQuery(row ? [rowOf(storeId, row)] : [], query)
+      }
       // only a query the pins alone decide can stop reading at its own window
       const exact = !query.orderBy?.length && parts.every(isPin) && query.limit !== undefined
       const limit = exact ? Math.min(snapshotLimit, (query.offset ?? 0) + (query.limit ?? 0)) : snapshotLimit

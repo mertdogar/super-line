@@ -1427,7 +1427,7 @@ export class Node extends createDurableNode((ctx, env: Env, base) => {
 ```
 
 ```ts
-// client — an ordinary row collection; the filter MUST pin storeId with eq() (else VALIDATION); pin table too for one table, omit it for the whole store
+// client — an ordinary row collection; the filter MUST pin storeId with eq() (else VALIDATION); pin table too for one table, omit it for the whole store; eq('key', …) alone reads one row
 const dishes = client.collection('storeRows').subscribe({ filter: and(eq('storeId', 'downtown'), eq('table', 'dishes')), limit: 100 })
 await dishes.ready
 const menu = dishes.rows().map((r) => dishSchema.parse(r.data))   // type the opaque data yourself

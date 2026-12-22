@@ -68,7 +68,7 @@ node ../../packages/control-center/bin/control-center.js --url ws://localhost:87
 
 The Control Center channel is open, as befits a local example. The Collections view reads `storeRows` only with
 a filter where `storeId` equals one store's id, like any other read of this collection. A filter where `table`
-equals one table's name narrows it further.
+equals one table's name narrows it further. Click a row to open it.
 
 ## How it fits together
 
@@ -89,8 +89,8 @@ equals one table's name narrows it further.
   - **`fetch`** serves `./dist`, sends `/ws` to the node and `POST /stores/<id>/query` to that store, and answers
     404 to everything else, because every request a Durable Object receives wakes it.
 - **`src/web.ts`**: writes are a plain `fetch` to the store's route. Reads are
-  `client.collection('storeRows').subscribe({ filter: and(eq('storeId', …), eq('table', …)) })`. Both pins are
-  required, because they tell the node which store, and which of its tables, to read.
+  `client.collection('storeRows').subscribe({ filter: and(eq('storeId', …), eq('table', …)) })`. The
+  `storeId` pin is required, because it tells the node which store to read; the `table` pin keeps it to one table.
 
 ## Things to know
 

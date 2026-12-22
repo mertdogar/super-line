@@ -193,7 +193,7 @@ The example's `authenticate` puts the stores each connection may read in `ctx.st
 
 ## Subscribe from a client
 
-Nothing on the client is specific to this backend: `storeRows` is an ordinary row collection. Its filter must pin `storeId` with `eq()`, so the node knows which source to read — a subscribe without it fails with `VALIDATION`. Pin `table` too to read one table; without it the snapshot spans every table of the store, up to the limit, and live changes from all of them arrive.
+Nothing on the client is specific to this backend: `storeRows` is an ordinary row collection. Its filter must pin `storeId` with `eq()`, so the node knows which source to read — a subscribe without it fails with `VALIDATION`. Pin `table` too to read one table; without it the snapshot spans every table of the store, up to the limit, and live changes from all of them arrive. To read a single row, pin its `key` instead: it already names the store and the table, and `snapshotLimit` doesn't apply.
 
 ```ts
 import { and, eq } from '@super-line/core'

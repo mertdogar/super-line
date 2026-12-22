@@ -214,6 +214,33 @@ describe('remoteRows reads', () => {
     expect(source.pulls).toHaveLength(4)
   })
 
+  it('a snapshot pinned to a key reads that one row, even past the snapshot limit', async () => {
+    const many = Array.from({ length: 60 }, (_, i) => dish(`d${i}`, `dish ${i}`))
+    const { source, store } = setup([...many, dish('x:y', 'odd')])
+    const byKey = (key: string) => store.snapshot('storeRows', { filter: eq('key', key), limit: 1 })
+    expect(await byKey('s1:dishes:x:y')).toEqual([
+      { key: 's1:dishes:x:y', storeId: 's1', table: 'dishes', id: 'x:y', data: { id: 'x:y', name: 'odd' } },
+    ])
+    expect(source.pulls).toHaveLength(1)
+    expect(source.snapshot).not.toHaveBeenCalled()
+    expect(await byKey('s1:dishes:nope')).toEqual([])
+    await expect(byKey('no-colons')).rejects.toMatchObject({ code: 'VALIDATION' })
+  })
+
+  it('a key never reads past the store another part of the filter pins', async () => {
+    const reached: string[] = []
+    const store = remoteRows({
+      collection: 'storeRows',
+      storage: memoryStorage(),
+      stub: (storeId) => (reached.push(storeId), fakeSource(rows)),
+    })
+    const filter = and(eq('storeId', 's1'), eq('key', 's2:dishes:a'))
+    expect(await store.snapshot('storeRows', { filter })).toEqual([])
+    expect(new Set(reached)).toEqual(new Set(['s1']))
+    expect(await store.snapshot('storeRows', { filter: and(eq('key', 's1:dishes:a'), eq('table', 'drinks')) })).toEqual([])
+    expect(await store.snapshot('storeRows', { filter: and(eq('key', 's1:dishes:a'), eq('data.name', 'cake')) })).toEqual([])
+  })
+
   it('reads one row by key, which may hold colons past the table', async () => {
     const { store } = setup([...rows, dish('x:y', 'odd')])
     expect(await store.read('storeRows', 's1:dishes:x:y')).toMatchObject({ key: 's1:dishes:x:y', id: 'x:y' })

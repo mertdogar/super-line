@@ -6,8 +6,8 @@ import { fitPanelWidth, savedPanelWidth } from '@/lib/panel-width'
 import { cn } from '@/lib/utils'
 
 /**
- * The shared detail panel: a right-docked, NON-modal inspector — no backdrop, no focus trap — so the
- * table/graph behind it stays live and clicking another row re-targets the open panel (comparative
+ * The shared detail panel: the last item of a flex row, a NON-modal inspector — no backdrop, no focus trap — so the
+ * table/graph beside it stays live and clicking another row re-targets the open panel (comparative
  * inspection with no close-click between each). Esc closes it; the children own their close buttons.
  * Opened from the keyboard it takes focus; closed with focus inside, it gives focus back to its opener.
  * Its width is dragged at the left edge, and is one saved width for every panel.
@@ -15,14 +15,14 @@ import { cn } from '@/lib/utils'
 export function DetailPanel({
   label,
   onClose,
-  placement = 'overlay',
+  fill = false,
   children,
 }: {
   /** Accessible name. It must identify the entity: a new label means the panel was re-targeted. */
   label: string
   onClose: () => void
-  /** In a flex row, `sibling` takes its own width and `fill` the width that is left. `overlay` covers what is behind it. */
-  placement?: 'overlay' | 'sibling' | 'fill'
+  /** Take the width that is left in the row instead of the saved one. */
+  fill?: boolean
   children: React.ReactNode
 }): React.JSX.Element {
   const frameRef = React.useRef<HTMLDivElement>(null)
@@ -33,15 +33,14 @@ export function DetailPanel({
   useEscapeLayer(onClose)
 
   React.useLayoutEffect(() => {
-    const frame = frameRef.current
-    const container = placement === 'overlay' ? frame?.offsetParent : frame?.parentElement
-    if (!container) return
-    const measure = (): void => setAvailableWidth(container.clientWidth)
+    const row = frameRef.current?.parentElement
+    if (!row) return
+    const measure = (): void => setAvailableWidth(row.clientWidth)
     measure()
     const observer = new ResizeObserver(measure)
-    observer.observe(container)
+    observer.observe(row)
     return () => observer.disconnect()
-  }, [placement])
+  }, [])
 
   // A layout effect, because its cleanup runs while the panel, and the focus inside it, are still in the document.
   React.useLayoutEffect(() => {
@@ -56,15 +55,13 @@ export function DetailPanel({
   return (
     <div
       ref={frameRef}
-      style={placement === 'fill' ? undefined : { width }}
+      style={fill ? undefined : { width }}
       className={cn(
-        'flex max-w-full border-l bg-card',
-        placement === 'overlay' && 'absolute inset-y-0 right-0 z-10',
-        placement === 'sibling' && 'relative shrink-0',
-        placement === 'fill' && 'min-w-0 flex-1',
+        'relative flex max-w-full border-l bg-card',
+        fill ? 'min-w-0 flex-1' : 'shrink-0',
       )}
     >
-      {placement === 'fill' ? null : (
+      {fill ? null : (
         <PanelResizeHandle width={width} availableWidth={availableWidth} onResize={setPreferredWidth} />
       )}
       <section

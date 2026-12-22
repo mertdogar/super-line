@@ -76,7 +76,7 @@ export function ContractEntryDetail({
     <DetailPanel
       label={`${KIND_LABELS[message.flavor]} ${message.name}, ${role ? `${role} role` : 'every role'}`}
       onClose={onClose}
-      placement="fill"
+      fill
     >
       <div className="flex items-start justify-between gap-2">
         <h2 className="min-w-0 break-all pt-1.5 font-mono text-sm font-semibold">{message.name}</h2>

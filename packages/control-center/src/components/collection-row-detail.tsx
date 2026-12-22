@@ -102,7 +102,7 @@ export function CollectionRowDetail({
   const shownId = isKeySecret(info) ? MASK : hideCredentials(id)
   const noun = info.crdt ? 'document' : 'row'
   return (
-    <DetailPanel label={`${info.name} ${noun} ${shownId}`} onClose={onClose} placement="sibling">
+    <DetailPanel label={`${info.name} ${noun} ${shownId}`} onClose={onClose}>
       <div className="flex items-start justify-between gap-2">
         <h3 className="min-w-0 text-sm font-semibold">
           {info.name} <span className="break-all font-mono text-xs font-normal">{shownId}</span>

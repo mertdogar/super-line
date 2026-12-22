@@ -194,112 +194,115 @@ export function QueuesPage({ client }: { client: InspectorClient | null }): Reac
   const selectedJob = listedJob ?? linked.rows.find((job) => job.id === jobId)
 
   return (
-    <div className="flex h-full flex-col gap-2">
-      <div className="flex flex-wrap items-center gap-1.5">
-        <input
-          value={text}
-          onChange={(event) => setText(event.target.value)}
-          placeholder="Filter jobs…"
-          aria-label="Filter jobs"
-          className="w-36 rounded-md border bg-transparent px-2 py-1 text-xs"
-        />
-        <MultiSelect label="Queues" groups={queueGroups} selected={filters.queues} onChange={(queues) => patch({ queues })} />
-        <MultiSelect label="Statuses" groups={STATE_GROUPS} selected={filters.states} onChange={(states) => patch({ states })} />
-        <div role="group" aria-label="Created in the last" className="inline-flex rounded-md border text-xs">
-          {JOB_TIME_WINDOWS.map((timeWindow) => (
-            <button
-              type="button"
-              key={timeWindow.label}
-              onClick={() => patch({ windowMs: timeWindow.ms })}
-              aria-pressed={filters.windowMs === timeWindow.ms}
-              title={timeWindow.ms === null ? 'Any creation time' : `Created in the last ${timeWindow.label}`}
-              className={cn(
-                'px-2 py-1 transition-colors first:rounded-l-md last:rounded-r-md',
-                filters.windowMs === timeWindow.ms
-                  ? 'bg-accent text-accent-foreground'
-                  : 'text-muted-foreground hover:bg-accent/40',
-              )}
+    // the page brings its own padding, so that the job panel reaches the edges
+    <div className="-m-4 flex h-[calc(100%+2rem)]">
+      <div className="flex min-w-0 flex-1 flex-col gap-2 overflow-auto p-4">
+        <div className="flex flex-wrap items-center gap-1.5">
+          <input
+            value={text}
+            onChange={(event) => setText(event.target.value)}
+            placeholder="Filter jobs…"
+            aria-label="Filter jobs"
+            className="w-36 rounded-md border bg-transparent px-2 py-1 text-xs"
+          />
+          <MultiSelect label="Queues" groups={queueGroups} selected={filters.queues} onChange={(queues) => patch({ queues })} />
+          <MultiSelect label="Statuses" groups={STATE_GROUPS} selected={filters.states} onChange={(states) => patch({ states })} />
+          <div role="group" aria-label="Created in the last" className="inline-flex rounded-md border text-xs">
+            {JOB_TIME_WINDOWS.map((timeWindow) => (
+              <button
+                type="button"
+                key={timeWindow.label}
+                onClick={() => patch({ windowMs: timeWindow.ms })}
+                aria-pressed={filters.windowMs === timeWindow.ms}
+                title={timeWindow.ms === null ? 'Any creation time' : `Created in the last ${timeWindow.label}`}
+                className={cn(
+                  'px-2 py-1 transition-colors first:rounded-l-md last:rounded-r-md',
+                  filters.windowMs === timeWindow.ms
+                    ? 'bg-accent text-accent-foreground'
+                    : 'text-muted-foreground hover:bg-accent/40',
+                )}
+              >
+                {timeWindow.label}
+              </button>
+            ))}
+          </div>
+          {jobFiltersActive(filters) ? (
+            <Button
+              size="xs"
+              variant="ghost"
+              className="ml-auto"
+              onClick={() => {
+                setText('')
+                setRouteParams(jobFilterParams(emptyJobFilters()))
+              }}
             >
-              {timeWindow.label}
-            </button>
-          ))}
-        </div>
-        {jobFiltersActive(filters) ? (
-          <Button
-            size="xs"
-            variant="ghost"
-            className="ml-auto"
-            onClick={() => {
-              setText('')
-              setRouteParams(jobFilterParams(emptyJobFilters()))
-            }}
-          >
-            <X className="h-3 w-3" aria-hidden="true" />
-            Reset
-          </Button>
-        ) : null}
-      </div>
-
-      {jobs.loading || jobs.error ? null : (
-        <div className="flex flex-wrap items-center justify-between gap-x-6 gap-y-1 text-xs text-muted-foreground">
-          <JobCounts shown={shownJobs} loaded={jobs.rows.length} filters={filters} />
-          {usage.length > 0 ? (
-            <span className="flex flex-wrap gap-x-4">
-              Slots in use
-              {usage.map((slot) => (
-                <span key={slot.queue}>
-                  <span className="font-mono">{slot.queue}</span>{' '}
-                  <Count>
-                    {slot.used} of {slot.total}
-                  </Count>
-                </span>
-              ))}
-            </span>
+              <X className="h-3 w-3" aria-hidden="true" />
+              Reset
+            </Button>
           ) : null}
         </div>
-      )}
-      {slots.error ? <LoadError onRetry={slots.retry}>Could not load slots: {slots.error}</LoadError> : null}
 
-      <div className="flex min-h-0 flex-1 flex-col">
-        {jobs.error ? (
-          <LoadError onRetry={jobs.retry}>Could not load jobs: {jobs.error}</LoadError>
-        ) : jobs.loading ? (
-          <p className="text-sm text-muted-foreground">Loading jobs…</p>
-        ) : jobs.rows.length === 0 ? (
-          <p className="text-sm text-muted-foreground">No jobs yet. A job appears here when a server enqueues one.</p>
-        ) : shownJobs.length === 0 ? (
-          <p className="text-sm text-muted-foreground">No jobs match the filters.</p>
-        ) : (
-          <Table tableClassName="min-w-6xl table-fixed">
-            <TableHeader>
-              <ColumnHeader className="w-72">job</ColumnHeader>
-              <ColumnHeader className="w-28">status</ColumnHeader>
-              <ColumnHeader className="w-32">queue</ColumnHeader>
-              <ColumnHeader>input</ColumnHeader>
-              <ColumnHeader>last error</ColumnHeader>
-              <ColumnHeader className="w-24">attempts</ColumnHeader>
-              <ColumnHeader className="w-24">
-                <span title="First start to finish, including waits between attempts">duration</span>
-              </ColumnHeader>
-              <ColumnHeader className="w-40">created</ColumnHeader>
-            </TableHeader>
-            <tbody>
-              {shownJobs.map((job) => (
-                <JobRow
-                  key={job.id}
-                  job={job}
-                  today={today}
-                  now={job.status === 'running' ? now : undefined}
-                  selected={job.id === jobId}
-                  onSelect={openJob}
-                />
-              ))}
-            </tbody>
-          </Table>
+        {jobs.loading || jobs.error ? null : (
+          <div className="flex flex-wrap items-center justify-between gap-x-6 gap-y-1 text-xs text-muted-foreground">
+            <JobCounts shown={shownJobs} loaded={jobs.rows.length} filters={filters} />
+            {usage.length > 0 ? (
+              <span className="flex flex-wrap gap-x-4">
+                Slots in use
+                {usage.map((slot) => (
+                  <span key={slot.queue}>
+                    <span className="font-mono">{slot.queue}</span>{' '}
+                    <Count>
+                      {slot.used} of {slot.total}
+                    </Count>
+                  </span>
+                ))}
+              </span>
+            ) : null}
+          </div>
         )}
-      </div>
+        {slots.error ? <LoadError onRetry={slots.retry}>Could not load slots: {slots.error}</LoadError> : null}
 
-      <QueueSchedules client={client} now={now} />
+        <div className="flex min-h-0 flex-1 flex-col">
+          {jobs.error ? (
+            <LoadError onRetry={jobs.retry}>Could not load jobs: {jobs.error}</LoadError>
+          ) : jobs.loading ? (
+            <p className="text-sm text-muted-foreground">Loading jobs…</p>
+          ) : jobs.rows.length === 0 ? (
+            <p className="text-sm text-muted-foreground">No jobs yet. A job appears here when a server enqueues one.</p>
+          ) : shownJobs.length === 0 ? (
+            <p className="text-sm text-muted-foreground">No jobs match the filters.</p>
+          ) : (
+            <Table tableClassName="min-w-6xl table-fixed">
+              <TableHeader>
+                <ColumnHeader className="w-72">job</ColumnHeader>
+                <ColumnHeader className="w-28">status</ColumnHeader>
+                <ColumnHeader className="w-32">queue</ColumnHeader>
+                <ColumnHeader>input</ColumnHeader>
+                <ColumnHeader>last error</ColumnHeader>
+                <ColumnHeader className="w-24">attempts</ColumnHeader>
+                <ColumnHeader className="w-24">
+                  <span title="First start to finish, including waits between attempts">duration</span>
+                </ColumnHeader>
+                <ColumnHeader className="w-40">created</ColumnHeader>
+              </TableHeader>
+              <tbody>
+                {shownJobs.map((job) => (
+                  <JobRow
+                    key={job.id}
+                    job={job}
+                    today={today}
+                    now={job.status === 'running' ? now : undefined}
+                    selected={job.id === jobId}
+                    onSelect={openJob}
+                  />
+                ))}
+              </tbody>
+            </Table>
+          )}
+        </div>
+
+        <QueueSchedules client={client} now={now} />
+      </div>
 
       {selectedJob ? (
         <JobDetail job={selectedJob} now={now} onClose={closeJob} />

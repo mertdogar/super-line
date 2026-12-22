@@ -5,6 +5,21 @@ run `pnpm changelog` rather than editing by hand.
 
 ## 2026-12-22
 
+### Features
+
+- **devtools-extension:** Show the reason a connection closed ([793987a])
+- **core,client,server,transport-websocket,transport-loopback:** A close carries its reason to the app ([a859a1a])
+
+### Testing
+
+- **plugin-auth:** A refused token reports the server's reason ([3d39a9e])
+
+### Documentation
+
+- **changelog:** Root aggregate for client 0.18.3 ([c6888a1])
+
+## 2026-12-22
+
 ### Bug Fixes
 
 - **client:** Keep growing the reconnect delay when a server accepts and then closes ([8004d66])

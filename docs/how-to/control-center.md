@@ -4,7 +4,7 @@ One screen for your entire cluster: which node owns which socket, who's in which
 
 It ships as `@super-line/control-center` and runs with `npx` — no install.
 
-<img src="/control-center/topology.png" alt="Control Center topology view — a hub-and-spoke graph with the Adapter bus at the center, server nodes around it, and connections grouped by their owning node" class="sl-shot" />
+<img src="/control-center/topology.png" alt="Control Center topology view: two nodes joined by a Bus, each with its connections labeled by user and transport, and a lens on the right listing roles, transports, users and rooms" class="sl-shot" />
 
 ## Enable the inspector
 
@@ -154,7 +154,7 @@ Every request, event and topic, grouped by role and direction. Entries under `sh
 
 Select an entry to read its types as **TypeScript** or as **JSON Schema**, and follow **Show in Live feed** to see its traffic. The types are read from JSON Schema, so custom checks such as refinements are left out, and a part JSON Schema cannot describe, such as a `Date`, shows as `unknown`.
 
-<img src="/control-center/contract.png" alt="Control Center contract view — shared and per-role messages grouped by direction, each with a flavor badge and an expandable JSON Schema payload" class="sl-shot" />
+<img src="/control-center/contract.png" alt="Control Center contract view: the list of shared requests on the left, and the sendMessage request open on the right with its input and output as TypeScript types" class="sl-shot" />
 
 ### Collections
 
@@ -184,7 +184,7 @@ Click a job for its input, result and last error. The list of **schedules** belo
 
 Every client connection in the cluster, with its user, role, node, wire (the transport it came in over), rooms and age. Filter by text, role, node or wire, and click a header to sort.
 
-<img src="/control-center/connections.png" alt="Control Center connections view — a table of every connection across the cluster with role, id, user, node, rooms, and connected time" class="sl-shot" />
+<img src="/control-center/connections.png" alt="Control Center connections view: a table of seven connections with their user, role, node, wire, rooms, connected time and id, below filters for role, node and wire" class="sl-shot" />
 
 Click a row for its details. When the connection is on the inspected node, that includes its `ctx`, `conn.data` and [`conn.env`](/how-to/connection-env), as they were when the panel read them; **Read again** refreshes them. For a connection on another node, enter that node's address in Settings to read them.
 
@@ -196,7 +196,7 @@ If the connection drops while the panel is open, the panel stays, says when it d
 
 Everything the cluster does, as it happens: an inspector on one node sees the events of every node.
 
-<img src="/control-center/live-feed.png" alt="Control Center live feed — a real-time stream of lifecycle, message, and collection events with Lifecycle, Requests, Events, and Collections filters" class="sl-shot" />
+<img src="/control-center/live-feed.png" alt="Control Center live feed, paused: requests, responses, events and collection changes from both nodes, with who sent each one, its size, latency and wire" class="sl-shot" />
 
 | Group | Events |
 | --- | --- |
@@ -217,7 +217,7 @@ Everything the cluster does, as it happens: an inspector on one node sees the ev
 - A row change appears once, from the node that wrote it. With a backend where every node follows a shared database, such as [PGlite](/collections/backends), it appears once per node.
 - A `crdt.write` or `crdt.open` row shows the document as it was after the edit, because the delta itself is binary. A `crdt.change` row shows only who made the change (`origin`) and its size.
 
-<img src="/control-center/live-feed-payload.png" alt="Control Center live feed with a broadcast row expanded to show its JSON payload" class="sl-shot" />
+<img src="/control-center/live-feed-payload.png" alt="Control Center live feed filtered to sendMessage, with one request expanded to show links to its connection, contract entry and node, and its input as JSON" class="sl-shot" />
 
 ### Plugins
 
@@ -232,7 +232,7 @@ The plugins the server runs, and the collections and contract entries each one a
 
 **Appearance** sets the theme: Dark (the default), Light, or System, which follows your operating system. The choice is saved to your browser.
 
-<img src="/control-center/settings.png" alt="Control Center settings — the inspector connection panel with a WebSocket URL field, reconnect button, and live status indicator" class="sl-shot" />
+<img src="/control-center/settings.png" alt="Control Center settings: the inspector connection with its URL, optional username and password, a Reconnect button and the status, and below it the Dark, Light and System themes" class="sl-shot" />
 
 ### Resources
 

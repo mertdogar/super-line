@@ -5,3 +5,8 @@
 **/.vitepress/dist
 **/*.log
 .DS_Store
+.claude
+.reference
+arduino/.pio
+unity/*
+!unity/test-server

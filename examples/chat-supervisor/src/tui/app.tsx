@@ -19,6 +19,7 @@ import { useAuth } from '@super-line/plugin-auth/react'
 import { useCollection, useMaybeClient } from '@super-line/react'
 import {
   ChatProvider,
+  WhenChatReady,
   useChannels,
   useChat,
   useMembers,
@@ -81,7 +82,9 @@ function Authed({
   const client = useMaybeClient() as Client
   return (
     <ChatProvider>
-      <Cockpit client={client} me={me} name={name} onSwitchAccount={onSwitchAccount} quit={quit} />
+      <WhenChatReady>
+        <Cockpit client={client} me={me} name={name} onSwitchAccount={onSwitchAccount} quit={quit} />
+      </WhenChatReady>
     </ChatProvider>
   )
 }

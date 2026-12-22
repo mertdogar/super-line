@@ -1,3 +1,4 @@
+import type { ReactNode } from 'react'
 import { ChatProvider, useChat as useMaybeChat } from '@super-line/plugin-chat/react'
 import type { ChatClient } from '@super-line/plugin-chat/client'
 import { useAuth } from '@super-line/plugin-auth/react'
@@ -22,6 +23,11 @@ export function useChat(): ChatClient<typeof app> {
   return chat
 }
 
+/** The plugin builds its chat client in an effect, so the first authed render has none yet. */
+function WhenChatReady({ children }: { children: ReactNode }): ReactNode {
+  return useMaybeChat() ? children : null
+}
+
 export function App(): React.JSX.Element {
   const { state, signOut } = useAuth()
 
@@ -41,7 +47,9 @@ function Authed({ me, name, onSignOut }: { me: string; name: string; onSignOut: 
   // the useMemo(chatClient) + close-effect dance this file used to carry is the library's job now.
   return (
     <ChatProvider>
-      <Chat me={me} myName={name} onSignOut={onSignOut} />
+      <WhenChatReady>
+        <Chat me={me} myName={name} onSignOut={onSignOut} />
+      </WhenChatReady>
     </ChatProvider>
   )
 }

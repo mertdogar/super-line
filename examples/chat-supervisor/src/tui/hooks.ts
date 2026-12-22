@@ -2,6 +2,7 @@
 // The generic super-line hooks (useCollection, useDoc) come straight from '@super-line/react' — the auth
 // provider feeds the one shared context both bindings read.
 
+import type { ReactNode } from 'react'
 import { useChat as useMaybeChat } from '@super-line/plugin-chat/react'
 import { chatClient, type ChatClient } from '@super-line/plugin-chat/client'
 import type { app } from '../contract'
@@ -22,4 +23,9 @@ export function useChat(): ChatClient<typeof app> {
   const chat = useMaybeChat()
   if (!chat) throw new Error('useChat outside the authed <ChatProvider> subtree')
   return chat
+}
+
+/** The plugin builds its chat client in an effect, so the first authed render has none yet. */
+export function WhenChatReady({ children }: { children: ReactNode }): ReactNode {
+  return useMaybeChat() ? children : null
 }

@@ -7,7 +7,6 @@
 import { existsSync, mkdtempSync, readFileSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
-import { fileURLToPath } from 'node:url'
 import { randomUUID } from 'node:crypto'
 import type { CanvasDoc, FeedMessage } from '../contract'
 
@@ -116,21 +115,23 @@ console.log(`OK — server seeded a canvas (docId ${canvasDocId}).`)
 
 const p = await createTestRenderer({ width: 52, height: 30 })
 createRoot(p.renderer).render(
-  <ChatProvider chat={chat}>
-    <box flexDirection="row" width={50} height={28}>
-      <ResourcePane
-        channelId={ch.id}
-        tab="canvas"
-        focused={false}
-        width={48}
-        height={28}
-        me={me!}
-        names={new Map([[me!, 'Smoke']])}
-        onSetTab={() => {}}
-        onReturnToPrompt={() => {}}
-      />
-    </box>
-  </ChatProvider>,
+  <SuperLineAuthProvider client={auth}>
+    <ChatProvider chat={chat}>
+      <box flexDirection="row" width={50} height={28}>
+        <ResourcePane
+          channelId={ch.id}
+          tab="canvas"
+          focused={false}
+          width={48}
+          height={28}
+          me={me!}
+          names={new Map([[me!, 'Smoke']])}
+          onSetTab={() => {}}
+          onReturnToPrompt={() => {}}
+        />
+      </box>
+    </ChatProvider>
+  </SuperLineAuthProvider>,
 )
 const waitForPane = async (needle: string, what: string): Promise<void> => {
   for (let i = 0; i < 60; i++) {
@@ -193,7 +194,7 @@ for (let i = 0; i < 14; i++) {
 const cockpit = c.captureCharFrame()
 c.renderer.destroy()
 if (!cockpit.includes('1 Canvas')) fail('the resource pane did not render in the full cockpit frame', cockpit)
-const framePath = fileURLToPath(new URL('../../../../.scratch/chat-supervisor-tui/assets/tui-pane-frame.txt', import.meta.url))
+const framePath = join(cacheDir, 'tui-pane-frame.txt')
 writeFileSync(framePath, cockpit)
 console.log(`\n=== full cockpit-with-pane frame (120x34) → ${framePath} ===\n${cockpit}`)
 

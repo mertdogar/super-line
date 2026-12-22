@@ -40,9 +40,16 @@ export function ChatProvider({ me, children }: { me: string; children: ReactNode
 
   return (
     <PluginChatProvider>
-      <ExtraCtx.Provider value={extra}>{children}</ExtraCtx.Provider>
+      <WhenChatReady>
+        <ExtraCtx.Provider value={extra}>{children}</ExtraCtx.Provider>
+      </WhenChatReady>
     </PluginChatProvider>
   )
+}
+
+/** The plugin builds its chat client in an effect, so the first authed render has none yet. */
+function WhenChatReady({ children }: { children: ReactNode }): ReactNode {
+  return useMaybeChat() ? children : null
 }
 
 function useExtra(): ChatExtra {

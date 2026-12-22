@@ -3,6 +3,16 @@
 Generated from conventional commits by [git-cliff](https://git-cliff.org) —
 run `pnpm changelog` rather than editing by hand.
 
+## [control-center-v0.16.0] — 2026-12-22
+
+### Features
+
+- **control-center:** Drag the edge of a details panel to resize it, with one saved width for every page ([e2ef56b])
+
+### Bug Fixes
+
+- **control-center:** Open a job beside the table instead of over it ([1b3b809])
+
 ## [control-center-v0.15.0] — 2026-12-22
 
 ### Features

@@ -3,7 +3,7 @@ import { afterEach, aroundEach, describe, expect, it } from 'vitest'
 import * as z from 'zod'
 import { cloudflareCollections } from '@super-line/collections-cloudflare'
 import { createSuperLineClient } from '@super-line/client'
-import { SuperLineError, and, defineContract, eq, gte, ilike, isIn, like, neq, not, or } from '@super-line/core'
+import { SuperLineError, and, defineContract, eq, gt, gte, ilike, isIn, like, neq, not, or } from '@super-line/core'
 import type { CollectionDef, CollectionStore } from '@super-line/core'
 import { userPresenceSchema, userSchema } from '@super-line/plugin-auth'
 import { chatContract } from '@super-line/plugin-chat'
@@ -195,6 +195,12 @@ describe('collections-cloudflare in a fresh Durable Object', () => {
         })
         expect(page.found).toBe(6)
         expect(page.rowsRead).toBeLessThan(channelCount + 50)
+        const sinceOlderPages = measure('messages', {
+          filter: and(eq('channelId', 'c2'), gte('createdAt', 3002), or(gt('createdAt', 3002), gte('id', 'm3002')), readable),
+          orderBy: [{ field: 'createdAt', dir: 'desc' }, { field: 'id', dir: 'desc' }],
+        })
+        expect(sinceOlderPages.found).toBe(4)
+        expect(sinceOlderPages.rowsRead).toBeLessThan(channelCount + 50)
         const members = measure('memberships', { filter: and(eq('channelId', 'c2'), or(eq('userId', 'u1'), readable)) })
         expect(members.found).toBe(10)
         expect(members.rowsRead).toBeLessThan(channelCount + 50)

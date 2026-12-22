@@ -1,7 +1,7 @@
 // @vitest-environment jsdom
 import { createElement, StrictMode, type ReactNode } from 'react'
 import { afterEach, describe, expect, it } from 'vitest'
-import { cleanup, renderHook, waitFor } from '@testing-library/react'
+import { act, cleanup, renderHook, waitFor } from '@testing-library/react'
 import { defineContract } from '@super-line/core'
 import { authContract } from '@super-line/plugin-auth'
 import { auth } from '@super-line/plugin-auth/server'
@@ -26,8 +26,16 @@ const app = defineContract({
   plugins: [authContract(), chatContract()],
 })
 
-const { ChatProvider, useMessages, useMessageParts, useMembers, useChannelResources, useMe, useChannelBusy } =
-  createChatHooks<typeof app>()
+const {
+  ChatProvider,
+  useMessages,
+  useMessageParts,
+  useMembers,
+  useChannelResources,
+  useMe,
+  useChannelBusy,
+  useChatHistory,
+} = createChatHooks<typeof app>()
 
 // The module-level surface, cast-bound to this test's contract (Register stays undeclared in the root
 // typecheck program — see the tripwire in packages/react/test/hooks.test.ts). The base context is fed
@@ -268,6 +276,98 @@ describe('plugin-chat/react — null-tolerant hooks under StrictMode', () => {
 
     await writer.finalize()
     await waitFor(() => expect(view.result.current).toBe(false))
+    ann.chat.close()
+  })
+})
+
+describe('plugin-chat/react — useChatHistory', () => {
+  const sendMany = async (client: ChatClient<typeof app>, channelId: string, from: number, to: number) => {
+    for (let n = from; n <= to; n++) await client.send(channelId, `msg ${n}`)
+  }
+  const idsOf = (messages: readonly unknown[]) => messages.map((message) => (message as { id: string }).id)
+  const newestIds = async (client: ChatClient<typeof app>, channelId: string, count: number) =>
+    idsOf((await client.history(channelId, { limit: count })).messages)
+
+  it('keeps every message between the oldest loaded one and the newest, however many arrive later', async () => {
+    const { url } = await boot()
+    const ann = await newChat(url, 'gap@x.com')
+    const ch = await ann.chat.createChannel({ name: 'gap' })
+    await sendMany(ann.chat, ch.id, 1, 120)
+
+    const view = renderHook(() => useChatHistory(ch.id, { liveLimit: 50, pageSize: 50 }), { wrapper: wrap(ann.chat) })
+    const shown = () => idsOf(view.result.current.messages)
+    await waitFor(() => expect(shown()).toHaveLength(50))
+    await act(() => view.result.current.loadOlder())
+    const firstHundred = await newestIds(ann.chat, ch.id, 100)
+    await waitFor(() => expect(shown()).toEqual(firstHundred))
+
+    await sendMany(ann.chat, ch.id, 121, 121)
+    const afterOne = await newestIds(ann.chat, ch.id, 101)
+    await waitFor(() => expect(shown()).toEqual(afterOne))
+
+    await sendMany(ann.chat, ch.id, 122, 181)
+    const afterSixtyOne = await newestIds(ann.chat, ch.id, 161)
+    await waitFor(() => expect(shown()).toEqual(afterSixtyOne))
+
+    // a message that slid out of the live window is still live
+    const slidOut = firstHundred[60]!
+    await ann.chat.editMessage(slidOut, { content: 'edited' })
+    await waitFor(() =>
+      expect(view.result.current.messages.find((message) => message.id === slidOut)?.content).toBe('edited'),
+    )
+    await ann.chat.deleteMessage(slidOut)
+    await waitFor(() => expect(shown()).toEqual(afterSixtyOne.filter((id) => id !== slidOut)))
+
+    await act(() => view.result.current.loadOlder())
+    const everything = await newestIds(ann.chat, ch.id, 1000)
+    expect(everything).toHaveLength(180)
+    await waitFor(() => expect(shown()).toEqual(everything))
+    expect(view.result.current.hasOlder).toBe(false)
+    ann.chat.close()
+  })
+
+  it('drops an older page that arrives after the channel changed', async () => {
+    const { url } = await boot()
+    const ann = await newChat(url, 'switch@x.com')
+    const first = await ann.chat.createChannel({ name: 'first' })
+    const second = await ann.chat.createChannel({ name: 'second' })
+    await sendMany(ann.chat, first.id, 1, 6)
+    await sendMany(ann.chat, second.id, 1, 6)
+
+    let releasePage!: () => void
+    const pageHeld = new Promise<void>((resolve) => (releasePage = resolve))
+    const slow: ChatClient<typeof app> = {
+      ...ann.chat,
+      history: async (channelId, opts) => {
+        const page = await ann.chat.history(channelId, opts)
+        if (channelId === first.id) await pageHeld
+        return page
+      },
+    }
+    const view = renderHook(({ id }: { id: string }) => useChatHistory(id, { liveLimit: 2, pageSize: 2 }), {
+      initialProps: { id: first.id },
+      wrapper: wrap(slow),
+    })
+    const shown = () => idsOf(view.result.current.messages)
+    const firstLive = await newestIds(ann.chat, first.id, 2)
+    await waitFor(() => expect(shown()).toEqual(firstLive))
+
+    let pending!: Promise<void>
+    act(() => {
+      pending = view.result.current.loadOlder()
+    })
+    view.rerender({ id: second.id })
+    const secondLive = await newestIds(ann.chat, second.id, 2)
+    await waitFor(() => expect(shown()).toEqual(secondLive))
+    await act(async () => {
+      releasePage()
+      await pending
+    })
+    expect(shown()).toEqual(secondLive)
+
+    await act(() => view.result.current.loadOlder())
+    const secondFour = await newestIds(ann.chat, second.id, 4)
+    await waitFor(() => expect(shown()).toEqual(secondFour))
     ann.chat.close()
   })
 })

@@ -1,4 +1,4 @@
-import { and, eq, lt, or } from '@super-line/core'
+import { and, eq, gt, gte, lt, or } from '@super-line/core'
 import { docKeyOf } from './index.js'
 import { partsOfMessage } from './message-parts.js'
 import type { CollectionName, CollectionQuery, Contract, RoleOf, RowOf } from '@super-line/core'
@@ -138,8 +138,11 @@ export interface ChatClient<C extends Contract> {
   channels(): ChatLiveStore<ChannelRowOf<C>>
   /** Live member list of one channel. */
   members(channelId: string): ChatLiveStore<ChatMember<C>>
-  /** Live chronological newest-N message envelopes. Detailed parts are a separate, complete store. */
-  messages(channelId: string, opts?: { limit?: number }): ChatLiveStore<MessageRowOf<C>>
+  /**
+   * Live chronological newest-N message envelopes, or with `since` every envelope from that position
+   * on (inclusive, no default limit). Detailed parts are a separate, complete store.
+   */
+  messages(channelId: string, opts?: { limit?: number; since?: HistoryCursor }): ChatLiveStore<MessageRowOf<C>>
   /** One older page, chronological, keyset-paginated by `{createdAt,id}`. The page is a snapshot. */
   history(
     channelId: string,
@@ -408,7 +411,7 @@ export function chatClient<C extends Contract, R extends RoleOf<C>>(
     for (const channelId of watchedChannels.keys()) watchChannel(channelId)
   }) ?? (() => {})
 
-  const msgQuery = (channelId: string, limit: number, before?: HistoryCursor): CollectionQuery => ({
+  const msgQuery = (channelId: string, limit?: number, before?: HistoryCursor): CollectionQuery => ({
     filter: before
       ? and(
           eq('channelId', channelId),
@@ -420,6 +423,14 @@ export function chatClient<C extends Contract, R extends RoleOf<C>>(
       { field: 'id', dir: 'desc' },
     ],
     limit,
+  })
+  const sinceQuery = (channelId: string, since: HistoryCursor, limit?: number): CollectionQuery => ({
+    ...msgQuery(channelId, limit),
+    filter: and(
+      eq('channelId', channelId),
+      gte('createdAt', since.createdAt),
+      or(gt('createdAt', since.createdAt), gte('id', since.id)),
+    ),
   })
 
   /** Parts in tree order: roots by idx; each tool part immediately followed by its subtree. */
@@ -746,7 +757,10 @@ export function chatClient<C extends Contract, R extends RoleOf<C>>(
     members: makeMembersStore,
     messages: (channelId, o) =>
       makeStore(
-        () => dyn.collection('messages').subscribe(msgQuery(channelId, o?.limit ?? defaultLimit)),
+        () =>
+          dyn
+            .collection('messages')
+            .subscribe(o?.since ? sinceQuery(channelId, o.since, o.limit) : msgQuery(channelId, o?.limit ?? defaultLimit)),
         (rows: MessageRowOf<C>[]) => [...rows].reverse(),
       ),
     history,

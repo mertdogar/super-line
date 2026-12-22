@@ -48,7 +48,8 @@ const page = await chat.history(channelId, { before: cursor, limit: 50 })
 const parts = chat.messageParts(channelId, messageId)
 ```
 
-- `messages()` is the bounded live recent window.
+- `messages()` is the bounded live recent window. With `{ since: { createdAt, id } }` it is every message
+  from that position on instead, live and without the default limit.
 - `history()` is a one-shot keyset page of older envelopes.
 - `messageParts()` is complete for one message, tree-ordered, and live. It overlays ephemeral text
   deltas on the last durable checkpoint.
@@ -57,6 +58,10 @@ This split keeps channel feeds cheap without ever truncating a selected message'
 After reload, mounting `messageParts()` reconstructs every supervisor and subagent part from rows.
 
 React exposes `useMessages`, `useChatHistory`, and `useMessageParts` with the same responsibilities.
+
+`useChatHistory` shows the live window until the first `loadOlder()`. From then on every message newer
+than the loaded pages stays in the list and live, however many arrive, so the list grows past
+`liveLimit`. The older pages themselves are snapshots.
 
 ## Typed data parts
 

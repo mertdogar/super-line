@@ -4,6 +4,7 @@ import {
   useContext,
   useEffect,
   useMemo,
+  useRef,
   useState,
   useSyncExternalStore,
   type ReactNode,
@@ -58,7 +59,10 @@ export interface ChatBinding<C extends Contract> {
    * Null-tolerant. Derive a custom variant (e.g. bot turns only) from `useMessages` directly.
    */
   useChannelBusy: (channelId: string | null | undefined) => boolean
-  /** A live recent window plus explicit keyset pagination for older message envelopes. */
+  /**
+   * A live recent window plus explicit keyset pagination for older message envelopes. From the first
+   * `loadOlder()` on, every message newer than the loaded pages stays in the list and live, past `liveLimit`.
+   */
   useChatHistory: (channelId: string, opts?: { liveLimit?: number; pageSize?: number }) => ChatHistoryResult<MessageRowOf<C>>
   /** Live resource registry of one channel (null-tolerant). Open a row's doc with `@super-line/react`'s own `useDoc(row.collection, row.docId)`. */
   useChannelResources: (channelId: string | null | undefined) => ResourceRowOf<C>[]
@@ -186,6 +190,13 @@ export function createChatHooks<C extends Contract>(): ChatBinding<C> {
     const live = useMessages(channelId, liveLimit === undefined ? undefined : { limit: liveLimit })
     const [older, setOlder] = useState<MessageRowOf<C>[]>([])
     const [cursor, setCursor] = useState<HistoryCursor>()
+    // Where the older pages end. The newest-N window slides away from it, so everything from here on
+    // gets a subscription of its own.
+    const [pagesEnd, setPagesEnd] = useState<HistoryCursor>()
+    const sincePages = useStoreRows(
+      chat == null || !pagesEnd ? null : () => chat.messages(channelId, { since: pagesEnd }),
+      [chat, channelId, pagesEnd],
+    )
     const [hasOlder, setHasOlder] = useState(true)
     const [loading, setLoading] = useState(false)
     const [error, setError] = useState<unknown>()
@@ -200,23 +211,31 @@ export function createChatHooks<C extends Contract>(): ChatBinding<C> {
       setPrev({ chat, resetKey })
       setOlder([])
       setCursor(undefined)
+      setPagesEnd(undefined)
       setHasOlder(true)
       setLoading(false)
       setError(undefined)
     }
 
+    const committed = useRef(prev)
+    useEffect(() => {
+      committed.current = prev
+    }, [prev])
+
     const oldestLive = live[0] as (MessageRowOf<C> & { createdAt: number; id: string }) | undefined
     const loadOlder = useCallback(async (): Promise<void> => {
       if (loading || !hasOlder || !chat) return
-      const before = cursor ?? (oldestLive ? { createdAt: oldestLive.createdAt, id: oldestLive.id } : undefined)
+      const before = cursor ?? pagesEnd ?? (oldestLive ? { createdAt: oldestLive.createdAt, id: oldestLive.id } : undefined)
       if (!before) {
         setHasOlder(false)
         return
       }
+      setPagesEnd((current) => current ?? before)
       setLoading(true)
       setError(undefined)
       try {
         const page = await chat.history(channelId, { before, limit: pageSize })
+        if (committed.current !== prev) return
         setOlder((current) => {
           const byId = new Map([...page.messages, ...current].map((message) => [position(message).id, message]))
           return [...byId.values()].sort(
@@ -227,18 +246,18 @@ export function createChatHooks<C extends Contract>(): ChatBinding<C> {
         setCursor(page.nextCursor)
         setHasOlder(page.nextCursor !== undefined)
       } catch (cause) {
-        setError(cause)
+        if (committed.current === prev) setError(cause)
       } finally {
-        setLoading(false)
+        if (committed.current === prev) setLoading(false)
       }
-    }, [channelId, chat, cursor, hasOlder, loading, oldestLive?.createdAt, oldestLive?.id, pageSize])
+    }, [channelId, chat, cursor, hasOlder, loading, oldestLive?.createdAt, oldestLive?.id, pageSize, pagesEnd, prev])
 
     const messages = useMemo(() => {
-      const byId = new Map([...older, ...live].map((message) => [position(message).id, message]))
+      const byId = new Map([...older, ...live, ...sincePages].map((message) => [position(message).id, message]))
       return [...byId.values()].sort(
         (a, b) => position(a).createdAt - position(b).createdAt || position(a).id.localeCompare(position(b).id),
       )
-    }, [live, older])
+    }, [live, older, sincePages])
 
     return { messages, loadOlder, hasOlder: hasOlder && live.length > 0, loading, error }
   }

@@ -827,7 +827,7 @@ interface ChatServer {
 // /client — NO TanStack/React dependency; owns the membership-driven re-subscribe mechanic. Agents use this too.
 chatClient<C,R>(client, opts?: { userId?: string|null; messageLimit?: number; partsLimit?: number }): ChatClient<C>
 //   request methods: createChannel/updateChannel/deleteChannel/join/leave/addMember/removeMember/setMemberRole/send/editMessage/deleteMessage
-//   live stores: channels() / members(channelId) / messages(channelId,{limit?,partsLimit?,streaming?})  → each { rows(), subscribe(cb), ready, close() }
+//   live stores: channels() / members(channelId) / messages(channelId,{limit?,since?:{createdAt,id}})  → each { rows(), subscribe(cb), ready, close() }
 //   STREAMING: messages() serves ONE ASSEMBLED feed — a streamed message gains `status` ('streaming'|'complete'|'aborted'|'error')
 //   and live tree-ordered `parts` (text/reasoning/tool; subagent lanes nest via `parent`); plain messages untouched. Producer:
 //   stream(channelId)→ChatStreamHandle{ push(...events) (sync, micro-batched), flush(), finalize(), abort() } — settle in a `finally`.
@@ -848,7 +848,7 @@ chatClient<C,R>(client, opts?: { userId?: string|null; messageLimit?: number; pa
 //   useMessageParts(channelId, messageId): Part[]       — live durable parts of ONE message; mount only while it needs detailed rendering
 //   useMe(): { userId: string|null; ready: boolean }    — signed-in user (null for guests / until resolved)
 //   useChannelBusy(channelId): boolean                  — true while ANY message in the channel is still `streaming` (the turn-in-flight signal)
-//   useChatHistory(channelId, { liveLimit?, pageSize? }): { messages, loadOlder(), hasOlder, loading, error }  — live window + keyset pagination
+//   useChatHistory(channelId, { liveLimit?, pageSize? }): { messages, loadOlder(), hasOlder, loading, error }  — live window + keyset pagination; after the first loadOlder() everything newer than the loaded pages stays listed and live (grows past liveLimit), the older pages are snapshots
 //   useChannelResources(channelId): ChatResource[]      — live registry rows
 //   useResourcePresence({ kind, collection, docId }): ResourcePresence[]  — announces open/heartbeat/close, returns live rows
 //   EVERY channel/message-scoped hook is NULL-TOLERANT: a null/undefined id is the idle state → [] and NO subscription

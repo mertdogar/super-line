@@ -212,26 +212,73 @@ const isMaskable = (value: unknown): boolean => {
   return typeof value === 'object' && value !== null && Object.keys(value).length > 0
 }
 
+/** Shorter values are too likely to be part of something else. */
+const MIN_HIDDEN_LENGTH = 4
+/** Shorter values are hidden only as a whole word. */
+const MIN_PARTIAL_LENGTH = 8
+const EVERYDAY_WORDS = new Set([
+  'true', 'false', 'null', 'none', 'undefined', 'default', 'test', 'user', 'admin', 'root', 'guest', 'localhost',
+  'password', 'secret', 'token', 'bearer', 'basic',
+])
+
+function textsIn(value: unknown): string[] {
+  if (typeof value === 'object' && value !== null) return Object.values(value).flatMap(textsIn)
+  if (typeof value !== 'string' && typeof value !== 'number') return []
+  const text = String(value).trim()
+  return [text, JSON.stringify(text).slice(1, -1), text.replace(/^(bearer|basic|token)\s+/i, '')]
+}
+
+/** Free text with every repetition of these masked values hidden, except those that would garble it. */
+export function hideValues(text: string, values: readonly unknown[]): string {
+  const patterns = [...new Set(values.flatMap(textsIn))]
+    .filter((value) => value.length >= MIN_HIDDEN_LENGTH && !EVERYDAY_WORDS.has(value.toLowerCase()))
+    .sort((first, second) => second.length - first.length)
+    .map((value) => {
+      const literal = value.replace(/[\\^$.*+?()[\]{}|/]/g, '\\$&')
+      return value.length < MIN_PARTIAL_LENGTH ? `(?<![\\p{L}\\p{N}])${literal}(?![\\p{L}\\p{N}])` : literal
+    })
+  return patterns.length === 0 ? text : text.replace(new RegExp(patterns.join('|'), 'gu'), MASK)
+}
+
+const isError = (value: Row): value is Row & { message: string } =>
+  typeof value.message === 'string' && ('name' in value || 'code' in value)
+
+export interface MaskedRow {
+  row: Row
+  /** The names of the fields that were masked. */
+  masked: string[]
+  /** The values they held. */
+  hidden: unknown[]
+}
+
 /**
- * A copy of a row with every likely secret replaced by {@link MASK}, at any depth, and the names of the fields
- * that were masked. `secretFields` adds top-level fields that hold a secret under a neutral name.
+ * A copy of a row with every likely secret replaced by {@link MASK}, at any depth. An error message that repeats
+ * one is masked there too. `secretFields` adds top-level fields that hold a secret under a neutral name.
  */
-export function maskSecrets(row: Row, secretFields: ReadonlySet<string> = new Set()): { row: Row; masked: string[] } {
+export function maskSecrets(row: Row, secretFields: ReadonlySet<string> = new Set()): MaskedRow {
   const masked = new Set<string>()
-  const maskObject = (source: Row, extra?: ReadonlySet<string>): Row =>
-    Object.fromEntries(
+  const hidden: unknown[] = []
+  const errors: { message: string }[] = []
+  const maskObject = (source: Row, extra?: ReadonlySet<string>): Row => {
+    const copy: Row = Object.fromEntries(
       Object.entries(source).map(([name, value]) => {
         const secret = extra?.has(name) || (isSecretName(name) && !isTokenAmount(name, typeof value))
         if (!secret || !isMaskable(value)) return [name, maskValue(value)]
         masked.add(name)
+        hidden.push(value)
         return [name, MASK]
       }),
     )
+    if (isError(copy)) errors.push(copy)
+    return copy
+  }
   const maskValue = (value: unknown): unknown => {
     if (Array.isArray(value)) return value.map(maskValue)
     return typeof value === 'object' && value !== null ? maskObject(value as Row) : value
   }
-  return { row: maskObject(row, secretFields), masked: [...masked] }
+  const maskedRow = maskObject(row, secretFields)
+  if (hidden.length > 0) for (const error of errors) error.message = hideValues(error.message, hidden)
+  return { row: maskedRow, masked: [...masked], hidden }
 }
 
 /** A row's primary key, or undefined when the server redacts it. */

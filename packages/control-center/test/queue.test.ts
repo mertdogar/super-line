@@ -9,11 +9,13 @@ import {
   jobDurationMs,
   jobFiltersActive,
   jobState,
+  maskJob,
   matchesJobFilters,
   shortJobId,
   slotUsage,
   summarizeJobs,
 } from '../src/lib/queue.js'
+import { MASK } from '../src/lib/collection-fields.js'
 import { mergeParams } from '../src/lib/navigation.js'
 
 const MINUTE = 60_000
@@ -112,6 +114,43 @@ describe('matchesJobFilters', () => {
     expect(jobFiltersActive(emptyJobFilters())).toBe(false)
     expect(jobFiltersActive({ ...emptyJobFilters(), queues: new Set(['report']) })).toBe(true)
     expect(jobFiltersActive({ ...emptyJobFilters(), windowMs: MINUTE })).toBe(true)
+  })
+})
+
+describe('secrets in a job', () => {
+  const secretive = job({
+    status: 'failed',
+    input: { label: 'weekly', apiKey: 'key-4f9a2c71' },
+    result: [{ accessToken: 'tok-77aa88bb' }],
+    lastError: { ...lastError, message: 'key-4f9a2c71 was refused' },
+    cancelReason: 'tok-77aa88bb leaked',
+  })
+
+  it('are masked in its input, result, error message and cancel reason', () => {
+    expect(maskJob(secretive)).toEqual({
+      input: { label: 'weekly', apiKey: MASK },
+      result: [{ accessToken: MASK }],
+      lastError: { ...lastError, message: `${MASK} was refused` },
+      cancelReason: `${MASK} leaked`,
+      masked: ['apiKey', 'accessToken'],
+      isRepeatedInText: true,
+    })
+  })
+
+  it('leave a job without any as it is', () => {
+    const plain = job({ status: 'failed', input: ['weekly', 3], lastError })
+    expect(maskJob(plain)).toEqual({ input: ['weekly', 3], lastError, masked: [], isRepeatedInText: false })
+  })
+
+  it('are read once per job, however often it renders', () => {
+    expect(maskJob(secretive)).toBe(maskJob(secretive))
+  })
+
+  it('are neither previewed nor found by the text filter', () => {
+    expect(inputPreview(secretive)).toBe(`{"label":"weekly","apiKey":"${MASK}"}`)
+    const matches = (text: string): boolean => matchesJobFilters(secretive, { ...emptyJobFilters(), text }, NOW)
+    expect(['key-4f9a2c71', '4F9A', 'tok-77aa'].map(matches)).toEqual([false, false, false])
+    expect(['apikey', 'weekly', 'was refused'].map(matches)).toEqual([true, true, true])
   })
 })
 

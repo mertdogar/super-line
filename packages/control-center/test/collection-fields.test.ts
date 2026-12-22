@@ -5,6 +5,7 @@ import {
   collectionFields,
   defaultColumns,
   groupCollections,
+  hideValues,
   isMaskedField,
   isSecretName,
   isSortable,
@@ -171,6 +172,23 @@ describe('secrets', () => {
     expect(masked).toEqual(['passwordHash', 'authorization', 'credentials'])
   })
 
+  it('masks at any depth below a value that is not an object, and leaves a bare value alone', () => {
+    const { row, masked } = maskSecrets({ input: [{ token: 'abc' }, 'plain'], result: 'plain', nothing: undefined })
+    expect(row).toEqual({ input: [{ token: MASK }, 'plain'], result: 'plain', nothing: undefined })
+    expect(masked).toEqual(['token'])
+  })
+
+  it('hides a masked value that an error message repeats, and no other text', () => {
+    const { row } = maskSecrets({
+      input: { apiKey: 'key-4f9a2c71', note: 'key-4f9a2c71 is old' },
+      lastError: { name: 'Error', message: 'Rejected key-4f9a2c71 for the report', attempt: 1 },
+    })
+    expect(row).toEqual({
+      input: { apiKey: MASK, note: 'key-4f9a2c71 is old' },
+      lastError: { name: 'Error', message: `Rejected ${MASK} for the report`, attempt: 1 },
+    })
+  })
+
   it('cannot be found by searching the masked row', () => {
     const { row } = maskSecrets({ id: 'a', passwordHash: 'scrypt$1' })
     expect(rowContains(row, 'SCRYPT')).toBe(false)
@@ -189,6 +207,35 @@ describe('secrets', () => {
     const fields = collectionFields(info({ schema: object({ id: { type: 'string' }, maxTokens: { type: 'integer' } }) }))
     expect(isMaskedField(fields, 'maxTokens')).toBe(false)
     expect(isMaskedField(fields, 'input.token')).toBe(true)
+  })
+})
+
+describe('hideValues', () => {
+  it('hides every repetition, the longest value first', () => {
+    expect(hideValues('abcd-efgh-1 then abcd-efgh', ['abcd-efgh', 'abcd-efgh-1'])).toBe(`${MASK} then ${MASK}`)
+    expect(hideValues('xabcd-efghx', ['abcd-efgh'])).toBe(`x${MASK}x`)
+  })
+
+  it('finds the values inside a masked object, numbers included', () => {
+    expect(hideValues('user u-83921 with 482913', [{ login: 'u-83921', codes: [482913] }])).toBe(`user ${MASK} with ${MASK}`)
+  })
+
+  it('finds a value as JSON writes it, and a bearer token without its scheme', () => {
+    expect(hideValues('bad input {"key":"line one\\nline two"}', ['line one\nline two'])).toBe(`bad input {"key":"${MASK}"}`)
+    expect(hideValues('expired: 9f8e7d6c5b', ['Bearer 9f8e7d6c5b'])).toBe(`expired: ${MASK}`)
+  })
+
+  it('hides a short value only as a whole word', () => {
+    expect(hideValues('pin 4821 at 14:48:21, request 948213', ['4821'])).toBe(`pin ${MASK} at 14:48:21, request 948213`)
+  })
+
+  it('leaves values that would garble the text: very short ones and everyday words', () => {
+    const text = 'a password is required for user 42 at localhost'
+    expect(hideValues(text, ['a', '42', 'password', 'user', 'localhost', ''])).toBe(text)
+  })
+
+  it('takes a value literally', () => {
+    expect(hideValues('axb a.b*c(d', ['a.b*c(d', '$&$&$&$&'])).toBe(`axb ${MASK}`)
   })
 })
 

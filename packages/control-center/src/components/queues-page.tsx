@@ -18,6 +18,7 @@ import {
   jobState,
   JOB_STATE_LABELS,
   JOB_TIME_WINDOWS,
+  maskJob,
   matchesJobFilters,
   QUEUE_JOBS_COLLECTION,
   QUEUE_SLOTS_COLLECTION,
@@ -69,6 +70,7 @@ const JobRow = React.memo(function JobRow({
   onSelect: (id: string) => void
 }): React.JSX.Element {
   const duration = jobDurationMs(job, now ?? today)
+  const errorMessage = maskJob(job).lastError?.message
   return (
     <tr
       {...rowClick(() => onSelect(job.id))}
@@ -96,9 +98,9 @@ const JobRow = React.memo(function JobRow({
       <td className="truncate px-3 py-1.5 font-mono text-foreground">{inputPreview(job) || '—'}</td>
       <td
         className={cn('truncate px-3 py-1.5', job.status === 'failed' && 'text-destructive')}
-        title={job.lastError?.message}
+        title={errorMessage}
       >
-        {job.lastError?.message ?? '—'}
+        {errorMessage ?? '—'}
       </td>
       <td className="whitespace-nowrap px-3 py-1.5 tabular-nums">
         {job.attempt} of {job.maxAttempts}

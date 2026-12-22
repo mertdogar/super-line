@@ -121,11 +121,11 @@ A link never holds the inspector password. It does hold the text you typed into 
 
 ### Masked secrets
 
-Collections and Live feed mask a value when its field name looks like a secret, such as `password`, `apiKey` or `accessToken`. Open the row and press **Reveal** to see it. This protects you when you share your screen, and has three limits:
+The Control Center masks a value when its field name looks like a secret, such as `password`, `apiKey` or `accessToken`: in Collections, in Live feed, in the input and result of a job, and in a connection's details. Open the row, event, job or connection and press **Reveal** to see it. **Reveal** applies only to the one you opened. This protects you when you share your screen, and has three limits:
 
 - **It goes by name.** A secret in a field called `value` or `note` is shown.
 - **It happens in the browser.** The value has already left the server. To keep it there, name the field in `inspector({ redact: ['token'] })`: the server then sends `[Redacted]` in payloads, rows, `ctx` and `conn.data`.
-- **It covers only those two views.** A job's input, result and error in Queues, and `ctx` and `conn.data` in a connection's details, are shown as the server sends them. Use `redact` for those.
+- **Free text is masked only in part.** If an error message or a cancel reason repeats a value that is masked beside it, that value is masked there too, unless it is very short or a common word. Any other secret in the text is shown, and `redact` does not change such text.
 
 `conn.env` works the other way round: the server masks every value unless you list its key in `revealEnvKeys`.
 

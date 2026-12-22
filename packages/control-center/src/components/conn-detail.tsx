@@ -3,6 +3,7 @@ import { RotateCw } from 'lucide-react'
 import type { ConnDescriptor, ConnView, InspectorEnvelope, NodeView } from '@super-line/core'
 import type { InspectorClient } from '@/lib/inspector-client'
 import { trackConnection, type TrackedConnection } from '@/lib/connections'
+import { maskSecrets } from '@/lib/collection-fields'
 import { formatDuration } from '@/lib/events'
 import { formatFullTimestamp, formatTimestamp } from '@/lib/queue'
 import { transportLabel } from '@/lib/transport'
@@ -10,8 +11,10 @@ import { DIRECTORY_COLLECTION, shortId, type Directory, type Identity } from '@/
 import { routeTo } from '@/lib/navigation'
 import { useRoute } from '@/hooks/use-navigation'
 import { useNow } from '@/hooks/use-now'
+import { useReveal } from '@/hooks/use-reveal'
 import { Json } from '@/components/json-view'
 import { RouteLink } from '@/components/route-link'
+import { SecretNotice } from '@/components/secret-notice'
 import { Badge } from '@/components/ui/badge'
 import { Button } from '@/components/ui/button'
 import { DetailPanel } from '@/components/detail-panel'
@@ -141,9 +144,21 @@ export function ConnDetail({
   const dropped = latest?.dropped
   const { read, error, refresh } = useConnView(client, connId, dropped !== undefined)
 
-  if (!connId || !latest) return null
-  const descriptor = latest.descriptor ?? read?.view.descriptor
+  const { revealed, toggleRevealed } = useReveal(connId)
+  const descriptor = latest?.descriptor ?? read?.view.descriptor
   const identity = descriptor?.userId ? directory.get(descriptor.userId) : undefined
+  const raw = React.useMemo(
+    () => ({ descriptor, metadata: identity?.metadata, ctx: read?.view.ctx, data: read?.view.data }),
+    [descriptor, identity, read],
+  )
+  const masked = React.useMemo(() => {
+    const { descriptor: rawDescriptor, ...content } = raw
+    return { descriptor: maskSecrets({ descriptor: rawDescriptor }), content: maskSecrets(content) }
+  }, [raw])
+  const maskedNames = [...new Set([...masked.descriptor.masked, ...masked.content.masked])]
+  const shown = revealed ? raw : ({ ...masked.descriptor.row, ...masked.content.row } as typeof raw)
+
+  if (!connId || !latest) return null
 
   return (
     <DetailPanel label={`Connection ${shortId(connId)}`} onClose={onClose} placement="sibling">
@@ -184,10 +199,25 @@ export function ConnDetail({
         )}
       </p>
 
-      {identity ? <UserSection identity={identity} now={now} /> : null}
+      {maskedNames.length > 0 ? (
+        <div className="mt-3">
+          <SecretNotice
+            names={maskedNames}
+            note={
+              masked.descriptor.masked.length > 0
+                ? 'It does not cover the descriptor: leave secrets out of what describeConn returns.'
+                : undefined
+            }
+            revealed={revealed}
+            onToggle={toggleRevealed}
+          />
+        </div>
+      ) : null}
+
+      {identity ? <UserSection identity={{ ...identity, metadata: shown.metadata }} now={now} /> : null}
       {descriptor ? (
         <Section title="descriptor">
-          <Json data={descriptor} className="max-h-72" />
+          <Json data={shown.descriptor} className="max-h-72" />
         </Section>
       ) : null}
 
@@ -205,10 +235,10 @@ export function ConnDetail({
             )}
           </div>
           <Section title="ctx">
-            <Json data={read.view.ctx} className="max-h-72" />
+            <Json data={shown.ctx} className="max-h-72" />
           </Section>
           <Section title="conn.data">
-            <Json data={read.view.data} className="max-h-72" />
+            <Json data={shown.data} className="max-h-72" />
           </Section>
           {read.view.env !== undefined && read.view.env !== null ? (
             <Section title="conn.env · values hidden unless in revealEnvKeys">

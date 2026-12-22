@@ -1,12 +1,14 @@
 import * as React from 'react'
 import type { QueueJob } from '@super-line/plugin-queue'
 import { formatDuration, formatSpan } from '@/lib/events'
-import { formatFullTimestamp, formatTimestamp, jobDurationMs, jobState, shortJobId } from '@/lib/queue'
+import { formatFullTimestamp, formatTimestamp, jobDurationMs, jobState, maskJob, shortJobId } from '@/lib/queue'
 import { DetailPanel } from '@/components/detail-panel'
 import { JobStateLabel } from '@/components/job-state'
 import { Json } from '@/components/json-view'
 import { RouteLink } from '@/components/route-link'
+import { SecretNotice } from '@/components/secret-notice'
 import { Button } from '@/components/ui/button'
+import { useReveal } from '@/hooks/use-reveal'
 import { routeTo } from '@/lib/navigation'
 import { cn } from '@/lib/utils'
 
@@ -72,6 +74,9 @@ export function JobDetail({
   onClose: () => void
 }): React.JSX.Element {
   const duration = jobDurationMs(job, now)
+  const { revealed, toggleRevealed } = useReveal(job.id)
+  const maskedJob = maskJob(job)
+  const { input, result, lastError, cancelReason } = revealed ? job : maskedJob
   return (
     <JobPanel id={job.id} onClose={onClose}>
       <JobStateLabel state={jobState(job)} />
@@ -126,12 +131,26 @@ export function JobDetail({
         {job.cancelRequestedAt ? (
           <Fact name="cancel requested">
             <Timestamp at={job.cancelRequestedAt} now={now} />
-            {job.cancelReason ? ` · ${job.cancelReason}` : null}
+            {cancelReason ? ` · ${cancelReason}` : null}
           </Fact>
         ) : null}
       </dl>
 
-      {job.lastError ? (
+      {maskedJob.masked.length > 0 ? (
+        <div className="mt-4">
+          <SecretNotice
+            names={maskedJob.masked}
+            note={
+              maskedJob.isRepeatedInText
+                ? 'It does not change the error message or cancel reason, which repeats a masked value.'
+                : undefined
+            }
+            revealed={revealed}
+            onToggle={toggleRevealed}
+          />
+        </div>
+      ) : null}
+      {lastError ? (
         <Section title={job.status === 'failed' ? 'error' : 'last error'}>
           <div
             className={cn(
@@ -140,25 +159,25 @@ export function JobDetail({
             )}
           >
             <p className="break-words font-mono">
-              {job.lastError.name}: {job.lastError.message}
+              {lastError.name}: {lastError.message}
             </p>
             <p className="mt-1 text-muted-foreground">
-              attempt {job.lastError.attempt}
-              {job.lastError.code ? ` · ${job.lastError.code}` : ''} · <Timestamp at={job.lastError.at} now={now} />
+              attempt {lastError.attempt}
+              {lastError.code ? ` · ${lastError.code}` : ''} · <Timestamp at={lastError.at} now={now} />
             </p>
           </div>
         </Section>
       ) : null}
       <Section title="input">
-        {job.input === undefined ? (
+        {input === undefined ? (
           <p className="text-xs text-muted-foreground">No input.</p>
         ) : (
-          <Json data={job.input} className="max-h-96" />
+          <Json data={input} className="max-h-96" />
         )}
       </Section>
-      {job.result !== undefined ? (
+      {result !== undefined ? (
         <Section title="result">
-          <Json data={job.result} className="max-h-96" />
+          <Json data={result} className="max-h-96" />
         </Section>
       ) : null}
     </JobPanel>

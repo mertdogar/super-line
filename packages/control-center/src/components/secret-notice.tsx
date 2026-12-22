@@ -5,10 +5,13 @@ import { Button } from '@/components/ui/button'
 /** Which fields `maskSecrets` hid from the value below, with the button that shows them. */
 export function SecretNotice({
   names,
+  note,
   revealed,
   onToggle,
 }: {
   names: readonly string[]
+  /** What `redact` does not reach here. */
+  note?: string
   revealed: boolean
   onToggle: () => void
 }): React.JSX.Element {
@@ -26,6 +29,7 @@ export function SecretNotice({
       <p className="mt-2 text-muted-foreground">
         Only this page hides it: the value already reached the browser. To keep it on the server, set{' '}
         <code>{`inspector({ redact: [${names.map((name) => `'${name}'`).join(', ')}] })`}</code>.
+        {note ? ` ${note}` : null}
       </p>
     </div>
   )

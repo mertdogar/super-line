@@ -1,5 +1,6 @@
 import type { InspectedContract } from '@super-line/core'
 import type { QueueJob, QueueSlot } from '@super-line/plugin-queue'
+import { hideValues, maskSecrets } from './collection-fields'
 import { formatList, parseList, type RouteParams, type RouteParamsPatch } from './navigation'
 
 export const QUEUE_PLUGIN = 'queue'
@@ -108,9 +109,38 @@ export function matchesJobFilters(job: QueueJob, filters: JobFilters, now: numbe
   if (filters.states.size > 0 && !filters.states.has(jobState(job))) return false
   if (filters.windowMs !== null && job.createdAt < now - filters.windowMs) return false
   if (!filters.text) return true
-  return `${job.id} ${job.queue} ${inputText(job)} ${job.lastError?.message ?? ''}`
+  return `${job.id} ${job.queue} ${inputText(job)} ${maskJob(job).lastError?.message ?? ''}`
     .toLowerCase()
     .includes(filters.text.toLowerCase())
+}
+
+/** What a job was given and what came of it: the parts that can hold a secret. */
+type JobContent = Pick<QueueJob, 'input' | 'result' | 'lastError' | 'cancelReason'>
+
+export interface MaskedJob extends JobContent {
+  /** The names of the fields that were masked. */
+  masked: string[]
+  /** The error message or the cancel reason repeats a masked value. */
+  isRepeatedInText: boolean
+}
+
+const maskedJobs = new WeakMap<QueueJob, MaskedJob>()
+
+/** Cached, because the list masks every job and a changed job arrives as a new object. */
+export function maskJob(job: QueueJob): MaskedJob {
+  const known = maskedJobs.get(job)
+  if (known) return known
+  const { input, result, lastError, cancelReason } = job
+  const { row, masked, hidden } = maskSecrets({ input, result, lastError })
+  const content = { ...row, cancelReason: cancelReason && hideValues(cancelReason, hidden) } as JobContent
+  const maskedJob = {
+    ...content,
+    masked,
+    isRepeatedInText:
+      content.lastError?.message !== lastError?.message || content.cancelReason !== cancelReason,
+  }
+  maskedJobs.set(job, maskedJob)
+  return maskedJob
 }
 
 const inputTexts = new WeakMap<QueueJob, string>()
@@ -118,7 +148,7 @@ const inputTexts = new WeakMap<QueueJob, string>()
 function inputText(job: QueueJob): string {
   let text = inputTexts.get(job)
   if (text === undefined) {
-    text = JSON.stringify(job.input) ?? ''
+    text = JSON.stringify(maskJob(job).input) ?? ''
     inputTexts.set(job, text)
   }
   return text
@@ -126,7 +156,7 @@ function inputText(job: QueueJob): string {
 
 const PREVIEW_LENGTH = 200
 
-/** The job input on one line, cut to what a table cell can show. */
+/** The masked job input on one line, cut to what a table cell can show. */
 export function inputPreview(job: QueueJob): string {
   return inputText(job).slice(0, PREVIEW_LENGTH)
 }

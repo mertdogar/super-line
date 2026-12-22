@@ -3,8 +3,9 @@ import { afterEach, aroundEach, describe, expect, it } from 'vitest'
 import * as z from 'zod'
 import { cloudflareCollections } from '@super-line/collections-cloudflare'
 import { createSuperLineClient } from '@super-line/client'
-import { SuperLineError, and, eq, gte, ilike, isIn, like, neq } from '@super-line/core'
+import { SuperLineError, and, eq, gte, ilike, isIn, like, neq, not, or } from '@super-line/core'
 import type { CollectionDef, CollectionStore } from '@super-line/core'
+import { chatContract } from '@super-line/plugin-chat'
 import { QUERY_COLLECTIONS, runRowConformance } from '../packages/core/test/collection-store-conformance.js'
 import { waitFor } from '../packages/core/test/wait.js'
 import { appContract, stubTransport } from './app.js'
@@ -143,6 +144,58 @@ describe('collections-cloudflare in a fresh Durable Object', () => {
       expect(page.map((r) => r.id)).toEqual(['m148', 'm146', 'm144'])
       const ids = Array.from({ length: 250 }, (_, i) => `m${i}`)
       expect(Object.keys(store.rowMeta!('messages', ids))).toHaveLength(150)
+    })
+
+    it('matches every kind of string in a list too long to bind one by one', () => {
+      const store = make()
+      const odd = ['a"b', "it's", 'ü😀', 'a\\b', '\n', '', '1', 'null', 'x\u0000y']
+      const others = Array.from({ length: 150 }, (_, i) => `other${i}`)
+      store.apply([...odd, 'unlisted'].map((channelId, i) => ({ op: 'insert' as const, n: 'messages', id: `m${i}`, row: msg(`m${i}`, channelId, i) })), 'o')
+      for (const [i, channelId] of odd.entries())
+        expect(rows(store, 'messages', { filter: isIn('channelId', [channelId, ...others]) }).map((r) => r.id)).toEqual([`m${i}`])
+      expect(rows(store, 'messages', { filter: not(isIn('channelId', [...odd, ...others])) }).map((r) => r.id)).toEqual(['m9'])
+    })
+
+    it('opens a chat channel without reading the other channels, however many the user is in', () => {
+      const chatCollections = chatContract().fragment.collections
+      let rowsRead = 0
+      const exec = (query: string, ...params: unknown[]) => {
+        const cursor = storage.sql.exec(query, ...params)
+        const found = cursor.toArray()
+        rowsRead += cursor.rowsRead
+        return found
+      }
+      const store = cloudflareCollections(
+        { sql: { exec }, transactionSync: (run: () => unknown) => storage.transactionSync(run) } as unknown as DurableObjectStorage,
+        chatCollections,
+      )
+      store.read('messages', '')
+      const seed = (table: string, columns: string, values: string, count: number) =>
+        storage.sql.exec(
+          `WITH RECURSIVE s(i) AS (SELECT 0 UNION ALL SELECT i + 1 FROM s WHERE i < ${count - 1})
+           INSERT INTO ${table} (${columns}, _sl_created_at, _sl_updated_at) SELECT ${values}, i, i FROM s`,
+        )
+      seed('col_messages', 'id, channelId, authorId, content, createdAt', `'m' || i, 'c' || (i % 500), 'u1', 'hello', i`, 5000)
+      seed('col_memberships', 'id, channelId, userId, role, createdAt', `'s' || i, 'c' || (i % 500), 'u' || (i % 7), 'member', i`, 5000)
+      const measure = (n: string, query: Parameters<CollectionStore['snapshot']>[1]) => {
+        rowsRead = 0
+        return { found: (store.snapshot(n, query) as unknown[]).length, rowsRead }
+      }
+      for (const channelCount of [50, 300]) {
+        const readable = isIn('channelId', Array.from({ length: channelCount }, (_, i) => `c${i}`))
+        const page = measure('messages', {
+          filter: and(eq('channelId', 'c2'), readable),
+          orderBy: [{ field: 'createdAt', dir: 'desc' }, { field: 'id', dir: 'desc' }],
+          limit: 6,
+        })
+        expect(page.found).toBe(6)
+        expect(page.rowsRead).toBeLessThan(channelCount + 50)
+        const members = measure('memberships', { filter: and(eq('channelId', 'c2'), or(eq('userId', 'u1'), readable)) })
+        expect(members.found).toBe(10)
+        expect(members.rowsRead).toBeLessThan(channelCount + 50)
+      }
+      const mine = measure('memberships', { filter: eq('userId', 'u1') })
+      expect(mine.rowsRead).toBeLessThan(mine.found + 10)
     })
 
     it('stores a 98-column row and refuses a 99-column collection without failing the others', () => {

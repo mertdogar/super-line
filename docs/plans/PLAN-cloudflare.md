@@ -335,7 +335,9 @@ The core half shipped smaller than §1–§3 specify. Each cut removes surface w
   migrate `col_x` and its `col_meta` row in code); every other collection works. Additive drift ALTERs in as sqlite does.
 - **The 100-bound-value cap is not chunked in snapshots** — chunking `IN` cannot lower one statement's count. A
   filter needing more than 98 values (2 kept for LIMIT/OFFSET) scans the table and filters in JS (correct, the
-  evaluator is authoritative). `rowMeta` does chunk, 100 ids per query.
+  evaluator is authoritative). `rowMeta` does chunk, 100 ids per query. *Since 2026-12-22:* a filter that would not
+  fit has its string `in` lists bound as one JSON value each (`IN (SELECT value FROM json_each(?))`), so an index still
+  serves it. Number lists are never packed: SQLite read back about 5% of random doubles inexactly.
 - **`conditionalApply` is one `transactionSync`** that checks then applies. Nested `transactionSync` turned out to
   work in workerd, but nothing relies on it. A `SuperLineError` thrown inside keeps its identity and code.
 - **Verified under workerd (Miniflare)**: `NULLS FIRST/LAST`, the 100-variable limit (`too many SQL variables`

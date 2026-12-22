@@ -94,7 +94,7 @@ Synchronous, positional, and only usable inside a SQLite-backed Durable Object �
 | `storage` | `DurableObjectStorage` | **Required.** The object's `ctx.storage`. |
 | `collections` | `Record<string, CollectionDef>` | **Required.** As above. |
 
-It opens lazily, on the first operation, so building it in the object's constructor never throws. A collection that can't open — its schema changed non-additively, or it plans more than 98 typed columns — fails only its own operations with an `INTERNAL` error naming it and the fix; additive drift is altered in as with SQLite. Every row must fit the platform's 2 MB, and a snapshot filter needing more than 98 bound values scans and filters in JS. See [change a schema on a deployed object](/how-to/cloudflare-durable-objects#change-a-schema-on-a-deployed-object).
+It opens lazily, on the first operation, so building it in the object's constructor never throws. A collection that can't open — its schema changed non-additively, or it plans more than 98 typed columns — fails only its own operations with an `INTERNAL` error naming it and the fix; additive drift is altered in as with SQLite. Every row must fit the platform's 2 MB, and a snapshot filter needing more than 98 bound values scans and filters in JS, where a long `in` list of strings counts as one value. See [change a schema on a deployed object](/how-to/cloudflare-durable-objects#change-a-schema-on-a-deployed-object).
 
 ### `remoteRows(options)`
 

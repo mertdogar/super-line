@@ -30,7 +30,7 @@ Durable Object SQLite is stricter than a SQLite file:
 
 - **98 typed columns per collection** (the platform allows 100; two are row timestamps). A wider collection fails its own operations with an `INTERNAL` error naming it; the rest keep working.
 - **2 MB per row.** A larger write fails, and the client receives `INTERNAL`.
-- **100 bound values per query.** A snapshot filter needing more than 98 values scans the table and filters in JavaScript — same results, slower on a large table.
+- **100 bound values per query.** A long `in` list of strings is sent as one value, so an index still serves it. Any other snapshot filter needing more than 98 values scans the table and filters in JavaScript — same results, slower on a large table.
 
 ## Schema changes on a deployed object
 

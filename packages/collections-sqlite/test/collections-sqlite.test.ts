@@ -173,6 +173,24 @@ describe('snapshotSql — what runs entirely in SQL', () => {
     db.close()
   })
 
+  it('binds a long text list as one JSON value when the filter would not fit otherwise', () => {
+    const channels = Array.from({ length: 150 }, (_, i) => `c${i}`)
+    const filter = and(eq('name', 'n1'), isIn('channelId', channels))
+    const packed = snapshotSql(t, { filter, limit: 5 }, 100)
+    expect(packed).toMatchObject({ exact: true, params: ['n1', JSON.stringify(channels), 5, 0] })
+    expect(countSql(t, filter, 100)?.params).toEqual(['n1', JSON.stringify(channels)])
+    expect(countBySql(t, 'name', filter, 100)?.params).toEqual(['n1', JSON.stringify(channels)])
+    expect(snapshotSql(t, { filter: isIn('channelId', channels.slice(0, 98)) }, 100).params).toHaveLength(98)
+    expect(snapshotSql(t, { filter }).params).toHaveLength(151)
+  })
+
+  it('never packs numbers, which JSON text does not carry exactly into SQLite', () => {
+    const ranked = defineTable('ranked', defs.ranked as Parameters<typeof defineTable>[1])
+    const filter = isIn('rank', Array.from({ length: 150 }, (_, i) => i / 7))
+    expect(snapshotSql(ranked, { filter }, 100)).toMatchObject({ exact: false, params: [] })
+    expect(countSql(ranked, filter, 100)).toBeNull()
+  })
+
   it('counts in SQL exactly when the filter compiles exactly', () => {
     expect(countSql(t, undefined)?.sql).toBe('SELECT COUNT(*) AS n FROM "col_screens"')
     expect(countSql(t, and(eq('channelId', 'c1'), ilike('name', '%a%')))).not.toBeNull()

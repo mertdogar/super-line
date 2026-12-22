@@ -264,7 +264,7 @@ The transport and the backends share the object's SQLite. They own these tables,
 | --- | --- |
 | 98 typed columns per collection (the platform allows 100; two are row timestamps) | A wider collection fails its own operations with an `INTERNAL` error that names it. The rest of the object works. |
 | 2 MB per row | The write fails, and the client receives `INTERNAL`. |
-| 100 bound values per query | A snapshot whose filter needs more than 98 values (a long `in` list, for example) scans the table and filters in JavaScript. Results are the same; it's slower on a large table. |
+| 100 bound values per query | A long `in` list of strings is sent as one value, so an index still serves it. Any other snapshot filter that needs more than 98 values (a long `in` list of numbers, for example) scans the table and filters in JavaScript. Results are the same; it's slower on a large table. |
 
 ### Change a schema on a deployed object
 

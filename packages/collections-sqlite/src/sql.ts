@@ -116,6 +116,15 @@ const elementSql = (value: Scalar): { sql: string; params: unknown[] } =>
         : { sql: `e.type = 'text' AND e.value = ?`, params: [value] }
 
 /**
+ * The right-hand side of an `IN`. `packText` binds a list of strings as one JSON value instead of one value each.
+ * Numbers are never packed: SQLite reads some of them back from JSON text a bit off, so they would stop matching.
+ */
+const listSql = (values: readonly Scalar[], packText: boolean): { sql: string; params: unknown[] } =>
+  packText && values.every((value) => typeof value === 'string')
+    ? { sql: '(SELECT value FROM json_each(?))', params: [JSON.stringify(values)] }
+    : { sql: `(${values.map(() => '?').join(',')})`, params: values.map(norm) }
+
+/**
  * A `like` pattern as GLOB (case-sensitive, like the evaluator) and an `ilike` one as LIKE (ASCII-only case
  * folding). `%` and every literal translate exactly — `[*]`/`[?]`/`[[]` escape GLOB's own wildcards. Two things
  * only widen, leaving the evaluator to refine: `_` (one UTF-16 code unit in the evaluator, one code point in
@@ -145,7 +154,7 @@ function likeSql(pattern: string, ci: boolean): { pattern: string; exact: boolea
  * code point order, the evaluator's. Returns `null` where not even a superset narrowing is safe
  * (json `neq`, `like` on a json field, `has` on a dot path, …).
  */
-function compileExpr(t: Table, expr: Expr): Compiled | null {
+function compileExpr(t: Table, expr: Expr, packText = false): Compiled | null {
   switch (expr.op) {
     case 'and':
     case 'or': {
@@ -154,7 +163,7 @@ function compileExpr(t: Table, expr: Expr): Compiled | null {
       const params: unknown[] = []
       let exact = true
       for (const arg of expr.args) {
-        const c = compileExpr(t, arg)
+        const c = compileExpr(t, arg, packText)
         if (!c) {
           if (expr.op === 'or') return null // can't narrow an OR with an uncompilable branch
           exact = false // an AND just loses the conjunct: still a superset, JS refines
@@ -169,7 +178,7 @@ function compileExpr(t: Table, expr: Expr): Compiled | null {
     }
     case 'not': {
       // NOT of a superset is a subset — it would drop matching rows. Only an exact child negates safely.
-      const c = compileExpr(t, expr.arg)
+      const c = compileExpr(t, expr.arg, packText)
       return c?.exact ? { sql: `NOT (${c.sql})`, params: c.params, exact: true } : null
     }
     case 'eq': {
@@ -222,18 +231,16 @@ function compileExpr(t: Table, expr: Expr): Compiled | null {
         const parts: string[] = []
         const params: unknown[] = []
         if (usable.length > 0) {
-          parts.push(twoValued(ref.col, `"${ref.col.name}" IN (${usable.map(() => '?').join(',')})`))
-          params.push(...usable.map(norm))
+          const list = listSql(usable, packText)
+          parts.push(twoValued(ref.col, `"${ref.col.name}" IN ${list.sql}`))
+          params.push(...list.params)
         }
         if (expr.values.includes(null) && ref.col.nullable) parts.push(`"${ref.col.name}" IS NULL`)
         return parts.length === 0 ? FALSE : { sql: parts.join(' OR '), params, exact: true }
       }
       if (ref.at === 'opaque' || expr.values.some((v) => v === null)) return null // SQL IN (NULL) never matches — let JS decide
-      return {
-        sql: `COALESCE(json_extract("${ref.col}", ?) IN (${expr.values.map(() => '?').join(',')}), 0)`,
-        params: [ref.path, ...expr.values.map(norm)],
-        exact: false,
-      }
+      const list = listSql(expr.values, packText)
+      return { sql: `COALESCE(json_extract("${ref.col}", ?) IN ${list.sql}, 0)`, params: [ref.path, ...list.params], exact: false }
     }
     case 'like':
     case 'ilike': {
@@ -260,6 +267,14 @@ function compileExpr(t: Table, expr: Expr): Compiled | null {
   }
 }
 
+/** {@link compileExpr} within `maxParams` bound values: text lists are packed only if it wouldn't fit otherwise. */
+function compileWithin(t: Table, expr: Expr, maxParams: number): Compiled | null {
+  const compiled = compileExpr(t, expr)
+  if (!compiled || compiled.params.length <= maxParams) return compiled
+  const packed = compileExpr(t, expr, true)
+  return packed && packed.params.length <= maxParams ? packed : null
+}
+
 /**
  * Compile ORDER BY, or `null` to sort in JS. Exact for real and text columns: the evaluator sorts
  * nulls/missing last on asc and (via comparator negation) first on desc, ties booleans and mixed
@@ -278,13 +293,13 @@ function compileOrder(t: Table, orderBy: readonly OrderBy[]): string | null {
 /**
  * The snapshot SELECT. `exact`: the SQL is the whole answer (filter, ORDER BY and LIMIT/OFFSET all pushed);
  * otherwise it only narrows the scan and the caller re-applies the evaluator (`applyQuery`) in JS.
- * `maxParams` is the engine's bound-value limit: a filter that needs more scans the whole table instead.
+ * `maxParams` is the engine's bound-value limit: a filter that needs more, even with its text lists packed,
+ * scans the whole table instead.
  */
 export function snapshotSql(t: Table, query: CollectionQuery, maxParams = Infinity): { sql: string; params: unknown[]; exact: boolean } {
   let sql = `SELECT ${t.plan.columns.map((c) => `"${c.name}"`).join(', ')} FROM "${t.name}"`
   const params: unknown[] = []
-  let where = query.filter ? compileExpr(t, query.filter) : TRUE
-  if (where && where.params.length + 2 > maxParams) where = null // + LIMIT/OFFSET
+  const where = query.filter ? compileWithin(t, query.filter, maxParams - 2) : TRUE // - LIMIT/OFFSET
   if (query.filter && where) {
     sql += ` WHERE ${where.sql}`
     params.push(...where.params)
@@ -302,8 +317,8 @@ export function snapshotSql(t: Table, query: CollectionQuery, maxParams = Infini
 /** `SELECT COUNT(*) AS n` for `filter`, or `null` when SQL can't answer it exactly (count the snapshot instead). */
 export function countSql(t: Table, filter: Expr | undefined, maxParams = Infinity): { sql: string; params: unknown[] } | null {
   if (!filter) return { sql: `SELECT COUNT(*) AS n FROM "${t.name}"`, params: [] }
-  const where = compileExpr(t, filter)
-  if (!where?.exact || where.params.length > maxParams) return null
+  const where = compileWithin(t, filter, maxParams)
+  if (!where?.exact) return null
   return { sql: `SELECT COUNT(*) AS n FROM "${t.name}" WHERE ${where.sql}`, params: where.params }
 }
 
@@ -319,8 +334,8 @@ export function countBySql(
   filter: Expr | undefined,
   maxParams = Infinity,
 ): { sql: string; params: unknown[]; decode: (r: Record<string, unknown>) => ValueCount } | null {
-  const where = filter ? compileExpr(t, filter) : TRUE
-  if (field.includes('.') || !where?.exact || where.params.length + 2 > maxParams) return null
+  const where = filter ? compileWithin(t, filter, maxParams - 2) : TRUE
+  if (field.includes('.') || !where?.exact) return null
   const ref = resolveField(t, field)
   if (ref.at === 'opaque') return null
   if (ref.at === 'absent') return { sql: `SELECT 0 AS n WHERE 0`, params: [], decode: () => ({ value: null, count: 0 }) }

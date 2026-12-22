@@ -3,6 +3,12 @@
 Generated from conventional commits by [git-cliff](https://git-cliff.org) —
 run `pnpm changelog` rather than editing by hand.
 
+## [plugin-chat-v0.13.2] — 2026-12-22
+
+### Bug Fixes
+
+- **plugin-chat:** Keep every message newer than the loaded pages in useChatHistory ([60538b2])
+
 ## [plugin-chat-v0.13.1] — 2026-12-22
 
 ### Bug Fixes

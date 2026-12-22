@@ -3,6 +3,13 @@
 Generated from conventional commits by [git-cliff](https://git-cliff.org) —
 run `pnpm changelog` rather than editing by hand.
 
+## [collections-cloudflare-v0.3.4] — 2026-12-22
+
+### Bug Fixes
+
+- **collections-cloudflare:** Read one remote row by its key alone, so the Control Center can open it ([d80fb51])
+- **control-center,collections-cloudflare:** Show the server's error message, and say which filter remote rows need ([1a3ceb6])
+
 ## [collections-cloudflare-v0.3.3] — 2026-12-10
 
 ### Bug Fixes

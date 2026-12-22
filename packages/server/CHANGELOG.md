@@ -3,6 +3,12 @@
 Generated from conventional commits by [git-cliff](https://git-cliff.org) —
 run `pnpm changelog` rather than editing by hand.
 
+## [server-v0.28.1] — 2026-12-22
+
+### Bug Fixes
+
+- **server:** Cluster.topology() lists the node that answers, even with no connections ([ff34d28])
+
 ## [server-v0.28.0] — 2026-12-22
 
 ### Bug Fixes

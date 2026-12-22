@@ -3,6 +3,13 @@
 Generated from conventional commits by [git-cliff](https://git-cliff.org) —
 run `pnpm changelog` rather than editing by hand.
 
+## [control-center-v0.16.1] — 2026-12-22
+
+### Bug Fixes
+
+- **control-center,collections-cloudflare:** Show the server's error message, and say which filter remote rows need ([1a3ceb6])
+- **control-center:** Name the Cloudflare wire instead of showing it as unknown ([d9c55a5])
+
 ## [control-center-v0.16.0] — 2026-12-22
 
 ### Features

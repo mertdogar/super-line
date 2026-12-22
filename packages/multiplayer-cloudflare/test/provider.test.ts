@@ -550,7 +550,8 @@ describe('cloudflareFastPath with its client half', () => {
     expect(seats.every((s) => s.got.serverDown === 1)).toBe(true)
     await until(() => seats.every((s) => s.got.down === 1), 'clients down')
     expect(serverPeer(net).closed).toBe(true)
-    expect(net.open()).toEqual({ peers: 0, channels: 0 })
+    // a client's peer closes only after its channels have, which is after it reports the link down
+    await until(() => net.open().peers === 0 && net.open().channels === 0, 'everything closed')
     expect(net.leaked).toBe(0)
     const after = srv.accept({ world: 'w', player: 'x', connId: 'x' }, { message: () => {}, down: () => {} })
     await expect(after.signal({ t: 'open' })).rejects.toThrow(/closed/)

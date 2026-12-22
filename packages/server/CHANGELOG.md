@@ -3,6 +3,14 @@
 Generated from conventional commits by [git-cliff](https://git-cliff.org) —
 run `pnpm changelog` rather than editing by hand.
 
+## [server-v0.28.0] — 2026-12-22
+
+### Bug Fixes
+
+- **server,collections-crdt-memory:** Send a document write made in reaction to another node's edit ([b459a50])
+- **server:** Report a relayed row change only on the node that wrote it ([7695b72])
+- **plugin-inspector:** Describe schemas that contain a transform, and ones that take nothing ([46237cc])
+
 ## [server-v0.27.0] — 2026-12-21
 
 ### Features

@@ -3,6 +3,34 @@
 Generated from conventional commits by [git-cliff](https://git-cliff.org) —
 run `pnpm changelog` rather than editing by hand.
 
+## [control-center-v0.15.0] — 2026-12-22
+
+### Features
+
+- **control-center:** Mask likely secrets in Queues and connection details ([d9a1706])
+- **control-center:** A Live feed that keeps thousands of events, says what failed, and survives switching views ([4a44367])
+- **control-center:** Topology shows real traffic, Connections can be filtered, sorted and linked ([b2b1716])
+- **control-center:** Safer Settings, recent endpoints, and Queues with linkable jobs ([4f0d136])
+- **control-center:** Show void for an entry that takes or returns nothing ([1a9f4d7])
+- **control-center:** Readable Collections with real columns, masked secrets and honest counts ([5922d92])
+- **control-center:** Searchable contract with TypeScript types, linked plugins, help per view ([997c8ca])
+- **control-center:** Add a light theme, chosen in Settings ([5d05fbf])
+- **control-center:** Linkable views, data kept through a drop, and far fewer inspector requests ([51a0984])
+
+### Bug Fixes
+
+- **control-center:** Mask API keys and JWTs under any name, count traffic as it arrives, and keep rows when a reload fails ([4b90ac4])
+- **control-center:** Keep the whole graph visible beside a panel, and show a focus ring only after a key opens it ([92739b2])
+- **control-center:** Rebuild the Queues page on the shared table and report true job states ([4600a17])
+
+### Build
+
+- **control-center:** Typecheck against the package's own React types ([871254a])
+
+### Documentation
+
+- Describe the Control Center as it is now, with links, shortcuts, Queues and masked secrets ([8a3dbb2])
+
 ## [control-center-v0.14.3] — 2026-10-24
 
 ### Bug Fixes

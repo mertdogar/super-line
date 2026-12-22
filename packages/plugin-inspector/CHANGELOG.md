@@ -3,6 +3,12 @@
 Generated from conventional commits by [git-cliff](https://git-cliff.org) —
 run `pnpm changelog` rather than editing by hand.
 
+## [plugin-inspector-v0.5.2] — 2026-12-22
+
+### Bug Fixes
+
+- **plugin-inspector:** Describe schemas that contain a transform, and ones that take nothing ([46237cc])
+
 ## [plugin-inspector-v0.5.1] — 2026-10-15
 
 ### Bug Fixes

@@ -3,6 +3,16 @@
 Generated from conventional commits by [git-cliff](https://git-cliff.org) —
 run `pnpm changelog` rather than editing by hand.
 
+## [collections-crdt-memory-v0.3.1] — 2026-12-22
+
+### Features
+
+- **collections-crdt-cloudflare:** CRDT documents on Durable Object SQLite ([7515910])
+
+### Bug Fixes
+
+- **server,collections-crdt-memory:** Send a document write made in reaction to another node's edit ([b459a50])
+
 ## [collections-crdt-memory-v0.3.0] — 2026-07-29
 
 ### Features

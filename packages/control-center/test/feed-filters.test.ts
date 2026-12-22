@@ -17,7 +17,7 @@ describe('feed filters in the URL', () => {
       conn: 'c-1',
       types: new Set(['msg.request', 'msg.response']),
       nodes: new Set(['node,1']),
-      wires: new Set(['http' as const]),
+      wires: new Set(['http' as const, 'cloudflare' as const]),
       windowMs: 60_000,
       latency: [10, 500] as [number, number],
       size: [1, 2048] as [number, number],

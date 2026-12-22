@@ -1,7 +1,7 @@
 /** Transport (wire) helpers — the first-class wire dimension. */
 
-/** The 4 wire families the UI groups by (HTTP collapses its sse/longpoll sub-modes). */
-export type TransportFamily = 'websocket' | 'http' | 'libp2p' | 'loopback' | 'unknown'
+/** The wire families the UI groups by (HTTP collapses its sse/longpoll sub-modes). */
+export type TransportFamily = 'websocket' | 'http' | 'libp2p' | 'cloudflare' | 'loopback' | 'unknown'
 
 /** Map a raw wire id (incl. the HTTP sub-modes) to its family. */
 export function transportFamily(transport: string | undefined): TransportFamily {
@@ -13,6 +13,8 @@ export function transportFamily(transport: string | undefined): TransportFamily 
       return 'http'
     case 'libp2p':
       return 'libp2p'
+    case 'cloudflare':
+      return 'cloudflare'
     case 'loopback':
       return 'loopback'
     default:
@@ -31,6 +33,8 @@ export function transportLabel(transport: string | undefined): string {
       return 'HTTP · long-poll'
     case 'libp2p':
       return 'libp2p'
+    case 'cloudflare':
+      return 'Cloudflare'
     case 'loopback':
       return 'Loopback'
     case undefined:
@@ -44,6 +48,7 @@ export const FAMILY_LABELS: Record<TransportFamily, string> = {
   websocket: 'WebSocket',
   http: 'HTTP',
   libp2p: 'libp2p',
+  cloudflare: 'Cloudflare',
   loopback: 'Loopback',
   unknown: 'unknown',
 }
@@ -58,6 +63,7 @@ const TRANSPORT_COLORS: Record<TransportFamily, string> = {
   websocket: 'var(--wire-websocket)',
   http: 'var(--wire-http)',
   libp2p: 'var(--wire-libp2p)',
+  cloudflare: 'var(--wire-cloudflare)',
   loopback: 'var(--wire-other)',
   unknown: 'var(--wire-other)',
 }

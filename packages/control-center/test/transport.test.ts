@@ -13,6 +13,7 @@ describe('transportFamily', () => {
     expect(transportFamily('sse')).toBe('http')
     expect(transportFamily('longpoll')).toBe('http')
     expect(transportFamily('libp2p')).toBe('libp2p')
+    expect(transportFamily('cloudflare')).toBe('cloudflare')
     expect(transportFamily('loopback')).toBe('loopback')
     expect(transportFamily(undefined)).toBe('unknown')
     expect(transportFamily('weird')).toBe('unknown')
@@ -25,6 +26,7 @@ describe('transportLabel', () => {
     expect(transportLabel('sse')).toBe('HTTP · SSE')
     expect(transportLabel('longpoll')).toBe('HTTP · long-poll')
     expect(transportLabel('libp2p')).toBe('libp2p')
+    expect(transportLabel('cloudflare')).toBe('Cloudflare')
     expect(transportLabel('loopback')).toBe('Loopback')
     expect(transportLabel(undefined)).toBe('unknown')
     expect(transportLabel('weird')).toBe('weird') // unknown literals pass through

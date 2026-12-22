@@ -2,7 +2,7 @@ import { ALL_EVENT_TYPES, TIME_WINDOWS, type FeedFilters } from './events'
 import { formatList, parseList, type RouteParams, type RouteParamsPatch } from './navigation'
 import type { TransportFamily } from './transport'
 
-const WIRES: readonly TransportFamily[] = ['websocket', 'http', 'libp2p', 'loopback', 'unknown']
+const WIRES: readonly TransportFamily[] = ['websocket', 'http', 'libp2p', 'cloudflare', 'loopback', 'unknown']
 
 const formatRange = (range: [number, number] | null): string | undefined =>
   // enough digits that a slider thumb comes back to the position it was left at

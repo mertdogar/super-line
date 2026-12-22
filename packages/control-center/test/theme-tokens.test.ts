@@ -108,7 +108,7 @@ const MARK_PAIRS: [front: string, back: string][] = [
   ['destructive', 'accent/60'],
   ['muted-foreground', 'accent/60'],
   ['graph-edge', 'background'],
-  ...['wire-websocket', 'wire-http', 'wire-libp2p', 'wire-other'].map((mark): [string, string] => [mark, 'accent/60']),
+  ...['wire-websocket', 'wire-http', 'wire-libp2p', 'wire-cloudflare', 'wire-other'].map((mark): [string, string] => [mark, 'accent/60']),
   ['muted-foreground', 'secondary'],
   ['destructive', 'secondary'],
 ]

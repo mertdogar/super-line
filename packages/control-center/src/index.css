@@ -29,6 +29,7 @@
   --wire-websocket: light-dark(oklch(0.4 0.02 260), oklch(0.78 0.02 260));
   --wire-http: light-dark(oklch(0.54 0.2 293), #a78bfa);
   --wire-libp2p: light-dark(oklch(0.52 0.11 160), #34d399);
+  --wire-cloudflare: light-dark(oklch(0.58 0.12 75), oklch(0.8 0.15 75));
   --wire-other: light-dark(oklch(0.52 0.04 257), #64748b);
 
   /* contract flavor badges: text on its own tint */

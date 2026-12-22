@@ -3,6 +3,12 @@
 Generated from conventional commits by [git-cliff](https://git-cliff.org) —
 run `pnpm changelog` rather than editing by hand.
 
+## [plugin-chat-v0.13.0] — 2026-12-22
+
+### Features
+
+- **plugin-chat:** Index messages by channel and time, and memberships by user and channel ([0c30b86])
+
 ## [plugin-chat-v0.12.0] — 2026-10-15
 
 ### Features

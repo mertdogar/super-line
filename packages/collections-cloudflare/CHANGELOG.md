@@ -3,6 +3,12 @@
 Generated from conventional commits by [git-cliff](https://git-cliff.org) —
 run `pnpm changelog` rather than editing by hand.
 
+## [collections-cloudflare-v0.3.5] — 2026-12-22
+
+### Bug Fixes
+
+- **collections-sqlite,collections-cloudflare:** Keep a long list of strings in SQL on a Durable Object ([5d5e2cc])
+
 ## [collections-cloudflare-v0.3.4] — 2026-12-22
 
 ### Bug Fixes

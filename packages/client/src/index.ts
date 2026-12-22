@@ -354,8 +354,8 @@ export interface SuperLineClientPlugin {
   name: string
   /** Called on the first successful connect (multiplexed after the client's `onConnect`). */
   onConnect?: () => void
-  /** Called when the socket drops, with the close `code` (multiplexed after `onDisconnect`). */
-  onDisconnect?: (code: number) => void
+  /** Called when the socket drops, with the close `code` and the server's `reason`, `''` when it gave none (multiplexed after `onDisconnect`). */
+  onDisconnect?: (code: number, reason: string) => void
   /** Called on each successful reconnect after the first (multiplexed after `onReconnect`). */
   onReconnect?: () => void
   /**
@@ -414,8 +414,8 @@ export interface SuperLineClientOptions<C extends Contract, R extends RoleOf<C>>
   plugins?: SuperLineClientPlugin[]
   /** Called on the first successful connect. */
   onConnect?: () => void
-  /** Called when the socket drops, with the close `code`. */
-  onDisconnect?: (code: number) => void
+  /** Called when the socket drops, with the close `code` and the server's `reason` (`''` when it gave none). */
+  onDisconnect?: (code: number, reason: string) => void
   /** Called on each successful reconnect after the first. */
   onReconnect?: () => void
   /** Receives a throw from any lifecycle hook (host or plugin). Default: logs to console. */
@@ -585,11 +585,15 @@ export function createSuperLineClient<C extends Contract, R extends RoleOf<C>>(
     tapFrame('out', f, bytes)
     return true
   }
-  function fireLifecycle(hooks: Array<((code: number) => void) | undefined>, kind: ClientErrorInfo['kind'], code: number): void {
+  function fireLifecycle<Args extends unknown[]>(
+    hooks: Array<((...args: Args) => void) | undefined>,
+    kind: ClientErrorInfo['kind'],
+    ...args: Args
+  ): void {
     for (const hook of hooks) {
       if (!hook) continue
       try {
-        hook(code)
+        hook(...args)
       } catch (err) {
         routeError(err, kind)
       }
@@ -639,6 +643,9 @@ export function createSuperLineClient<C extends Contract, R extends RoleOf<C>>(
   let rawConn: RawConn | undefined
   let nextId = 1
   let closed = false
+  let refusal: string | undefined // why the server refused this client's credential, once it has
+  const closedError = (message: string): SuperLineError =>
+    refusal === undefined ? new SuperLineError('DISCONNECTED', message) : new SuperLineError('UNAUTHORIZED', refusal)
   let attempt = 0
   let reconnectTimer: ReturnType<typeof setTimeout> | undefined
   let keepaliveTimer: ReturnType<typeof setInterval> | undefined
@@ -692,23 +699,25 @@ export function createSuperLineClient<C extends Contract, R extends RoleOf<C>>(
     for (const sub of collectionSubs.values()) sendCollectionSub(sub) // re-snapshot collection subscriptions (client re-diffs)
     if (connectedOnce) {
       logConn.debug('reconnected as {role}', { role })
-      fireLifecycle([...reconnectHooks, ...reconnectListeners], 'reconnect', 0)
+      fireLifecycle([...reconnectHooks, ...reconnectListeners], 'reconnect')
     } else {
       connectedOnce = true
       logConn.debug('connected as {role}', { role })
-      fireLifecycle(connectHooks, 'connect', 0)
+      fireLifecycle(connectHooks, 'connect')
     }
   }
 
-  function onClose(code = 1006): void {
+  function onClose(code = 1006, reason = ''): void {
     // 4401: the server refused this client's credential, which is fixed at construction — a retry is refused too
-    if (code === 4401) closed = true
-    const dropped = (): SuperLineError =>
-      code === 4401 ? new SuperLineError('UNAUTHORIZED', 'The server refused the credential') : new SuperLineError('DISCONNECTED', 'Connection closed')
+    if (code === 4401) {
+      closed = true
+      refusal = reason || 'The server refused the credential'
+    }
+    const dropped = (): SuperLineError => closedError(reason || 'Connection closed')
     stopKeepalive()
-    logConn.debug('connection closed ({code})', { code })
-    if (tapping) tap({ k: 'conn', phase: 'close', code })
-    fireLifecycle(disconnectHooks, 'disconnect', code)
+    logConn.debug('connection closed ({code}) {reason}', { code, reason })
+    if (tapping) tap({ k: 'conn', phase: 'close', code, reason })
+    fireLifecycle(disconnectHooks, 'disconnect', code, reason)
     for (const [id, op] of requests) {
       if (op.sent) {
         if (op.timer) clearTimeout(op.timer)
@@ -894,7 +903,7 @@ export function createSuperLineClient<C extends Contract, R extends RoleOf<C>>(
   }
 
   function call(method: string, input: unknown, callOpts?: CallOptions): Promise<unknown> {
-    if (closed) return Promise.reject(new SuperLineError('DISCONNECTED', 'Client closed'))
+    if (closed) return Promise.reject(closedError('Client closed'))
     const id = nextId++
     const obj = { t: 'req', i: id, m: method, d: input }
     const frame = serializer.encode(obj)
@@ -979,7 +988,7 @@ export function createSuperLineClient<C extends Contract, R extends RoleOf<C>>(
   // `reqDef` is undefined for these internal methods so inbound validation is skipped. One-shot ops ride the
   // generic unsent-resend on reconnect; CRDT doc opens are driven by `sendDocOpen` + the onOpen entry loop.
   function trackRequest(method: string, makeFrame: (id: number) => object): Promise<unknown> {
-    if (closed) return Promise.reject(new SuperLineError('DISCONNECTED', 'Client closed'))
+    if (closed) return Promise.reject(closedError('Client closed'))
     const id = nextId++
     const obj = makeFrame(id)
     const frame = serializer.encode(obj)

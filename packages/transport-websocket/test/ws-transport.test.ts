@@ -117,6 +117,13 @@ describe('websocket transport', () => {
       ws.on('close', (code, reason) => resolve({ code, reason: reason.toString() })),
     )
     expect(closed).toEqual({ code: 4401, reason: 'revoked' })
+    const clientClose = await new Promise<{ code: number; reason?: string }>((resolve) =>
+      webSocketClientTransport({ url }).connect(
+        { role: 'user' },
+        { onOpen: () => {}, onMessage: () => {}, onClose: (code, reason) => resolve({ code, reason }), onDrain: () => {} },
+      ),
+    )
+    expect(clientClose).toEqual({ code: 4401, reason: 'revoked' })
     expect(connected).toBe(0)
   })
 

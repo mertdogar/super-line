@@ -69,8 +69,8 @@ export type ClientTapEvent =
   | { k: 'validate.fail'; kind: 'response' | 'event' | 'topic'; name: string; message: string }
   /** An inbound row change was routed into one subscription. Fires once PER live subscription on the collection. */
   | { k: 'route'; n: string; sid: number; id: string; decision: RouteDecision }
-  /** The transport opened, closed, or scheduled a retry. */
-  | { k: 'conn'; phase: ConnPhase; code?: number; attempt?: number; delayMs?: number }
+  /** The transport opened, closed (`code`, and the server's `reason` or `''`), or scheduled a retry. */
+  | { k: 'conn'; phase: ConnPhase; code?: number; reason?: string; attempt?: number; delayMs?: number }
   /**
    * An inbound CRDT delta was dispatched to the local replicas of one document. `replicas: 0` means
    * the delta arrived for a document this client does not have open and was dropped — invisible on

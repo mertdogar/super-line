@@ -35,7 +35,7 @@ interface SuperLinePlugin<S extends Directional = {}> {
   onEvent?: (event: TapEvent) => void                   // node-local tap — live refs, don't mutate
   use?: PluginMiddleware[]                               // after the host chain, in plugin order
   onConnection?: (conn, ctx) => void                    // multiplexed with the host's hook
-  onDisconnect?: (conn, ctx, code) => void
+  onDisconnect?: (conn, ctx, code, reason) => void
   onError?: (error, info) => void
   handlers?: (ctx: PluginContext) => HandlersFor<S>      // compiled against the paired surface S
   setup?: (ctx: PluginContext) => void | (() => void)   // imperative wiring; dispose runs on close()
@@ -143,7 +143,7 @@ The client plugin is smaller — it grows the client's first real lifecycle call
 interface SuperLineClientPlugin {
   name: string
   onConnect?: () => void                 // first successful connect
-  onDisconnect?: (code: number) => void  // socket dropped
+  onDisconnect?: (code: number, reason: string) => void  // socket dropped
   onReconnect?: () => void               // each reconnect after the first
   onClientSideEvent?: (event: ClientTapEvent) => void  // client tap: frames, requests, deliveries
   setup?: (ctx: ClientPluginContext) => (() => void) | void  // run once; return a dispose

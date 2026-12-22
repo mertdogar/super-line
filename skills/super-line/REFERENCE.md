@@ -106,7 +106,7 @@ interface SuperLineServerOptions<C, A> {
   authorizeSubscribe?: (topic, ctx, conn) => boolean | void | Promise<boolean | void> // false/throw -> deny
   use?: Middleware<A>[]                        // run before request/subscribe handlers
   onConnection?: (conn, ctx) => void           // runs just BEFORE the presence snapshot (seed conn.data here)
-  onDisconnect?: (conn, ctx, code: number) => void
+  onDisconnect?: (conn, ctx, code: number, reason: string) => void   // reason '' when none was given
   onError?: (error: unknown, info: MiddlewareInfo) => void
   identify?: (conn) => string | undefined      // stable user key -> cluster.byUser / isOnline / toUser
   describeConn?: (conn) => Record<string, unknown>  // extra fields merged into the cluster descriptor (ctx never auto-serialized)
@@ -251,7 +251,7 @@ interface SuperLineClientOptions<C, R> {
   timeoutMs?: number                            // default 30000
   validate?: 'off' | 'inbound'                  // default 'off'; 'inbound' re-validates server->client (catch drift)
   onValidationError?: (error, info: { kind: 'response'|'event'|'topic'; name }) => void
-  reconnect?: boolean                           // default true. A 4401 close (refused credential) ends it: requests reject UNAUTHORIZED, onDisconnect(4401) fires
+  reconnect?: boolean                           // default true. A 4401 close (refused credential) ends it: requests, pending and later, reject UNAUTHORIZED with the message authenticate threw; onDisconnect(4401, reason) fires
   reconnectBaseMs?: number                      // default 500
   reconnectMaxMs?: number                       // default 30000
   reconnectFactor?: number                      // default 2

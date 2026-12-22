@@ -44,13 +44,13 @@ createSuperLineServer(api, {
   transports: [webSocketServerTransport({ server })],
   authenticate,
   onConnection: (conn, ctx) => log('joined', conn.role),
-  onDisconnect: (conn, ctx, code) => cleanup(conn),     // code = WebSocket close code
+  onDisconnect: (conn, ctx, code, reason) => cleanup(conn), // the WebSocket close code and reason ('' if none)
   onError: (err, info) => report(err, info),            // any throw in middleware/handlers
 })
 ```
 
 - **`onConnection`** — once per accepted connection. A handy place to add a connection to a per-user room.
-- **`onDisconnect`** — when the socket closes; receives the close `code`.
+- **`onDisconnect`** — when the socket closes; receives the close `code` and `reason`.
 - **`onError`** — every error thrown in middleware/handlers, *after* the client has been replied to. Great as a test seam and for centralized reporting.
 
 These hooks are also the recommended seams for [testing](/how-to/testing) — capture the server-side `conn`, assert connects/disconnects, observe thrown errors.

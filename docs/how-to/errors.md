@@ -26,12 +26,12 @@ A `SuperLineError` has a `code`, an optional human-readable `message`, and optio
 | Code | Meaning |
 | --- | --- |
 | `BAD_REQUEST` | Malformed request; also used for an aborted call. |
-| `UNAUTHORIZED` | Not authenticated. Thrown from `authenticate`, it refuses the credential for good: the connection closes `4401`, the client stops reconnecting and its pending calls reject `UNAUTHORIZED` — see [Refuse a credential for good](/how-to/roles-auth#refuse-a-credential-for-good). |
+| `UNAUTHORIZED` | Not authenticated. Thrown from `authenticate`, it refuses the credential for good: the connection closes `4401`, the client stops reconnecting and its calls, pending and later, reject `UNAUTHORIZED` with the message you threw — see [Refuse a credential for good](/how-to/roles-auth#refuse-a-credential-for-good). |
 | `FORBIDDEN` | Authenticated but not allowed (e.g. a denied subscribe). |
 | `NOT_FOUND` | Unknown method/topic, or one outside the connection's role surface. |
 | `TIMEOUT` | The request exceeded its timeout. |
 | `VALIDATION` | Inbound payload failed schema validation. |
-| `DISCONNECTED` | The socket dropped (in-flight requests reject with this, except after a `4401` refusal). |
+| `DISCONNECTED` | The socket dropped (in-flight requests reject with this, except after a `4401` refusal). The message is the server's close reason when it gave one. |
 | `INTERNAL` | An unexpected/unknown server error. |
 
 You can also throw **custom string codes** — autocomplete keeps the built-in set while allowing your own:

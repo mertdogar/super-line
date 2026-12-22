@@ -81,16 +81,18 @@ Session resume and server-push replay are **not built** — there is no log the 
 
 ## A refused credential closes 4401
 
-A browser `WebSocket` can't read the status of a refused upgrade: a `401` reaches it as a bare 1006, the same as a dead host. So when `authenticate` throws `new SuperLineError('UNAUTHORIZED', reason)`, the WebSocket and Cloudflare transports complete the upgrade and close it at once with **4401**, the reason riding the close. A client's credential is fixed when it's built, so a retry would be refused too: the client **stops reconnecting**, its requests reject `UNAUTHORIZED`, and `onDisconnect` fires with `4401`. Build a new client with a fresh credential (plugin-auth's `reauthenticate()` does this):
+A browser `WebSocket` can't read the status of a refused upgrade: a `401` reaches it as a bare 1006, the same as a dead host. So when `authenticate` throws `new SuperLineError('UNAUTHORIZED', reason)`, the WebSocket and Cloudflare transports complete the upgrade and close it at once with **4401**, the reason riding the close. A client's credential is fixed when it's built, so a retry would be refused too: the client **stops reconnecting**, `onDisconnect` fires with `4401` and your `reason`, and every request, pending or made later, rejects with the error you threw: `UNAUTHORIZED` and the same message. Build a new client with a fresh credential (plugin-auth's `reauthenticate()` does this):
 
 ```ts
 const client = createSuperLineClient(api, {
   transport: webSocketClientTransport({ url }), role: 'user', params: { token },
-  onDisconnect: (code) => { if (code === 4401) signInAgain() },
+  onDisconnect: (code, reason) => { if (code === 4401) signInAgain(reason) }, // e.g. 'token revoked'
 })
 ```
 
 Because the upgrade completes, `onConnect` (or `onReconnect`) fires just before the 4401 close.
+
+Any other close reports its reason the same way, so `conn.raw.close(4409, 'moved')` on the server, or a proxy that closes the socket itself, reaches `onDisconnect` as `(4409, 'moved')`. The reason is `''` when none was given. A WebSocket carries at most 123 bytes of it; the transports cut a longer refusal message to fit. The HTTP and libp2p transports carry no reason yet.
 
 Any other throw from `authenticate` may be transient — an auth store that is down — so it stays a `401`, which the client can't tell from a drop: it **keeps retrying** with backoff. To surface that at once (tests, a login screen), turn reconnect off and the first request rejects `DISCONNECTED`:
 

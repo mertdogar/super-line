@@ -1,7 +1,7 @@
 import { afterEach, describe, expect, it } from 'vitest'
 import { defineContract, type Schema } from '@super-line/core'
 import { createSuperLineClient } from '@super-line/client'
-import { createSuperLineServer, type SuperLineServer } from '@super-line/server'
+import { createSuperLineServer, type Conn, type SuperLinePlugin, type SuperLineServer } from '@super-line/server'
 import { createLoopbackTransport } from '@super-line/transport-loopback'
 import { waitFor } from '../../core/test/wait.js'
 
@@ -53,6 +53,57 @@ describe('client plugins (phase 1 · client pair)', () => {
     cl.close()
     await waitFor(() => calls.includes('p:disconnect'))
     expect(calls).toContain('host:disconnect')
+  })
+
+  it('a close reaches both sides with its code and reason', async () => {
+    const loop = createLoopbackTransport()
+    let conn: Conn | undefined
+    const seen: Record<string, unknown[]> = {}
+    const record =
+      (who: string) =>
+      (code: number, reason: string): void => {
+        seen[who] = [code, reason]
+      }
+    const serverPlugin: SuperLinePlugin = {
+      name: 'p',
+      onDisconnect: (_conn, _ctx, code, reason) => record('server plugin')(code, reason),
+    }
+    const srv = createSuperLineServer(contract, {
+      transports: [loop.server],
+      authenticate: () => ({ role: 'user' as const, ctx: {} }),
+      onConnection: (accepted) => (conn = accepted),
+      onDisconnect: (_conn, _ctx, code, reason) => record('server')(code, reason),
+      plugins: [serverPlugin],
+    })
+    srv.implement({ shared: { hello: async () => ({ ok: true }) }, user: {} })
+    servers.push(srv)
+    const tapped: unknown[] = []
+    const cl = createSuperLineClient(contract, {
+      transport: loop.client(),
+      role: 'user',
+      reconnectBaseMs: 1,
+      onDisconnect: record('client'),
+      plugins: [
+        {
+          name: 'p',
+          onDisconnect: record('client plugin'),
+          onClientSideEvent: (event) => {
+            if (event.k === 'conn' && event.phase === 'close') tapped.push([event.code, event.reason])
+          },
+        },
+      ],
+    })
+    clients.push(cl)
+    await cl.hello({})
+    const everyone = (close: unknown[]) => ({ client: close, 'client plugin': close, server: close, 'server plugin': close })
+
+    conn!.raw.close(4409, 'moved')
+    expect(seen).toEqual(everyone([4409, 'moved']))
+
+    await cl.hello({})
+    conn!.raw.close(4409)
+    expect(seen).toEqual(everyone([4409, '']))
+    expect(tapped).toEqual([[4409, 'moved'], [4409, '']])
   })
 
   it('a client plugin implement handler answers a server→client request', async () => {

@@ -333,8 +333,8 @@ export interface SuperLinePlugin<S extends Directional = {}> {
   use?: PluginMiddleware[]
   /** Called once per accepted connection (multiplexed after the host's `onConnection`). */
   onConnection?: (conn: Conn, ctx: unknown) => void
-  /** Called when a connection closes (multiplexed after the host's `onDisconnect`). */
-  onDisconnect?: (conn: Conn, ctx: unknown, code: number) => Awaitable<void>
+  /** Called when a connection closes, with the close `code` and `reason`, `''` when none was given (multiplexed after the host's `onDisconnect`). */
+  onDisconnect?: (conn: Conn, ctx: unknown, code: number, reason: string) => Awaitable<void>
   /** Called after a connection confirms a heartbeat ping with a pong. */
   onHeartbeat?: (conn: Conn, ctx: unknown, at: number) => Awaitable<void>
   /** Receives any error thrown in middleware/handlers/hooks (multiplexed with the host's `onError`). */
@@ -601,8 +601,8 @@ export interface SuperLineServerOptions<
   checkReferences?: boolean
   /** Called once per accepted connection. */
   onConnection?: (conn: Conn, ctx: CtxUnion<A>) => void
-  /** Called when a connection closes, with the WebSocket close `code`. */
-  onDisconnect?: (conn: Conn, ctx: CtxUnion<A>, code: number) => void
+  /** Called when a connection closes, with the WebSocket close `code` and `reason` (`''` when none was given). */
+  onDisconnect?: (conn: Conn, ctx: CtxUnion<A>, code: number, reason: string) => void
   /** Called for any error thrown in middleware/handlers (after the client is replied to). */
   onError?: (error: unknown, info: MiddlewareInfo) => void
 }
@@ -777,13 +777,14 @@ export function createSuperLineServer<
     }
   }
 
-  const disconnectHooks: Array<(conn: Conn, ctx: unknown, code: number) => Awaitable<void>> = []
-  if (opts.onDisconnect) disconnectHooks.push(opts.onDisconnect as (conn: Conn, ctx: unknown, code: number) => Awaitable<void>)
+  type DisconnectHook = NonNullable<SuperLinePlugin['onDisconnect']>
+  const disconnectHooks: DisconnectHook[] = []
+  if (opts.onDisconnect) disconnectHooks.push(opts.onDisconnect as DisconnectHook)
   for (const p of plugins) if (p.onDisconnect) disconnectHooks.push(p.onDisconnect)
-  function fireDisconnect(conn: Conn, ctx: unknown, code: number): void {
+  function fireDisconnect(conn: Conn, ctx: unknown, code: number, reason: string): void {
     for (const handler of disconnectHooks) {
       try {
-        void Promise.resolve(handler(conn, ctx, code)).catch((err: unknown) => {
+        void Promise.resolve(handler(conn, ctx, code, reason)).catch((err: unknown) => {
           fireError(err, { kind: 'disconnect', name: 'onDisconnect', conn })
         })
       } catch (err) {
@@ -1274,8 +1275,8 @@ export function createSuperLineServer<
       role,
       transport: conn.transport,
     })
-    raw.onClose((code) => {
-      logConn.debug('connection closed {connId} ({code})', { connId, code })
+    raw.onClose((code, reason = '') => {
+      logConn.debug('connection closed {connId} ({code}) {reason}', { connId, code, reason })
       snapshots.delete(conn) // the socket is gone; nothing left to resume, so teardown must not re-persist
       conns.delete(conn)
       for (const channel of conn.channels) leaveChannel(conn, channel)
@@ -1288,7 +1289,7 @@ export function createSuperLineServer<
         nodeId: instanceId,
         ...(goneUserId !== undefined ? { userId: goneUserId } : {}),
       })
-      fireDisconnect(conn, ctx, code)
+      fireDisconnect(conn, ctx, code, reason)
     })
     // Seed the initial client-visible env (ADR-0012) from authenticate's `env`, BEFORE onConnection so a
     // host hook may override it. Always sends one `env` frame (value or null) so `client.env.ready` resolves.

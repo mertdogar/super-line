@@ -50,7 +50,11 @@ export function createLoopbackTransport(): {
             pair.open(h.onConnection, auth)
           })
           // a refused credential closes 4401 like the WebSocket transports; any other rejection is a dropped connection
-          .catch((err) => pair.closeBoth(err instanceof SuperLineError && err.code === 'UNAUTHORIZED' ? 4401 : 1006))
+          .catch((err) =>
+            err instanceof SuperLineError && err.code === 'UNAUTHORIZED'
+              ? pair.closeBoth(4401, err.message)
+              : pair.closeBoth(1006),
+          )
         return pair.clientEnd
       },
     }
@@ -62,7 +66,7 @@ export function createLoopbackTransport(): {
 interface ClientHooks {
   onOpen(): void
   onMessage(bytes: Uint8Array): void
-  onClose(code: number): void
+  onClose(code: number, reason?: string): void
   onDrain(): void
 }
 
@@ -100,7 +104,7 @@ class Pair {
     this.clientEnd.markClosed()
     this.serverEnd.markClosed()
     this.serverEnd.fireClose(code, reason)
-    this.clientHooks.onClose(code)
+    this.clientHooks.onClose(code, reason)
   }
 }
 

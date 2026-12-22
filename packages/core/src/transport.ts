@@ -142,7 +142,8 @@ export interface ClientTransport {
     hooks: {
       onOpen(): void
       onMessage(bytes: Uint8Array): void
-      onClose(code: number): void
+      /** The connection died or was refused. Pass on the `reason` the server closed with, when the transport carries one. */
+      onClose(code: number, reason?: string): void
       onDrain(): void
     },
   ): RawConn

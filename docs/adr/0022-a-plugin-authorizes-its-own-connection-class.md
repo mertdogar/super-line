@@ -91,3 +91,15 @@ be refused too: it stops reconnecting, rejects its requests `UNAUTHORIZED`, and 
 `onDisconnect`, and the app builds a new client with a fresh credential. Because the upgrade completes,
 `onConnect`/`onReconnect` fire once just before the close. The HTTP transport still answers every throw
 with a `401`.
+
+## Amendment — 2026-12-23: a close is its code and its reason
+
+The server put the thrown message on the close, but the client-side transport seam was `onClose(code)`, so every
+layer above it lost the message: `onDisconnect` reported a bare 4401, requests rejected with fixed text, and a call
+made after the refusal rejected `DISCONNECTED`. The seam is now `onClose(code, reason?)`. `onDisconnect` on both
+sides and the client tap carry the reason (`''` when there is none), and a refused client rejects every request,
+pending or later, with the error `authenticate` threw: `UNAUTHORIZED` and its message.
+
+A protocol frame announcing the close was rejected. It would miss every close made outside super-line, such as a
+Worker or a proxy refusing the socket itself, which is where the WebSocket reason already works. The HTTP and libp2p
+transports still report no reason; the argument is optional for them and for host-written transports.

@@ -23,11 +23,11 @@ function startServer(
 }
 
 function dial(loopback: ReturnType<typeof createLoopbackTransport>, params: Record<string, string> = {}) {
-  const events = { open: 0, messages: [] as Uint8Array[], closes: [] as number[], drains: 0 }
+  const events = { open: 0, messages: [] as Uint8Array[], closes: [] as [code: number, reason?: string][], drains: 0 }
   const raw = loopback.client().connect(params, {
     onOpen: () => events.open++,
     onMessage: (b) => events.messages.push(b),
-    onClose: (code) => events.closes.push(code),
+    onClose: (code, reason) => events.closes.push([code, reason]),
     onDrain: () => events.drains++,
   })
   return { raw, events }
@@ -75,10 +75,10 @@ describe('loopback transport', () => {
     await tick()
     expect(accepted).toHaveLength(0)
     expect(events.open).toBe(0)
-    expect(events.closes).toEqual([1006])
+    expect(events.closes).toEqual([[1006, undefined]])
   })
 
-  it('closes 4401 when authenticate throws UNAUTHORIZED', async () => {
+  it('closes 4401 with the message when authenticate throws UNAUTHORIZED', async () => {
     const loopback = createLoopbackTransport()
     const accepted = startServer(loopback, async () => {
       throw new SuperLineError('UNAUTHORIZED', 'revoked')
@@ -87,7 +87,7 @@ describe('loopback transport', () => {
     await tick()
     expect(accepted).toHaveLength(0)
     expect(events.open).toBe(0)
-    expect(events.closes).toEqual([4401])
+    expect(events.closes).toEqual([[4401, 'revoked']])
   })
 
   it('close() delivers 1000 to both ends and flips writable false', async () => {
@@ -98,7 +98,7 @@ describe('loopback transport', () => {
 
     raw.close()
     await tick()
-    expect(events.closes).toEqual([1000])
+    expect(events.closes).toEqual([[1000, undefined]])
     expect(accepted[0]!.closes).toEqual([1000])
     expect(raw.writable).toBe(false)
     raw.send('after close')
@@ -113,7 +113,7 @@ describe('loopback transport', () => {
     await tick()
     accepted[0]!.raw.terminate()
     await tick()
-    expect(events.closes).toEqual([1006])
+    expect(events.closes).toEqual([[1006, undefined]])
     expect(accepted[0]!.closes).toEqual([1006])
   })
 
@@ -121,7 +121,7 @@ describe('loopback transport', () => {
     const loopback = createLoopbackTransport()
     const { events } = dial(loopback)
     await tick()
-    expect(events.closes).toEqual([1006])
+    expect(events.closes).toEqual([[1006, undefined]])
   })
 
   it('server.stop() drops live connections', async () => {
@@ -130,7 +130,7 @@ describe('loopback transport', () => {
     const { events } = dial(loopback)
     await tick()
     await loopback.server.stop()
-    expect(events.closes).toEqual([1006])
+    expect(events.closes).toEqual([[1006, undefined]])
   })
 
   it('drops a connection authenticating across server.stop() (no resurrection)', async () => {
@@ -151,6 +151,6 @@ describe('loopback transport', () => {
     release()
     await tick()
     expect(onConnectionCalls).toBe(0)
-    expect(events.closes).toEqual([1006])
+    expect(events.closes).toEqual([[1006, undefined]])
   })
 })

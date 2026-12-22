@@ -187,14 +187,14 @@ export function webSocketClientTransport(opts: WebSocketClientTransportOptions):
       // invisible on a modern dev machine and fatal in a `node:22` container. Hence the latch: whichever
       // event arrives first announces, the second is dropped, so a failure never schedules two reconnects.
       let announced = false
-      const announceClose = (code: number): void => {
+      const announceClose = (code: number, reason?: string): void => {
         if (announced) return
         announced = true
-        hooks.onClose(code)
+        hooks.onClose(code, reason)
       }
       ws.onopen = () => hooks.onOpen()
       ws.onmessage = (event: MessageEvent) => hooks.onMessage(toClientBytes(event.data))
-      ws.onclose = (event: CloseEvent) => announceClose(event.code)
+      ws.onclose = (event: CloseEvent) => announceClose(event.code, event.reason)
       ws.onerror = () => announceClose(1006) // abnormal: the spec gives a failed handshake no close code
       return {
         get writable() {

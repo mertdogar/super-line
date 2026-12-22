@@ -93,10 +93,10 @@ export function delayedTransport(inner: ClientTransport, opts: DelayedTransportO
         onMessage: (bytes) => {
           if (!closing) down.push(() => hooks.onMessage(bytes))
         },
-        onClose: (code) =>
+        onClose: (code, reason) =>
           down.push(() => {
             shut()
-            hooks.onClose(code)
+            hooks.onClose(code, reason)
           }),
         onDrain: () => hooks.onDrain(),
       })

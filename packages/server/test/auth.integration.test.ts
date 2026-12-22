@@ -51,7 +51,7 @@ describe('auth at upgrade', () => {
     expect(connections).toBe(0)
   })
 
-  it('a thrown UNAUTHORIZED closes 4401, and the client stops instead of retrying', async () => {
+  it('a thrown UNAUTHORIZED closes 4401 with its message, and the client stops instead of retrying', async () => {
     let attempts = 0
     const { srv, url } = await h.server(contract, {
       authenticate: () => {
@@ -60,11 +60,17 @@ describe('auth at upgrade', () => {
       },
     })
     srv.implement({ user: { ping: async () => ({ ok: true }) } })
-    const closes: number[] = []
-    const client = h.client(contract, { url, role: 'user', reconnectBaseMs: 10, onDisconnect: (code) => closes.push(code) })
-    await expect(client.ping({})).rejects.toMatchObject({ code: 'UNAUTHORIZED' })
+    const closes: { code: number; reason: string }[] = []
+    const client = h.client(contract, {
+      url,
+      role: 'user',
+      reconnectBaseMs: 10,
+      onDisconnect: (code, reason) => closes.push({ code, reason }),
+    })
+    await expect(client.ping({})).rejects.toMatchObject({ code: 'UNAUTHORIZED', message: 'revoked' })
     await new Promise((r) => setTimeout(r, 200))
     expect(attempts).toBe(1)
-    expect(closes).toEqual([4401])
+    expect(closes).toEqual([{ code: 4401, reason: 'revoked' }])
+    await expect(client.ping({})).rejects.toMatchObject({ code: 'UNAUTHORIZED', message: 'revoked' })
   })
 })

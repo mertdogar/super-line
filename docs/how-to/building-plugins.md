@@ -63,7 +63,7 @@ return {
   onEvent(e) { /* … */ },
 
   onConnection: (conn) => console.log('joined', conn.id),
-  onDisconnect: (conn, _ctx, code) => console.log('left', conn.id, code),
+  onDisconnect: (conn, _ctx, code, reason) => console.log('left', conn.id, code, reason),
 
   use: [
     async (ctx, info, next) => {
@@ -174,7 +174,7 @@ export function activityClient(): SuperLineClientPlugin {
     name: 'activity',
     onConnect: () => console.log('activity: connected'),
     onReconnect: () => console.log('activity: resynced after a drop'),
-    onDisconnect: (code) => console.log('activity: dropped', code),
+    onDisconnect: (code, reason) => console.log('activity: dropped', code, reason),
     // implement: { 'activity.push': async (p) => { … } },  // if the surface had a serverToClient request
   }
 }

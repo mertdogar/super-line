@@ -9,7 +9,7 @@ type StartHooks = Parameters<ServerTransport['start']>[0]
 interface ClientHooks {
   onOpen(): void
   onMessage(bytes: Uint8Array): void
-  onClose(code: number): void
+  onClose(code: number, reason?: string): void
   onDrain(): void
 }
 const enc = new TextEncoder()
@@ -88,7 +88,7 @@ export function hibernatingLoopback() {
         clientEnd.peer = serverEnd
         serverEnd.peer = clientEnd
         clientEnd.msgCb = (b) => ch.onMessage(b)
-        clientEnd.closeCb = (code) => ch.onClose(code)
+        clientEnd.closeCb = (code, reason) => ch.onClose(code, reason)
         if (!h) {
           queueMicrotask(() => clientEnd.close(1006))
           return clientEnd

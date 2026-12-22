@@ -120,6 +120,10 @@ A link never holds the inspector password. It does hold the text you typed into 
 | `j` / `k` | Live feed: next or previous event |
 | `Space` | Live feed: unfold or fold the focused event |
 
+### Panel width
+
+Drag the left edge of a details panel to make it wider or narrower. Double-click the edge to reset it. From the keyboard, focus the edge and press the left and right arrow keys, or `Home` and `End` for the narrowest and widest. This browser remembers the width for every page. In Contract, the panel already fills the space beside the list.
+
 ### Masked secrets
 
 The Control Center masks a value when its field name looks like a secret, such as `password`, `apiKey` or `accessToken`. It also masks super-line API keys (`slp_…`) and JWTs under any name, and inside longer text. This applies in Collections, in Live feed, in the input and result of a job, and in a connection's details. Open the row, event, job or connection and press **Reveal** to see it. **Reveal** applies only to the one you opened. This protects you when you share your screen, and has three limits:

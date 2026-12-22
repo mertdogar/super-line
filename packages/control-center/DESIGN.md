@@ -242,7 +242,8 @@ The system is **flat by default with tonal layering**. There is exactly one real
 - **Style:** Fixed 224px (`w-56`) left rail on `bg-card/40`, split into a top group (Topology, Contract, Collections, Queues, Connections, Live feed, Plugins) and a bottom group (Settings, Resources, Shortcuts) pinned with `mt-auto`.
 - **Nav item:** `rounded-md px-3 py-2`, 14px, with a 16px Lucide icon. **Active** = slate-active background, foreground text. **Idle** = muted-foreground; hover lifts to `accent/50` background and foreground text.
 - **Top bar:** Page title + icon + inline count on the left; connection StatusDot and muted count badges on the right.
-- **Narrow windows:** Under 1100px the rail collapses to icons (`w-14`), with each label kept as the accessible name and tooltip. The topology lens hides behind a button on the graph under 1320px, or under 1735px with a detail panel open: below that a two-node graph would be cut off.
+- **Narrow windows:** Under 1100px the rail collapses to icons (`w-14`), with each label kept as the accessible name and tooltip. The topology lens hides behind a button on the graph when the graph and lens have less than 1095px together, whether the window or a wide detail panel is the cause: below that a two-node graph would be cut off.
+- **Detail panels:** 416px wide by default, resized at the left edge between 320px and what leaves the page 320px. One saved width serves every panel. The handle's grip is muted slate, never cyan.
 - **Mobile:** Not a target — this is a desktop instrument. Density over responsive fluidity.
 
 ### Brand Mark (signature component)

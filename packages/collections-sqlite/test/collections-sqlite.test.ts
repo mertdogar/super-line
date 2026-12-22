@@ -173,6 +173,34 @@ describe('snapshotSql — what runs entirely in SQL', () => {
     db.close()
   })
 
+  it('filters a collection stored as one JSON column by its real key column', () => {
+    const base = z.object({ id: z.string(), owner: z.string() })
+    const union = z.discriminatedUnion('type', [
+      base.extend({ type: z.literal('text'), text: z.string() }),
+      base.extend({ type: z.literal('count'), count: z.number() }),
+    ])
+    const shapes = defineTable('shapes', { schema: union, key: 'id' })
+    const db = new Database(':memory:')
+    db.exec(shapes.create)
+    const plan = (filter: CollectionQuery['filter']) => {
+      const q = snapshotSql(shapes, { filter })
+      return (db.prepare(`EXPLAIN QUERY PLAN ${q.sql}`).all(...q.params) as { detail: string }[]).map((r) => r.detail).join('\n')
+    }
+    expect(plan(eq('id', 'a:1'))).toMatch(/SEARCH .*\(id=\?\)/)
+    expect(plan(and(eq('owner', 'o1'), gte('id', 'a:'), lt('id', 'a;')))).toMatch(/SEARCH .*\(id>\? AND id<\?\)/)
+    expect(snapshotSql(shapes, { filter: gte('id', 'a:'), orderBy: [{ field: 'id', dir: 'asc' }], limit: 1 }).exact).toBe(true)
+    db.close()
+
+    const store = sqliteCollections({ file: ':memory:', collections: { shapes: { schema: union, key: 'id' } } })
+    const ids = ['a', 'a:0', 'a:1', 'a:10', 'a;', 'aa:0', 'b:0', 'ü:0']
+    store.apply(ids.map((id) => ({ op: 'insert' as const, n: 'shapes', id, row: { id, owner: 'o1', type: 'text', text: id } })), 'o')
+    const found = (query: CollectionQuery) => (store.snapshot('shapes', query) as { id: string }[]).map((r) => r.id)
+    expect(found({ filter: and(eq('owner', 'o1'), gte('id', 'a:'), lt('id', 'a;')) }).sort()).toEqual(['a:0', 'a:1', 'a:10'])
+    expect(found({ filter: neq('id', 'a'), orderBy: [{ field: 'id', dir: 'desc' }], limit: 2 })).toEqual(['ü:0', 'b:0'])
+    expect(found({ filter: not(isIn('id', ids.slice(1))) })).toEqual(['a'])
+    expect(found({ filter: eq('id', null) })).toEqual([])
+  })
+
   it('binds a long text list as one JSON value when the filter would not fit otherwise', () => {
     const channels = Array.from({ length: 150 }, (_, i) => `c${i}`)
     const filter = and(eq('name', 'n1'), isIn('channelId', channels))

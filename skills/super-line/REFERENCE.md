@@ -514,7 +514,8 @@ createSuperLineServer(api, {
   // — works with Zod 4.2+, Zod Mini 4.2+, ArkType 2.1.28+, VineJS 4.3+, Sury 11+, stnl 2.1+, and
   // Valibot 1.2+ via toStandardJsonSchema() from @valibot/to-json-schema. A validator whose library
   // lacks the companion spec, or a root that isn't an object (a union), still works: that collection
-  // falls back to key + one _sl_data JSON column (correct, just no SQL column typing or pushdown).
+  // falls back to key + one _sl_data JSON column (correct, just no SQL column typing or pushdown,
+  // except a filter on the key: on SQLite/Durable Objects it still finds rows without a table scan).
   // Same per-field fallback for anything JSON Schema can't express, e.g. a .transform(). A root
   // .meta({ id }) plans like the object without one.
   // composeCollections({ default: backend, storeRows: otherBackend }) from @super-line/server serves the named

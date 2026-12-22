@@ -79,7 +79,7 @@ const jsonRef = (col: string, segments: string): FieldRef =>
   segments.split('.').every((segment) => IDENT.test(segment)) ? { at: 'json', col, path: '$.' + segments } : { at: 'opaque' }
 
 function resolveField(t: Table, field: string): FieldRef {
-  if (t.plan.degenerate) return jsonRef(DEGENERATE_DATA_COLUMN, field)
+  if (t.plan.degenerate && field !== t.plan.key) return jsonRef(DEGENERATE_DATA_COLUMN, field)
   const dot = field.indexOf('.')
   const head = dot === -1 ? field : field.slice(0, dot)
   const col = t.byName.get(head)

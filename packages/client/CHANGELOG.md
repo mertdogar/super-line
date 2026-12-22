@@ -3,6 +3,12 @@
 Generated from conventional commits by [git-cliff](https://git-cliff.org) —
 run `pnpm changelog` rather than editing by hand.
 
+## [client-v0.18.3] — 2026-12-22
+
+### Bug Fixes
+
+- **client:** Keep growing the reconnect delay when a server accepts and then closes ([8004d66])
+
 ## [client-v0.18.2] — 2026-10-24
 
 ### Bug Fixes

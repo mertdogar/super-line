@@ -3,6 +3,12 @@
 Generated from conventional commits by [git-cliff](https://git-cliff.org) —
 run `pnpm changelog` rather than editing by hand.
 
+## [plugin-peer-v0.1.2] — 2026-12-22
+
+### Bug Fixes
+
+- **plugin-peer:** End a re-join when the link to the creator opens after all, so a working room no longer closes as lost ([6b484ef])
+
 ## [plugin-peer-v0.1.1] — 2026-12-22
 
 ### Bug Fixes

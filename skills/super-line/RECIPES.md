@@ -1546,13 +1546,15 @@ import { inspector } from '@super-line/plugin-inspector'
 const srv = createSuperLineServer(api, {
   transports: [webSocketServerTransport({ server })],
   authenticate,
-  plugins: [inspector({ redact: ['token', 'password'] })], // inspector() alone, or mask ctx/data keys in telemetry
+  plugins: [inspector({ redact: ['token', 'password'] })], // inspector() alone, or mask these fields in ctx, data, payloads and rows
 })
 ```
 
 ```bash
 npx @super-line/control-center --url ws://localhost:3000   # opens the SPA; --url seeds the default connection
 ```
+
+It shows topology, connections, contract types, collections, `plugin-queue` jobs and schedules (**Queues**), plugins, and a live feed. Its URL holds the view, selection and filters, so link straight to one: `http://localhost:7777/?url=ws://localhost:3000#/queues?states=failed`.
 
 Telemetry fans out cluster-wide over the adapter, so one dashboard sees every node's traffic (requests · events · broadcasts · publishes · collection/CRDT writes), live topology, and presence.
 

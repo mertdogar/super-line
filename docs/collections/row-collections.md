@@ -165,7 +165,7 @@ const { rows, insert, update, delete: del } = useCollection('messages', { filter
 ```
 
 ::: tip Watch it in the Control Center
-Beyond the [Collections schema graph + row browser](/how-to/control-center) — which lists each row's **created** / **updated** timestamps alongside its data — mounting [`inspector()`](/how-to/control-center) streams every subscribe and write to the live feed's **Collections** filter (`collection.sub` / `collection.write` / `collection.change`) — expand a row to see the written data, redacted per your `inspector({ redact })` config. Those created/updated timestamps are inspector-only: they never travel over `client.collection(n).subscribe()`, so `sub.rows()` stays exactly your schema.
+Beyond the [Collections view](/how-to/control-center#collections) — which lists each row's **created** / **updated** timestamps alongside its data — mounting [`inspector()`](/how-to/control-center) streams every subscribe and write to the live feed's **Collections** filter (`collection.sub` / `collection.write` / `collection.change`) — expand a row to see the written data, redacted per your `inspector({ redact })` config. Those created/updated timestamps are inspector-only: they never travel over `client.collection(n).subscribe()`, so `sub.rows()` stays exactly your schema.
 :::
 
 ## Run it

@@ -40,7 +40,7 @@ The old `inspector.redact` option becomes `inspector({ redact: ['token'] })`. Th
 :::
 
 ::: warning Unlocked by default
-Mounted bare, `inspector()` serves **anyone who can reach the port** — the whole contract, cluster topology, every connection's `ctx`, the live message feed, and every collection's rows with row policies deliberately bypassed. The plugin warns about this at boot on the `['super-line','plugin-inspector','auth']` log category. [Lock it](#locking-the-inspector) before the port is reachable by anything you don't trust, and never mount it on an internet-facing production node. (A `redact` option masks specific `ctx`/`data` field names: `inspector({ redact: ['token'] })`.)
+Mounted bare, `inspector()` serves **anyone who can reach the port** — the whole contract, cluster topology, every connection's `ctx`, the live message feed, and every collection's rows with row policies deliberately bypassed. The plugin warns about this at boot on the `['super-line','plugin-inspector','auth']` log category. [Lock it](#locking-the-inspector) before the port is reachable by anything you don't trust, and never mount it on an internet-facing production node. (`inspector({ redact: ['token'] })` masks the fields you name; see [Masked secrets](#masked-secrets).)
 :::
 
 ## Run it
@@ -67,7 +67,7 @@ The username defaults to `admin`; override it with `SUPER_LINE_INSPECTOR_USER`. 
 plugins: [inspector({ auth: { username: 'admin', password: process.env.CC_PASSWORD! } })]
 ```
 
-Enter the two values under **Settings** in the Control Center. They're kept separate from the URL — so the URL stays safe to display, copy, and share as a `?url=` link — and travel as handshake parameters on each dial. By default they're forgotten when you reload the page. **Remember password** saves them in your browser, unencrypted, and only that endpoint ever receives them. Rejected credentials show as a distinct **unauthorized** state rather than a generic disconnect, and auto-retry stops (replaying a wrong password only earns another refusal).
+Enter the two values under **Settings** in the Control Center. They're kept separate from the URL — so the URL stays safe to display, copy, and share as a `?url=` link — and travel as handshake parameters on each dial. By default they're forgotten when you reload the page or change the endpoint. **Remember password** saves them in your browser, unencrypted, for one endpoint at a time, and only that endpoint ever receives them. Rejected credentials show as a distinct **unauthorized** state rather than a generic disconnect, and auto-retry stops (replaying a wrong password only earns another refusal).
 
 Every node needs the credential configured, since the Control Center attaches to one node at a time.
 
@@ -91,61 +91,139 @@ Whatever the check returns becomes the connection's `ctx`.
 Credentials travel as handshake parameters, so a reverse proxy in front of your node will log them, and the Control Center re-dials every second while disconnected. Use `wss://` and treat this as a lock on a dev tool, not an admin console.
 :::
 
+## Find your way around
+
+The sidebar lists the views. **Queues** appears only when the server runs [`plugin-queue`](/how-to/plugin-queue). The header names the endpoint, its connection state, and how many nodes and connections the cluster has. If the connection drops, a banner says so, the views keep the data they had, and the Control Center retries every second.
+
+### Links
+
+The address bar holds the view, what is selected in it, and its filters, so a reload or the Back button returns you to the same place. Copy the address to point a teammate at one connection, row, job or contract entry.
+
+A link does not name the server: it opens against the endpoint of whoever follows it. To include the endpoint, put `?url=` in front of the `#`:
+
+```
+http://localhost:7777/?url=ws://localhost:3000#/queues?states=failed
+```
+
+A link never holds the inspector password. It does hold the text you typed into a filter.
+
+### Keyboard
+
+| Key | What it does |
+| --- | --- |
+| `1` to `9` | Switch view, in sidebar order |
+| `/` | Focus the filter |
+| `Esc` | Close a menu or a panel, or clear a highlight |
+| `?` | Show the shortcuts |
+| `Space` | Live feed: pause or resume |
+| `e` | Live feed: show only errors, or all |
+| `j` / `k` | Live feed: next or previous event |
+
+### Masked secrets
+
+Collections and Live feed mask a value when its field name looks like a secret, such as `password`, `apiKey` or `accessToken`. Open the row and press **Reveal** to see it. This protects you when you share your screen, and has three limits:
+
+- **It goes by name.** A secret in a field called `value` or `note` is shown.
+- **It happens in the browser.** The value has already left the server. To keep it there, name the field in `inspector({ redact: ['token'] })`: the server then sends `[Redacted]` in payloads, rows, `ctx` and `conn.data`.
+- **It covers only those two views.** A job's input, result and error in Queues, and `ctx` and `conn.data` in a connection's details, are shown as the server sends them. Use `redact` for those.
+
+`conn.env` works the other way round: the server masks every value unless you list its key in `revealEnvKeys`.
+
 ## The views
 
 ### Topology
 
-A hub-and-spoke graph of the whole cluster. The `Adapter · bus` sits at the center (multi-node clusters only — nodes have no direct sockets, they coordinate through the bus), server nodes around it, and each connection around its owning node. Connection nodes are colored by their **wire family** (WebSocket / HTTP / libp2p / loopback), and each server node labels its wire mix (e.g. `3 ws / 2 http`). A side lens lists roles as a color legend, the wire families in play with live counts, the connected users, the rooms, and this node's topics — click a user, a room, or a wire family to highlight its connections across every node. The graph updates on every live event.
+The nodes of the cluster, each with the connections it holds. With two or more nodes, a **Bus** sits between them: it is the Adapter that carries messages from one node to another. A single node has no bus.
 
-When [`@super-line/plugin-auth`](/how-to/plugin-auth) is on the server, each connection node is labelled with the user's **display name** over its role and connection id, instead of a raw user key — so a person holding six connections reads as one person on six wires rather than six identical `user` boxes. Without the plugin (or before a directory row arrives) nodes fall back to role + id.
+- **A node** shows its connections, its events per second over the last 10 seconds, and its errors in the last 60. *Inspected* marks the node you are connected to.
+- **A connection** shows its role and id. With [`plugin-auth`](/how-to/plugin-auth) on the server it leads with the user's display name, so one person with six connections reads as one person six times. The dot is its transport.
+- **A bright line** carried an event in the last 3 seconds. A topic publish names no subscriber and a row change names no receiver, so neither lights up a connection.
 
-### Connections
+The **lens** on the right lists the roles, transports, users and rooms in use. Pick one to highlight its connections on every node; `Esc` or **Clear highlight** ends it. The topics in the lens are those of the inspected node only. In a narrower window the lens folds behind a **Lens** button.
 
-A table of every connection cluster-wide — role, **transport**, id, user, owning node, rooms, and uptime. With `plugin-auth` on the server the **user** column shows the display name over the short user key (the key stays visible — it is what correlates a row with the live feed and the drawer). The transport column is the **wire** each connection was accepted on, shown with a friendly label (`WebSocket`, `HTTP · SSE`, `HTTP · long-poll`, `libp2p`, `Loopback`) and color-keyed to the same wire-family palette as the topology graph — so a mixed-transport cluster is legible at a glance.
-
-<img src="/control-center/connections.png" alt="Control Center connections view — a table of every connection across the cluster with role, id, user, node, rooms, and connected time" class="sl-shot" />
-
-Click a row to open its descriptor — including the wire it came in over — plus a best-effort, **node-local** snapshot of `ctx`, `conn.data`, and, when the role declares one, `conn.env` — the server-vended, client-visible [`env`](/how-to/connection-env). `env` is **masked by default** (the opposite of `ctx`/`data`): values render as `•••` unless the key is allow-listed via `inspector({ revealEnvKeys: [...] })`. A connection owned by another node shows descriptor-only — point the Control Center at that node to read its `ctx`.
-
-With `plugin-auth`, the drawer leads with a **user** section drawn from the auth directory: display name, user key, the user's roles, when the account was created (and whether it is deactivated), and the host's opaque `metadata`. It comes from the directory rather than `ctx`, so unlike `ctx` it is present for connections owned by **any** node.
+Click a node for its details, or a connection for the same panel the Connections view opens. The graph draws the first 500 connections; the Connections view lists them all.
 
 ### Contract
 
-The full contract surface: `shared` and each role, split by direction with a flavor badge (`request` / `event` / `topic`) and an expandable best-effort JSON Schema per message. Entries contributed by a [contract plugin](/concepts/plugins) also carry the plugin's name, so a surface merged from several plugins stays attributable; entries your app declared itself are unmarked.
+Every request, event and topic, grouped by role and direction. Entries under `shared` belong to every role. Filter by name, kind, role, or the [plugin](/concepts/plugins) that added the entry.
+
+Select an entry to read its types as **TypeScript** or as **JSON Schema**, and follow **Show in Live feed** to see its traffic. The types are read from JSON Schema, so custom checks such as refinements are left out, and a part JSON Schema cannot describe, such as a `Date`, shows as `unknown`.
 
 <img src="/control-center/contract.png" alt="Control Center contract view — shared and per-role messages grouped by direction, each with a flavor badge and an expandable JSON Schema payload" class="sl-shot" />
 
-### Plugins
-
-What the server is composed of: every plugin, with its two independent halves — whether a **runtime** plugin of that name is registered, and whether it merged a **contract** fragment — plus the collections and messages that fragment contributed. Most plugins have both halves; the inspector itself is runtime-only. A plugin showing *contract* but not *runtime* is a misconfiguration worth catching: the fragment was merged (so the calls type-check) but no server half is registered, and those requests will fail with `NOT_FOUND` at call time.
-
 ### Collections
 
-Every declared collection, with the plugin that declared it (if any), its schema (fields + primary key) and advisory foreign-key edges, plus a row browser that scans the backend directly — bypassing row policies, since the inspector is a trusted observer. Each row lists its **id**, **created**, **updated**, and full **row** JSON; click a row for the pretty-printed detail. CRDT document collections browse here too, as `{ id, ...snapshot }` doc-rows.
+The rows and documents the server stores, read straight from the backend. [Row policies](/collections/policies) do not apply here, so you see rows that a client cannot. Your own collections come first, then each plugin's.
 
-**Filter** with a builder of `field · operator · value` conditions that AND together and are pushed to the server as a query — so they narrow the **whole** collection, not just the rows already loaded. Operators are offered by field type (strings: `= · ≠ · contains`; numbers: `= ≠ < ≤ > ≥`; booleans: `is`). The **created** and **updated** timestamps are filterable too — `after` / `before` a datetime, or `within last` N minutes/hours/days (evaluated inspector-side, since they live outside the row data). CRDT collections aren't content-queryable, so their filter is an **id contains** substring. A separate **quick-find** box does a client-side substring over the currently-loaded rows. **Sort** by clicking the **id**, **created**, or **updated** column header (toggles ascending/descending), also pushed to the server so it orders the whole collection before paging.
+The table has one column per field; **Columns** picks which ones, remembered per collection. The line above it holds the schema, the primary key, and links to the collections it references. Click a row to read all of it. CRDT documents show up as `{ id, ...snapshot }` rows.
 
-This is also where you watch a queue. [`plugin-queue`](/how-to/plugin-queue)'s three collections — `queueJobs`, `queueSchedules`, `queueSlots` — are deny-all for clients, but the inspector is a trusted observer, so the row browser is a live job list: filter `queueJobs` by status or queue name to see what is pending, running, or failed, sort by **updated** to find the job that just moved, and read `queueSlots` to see which node holds which lease. The [`queue-cluster` example](https://github.com/mertdogar/super-line/tree/main/examples/queue-cluster) ships a Control Center alongside its dashboard for exactly this.
+- **The table is a snapshot.** It says when it was read and how many rows changed since; **Reload** reads it again. An open row stays current on its own.
+- **Filters run on the server**, over the whole collection. The operators depend on the field's type, and all conditions must match. CRDT documents can only be filtered by a part of their id.
+- **Find in loaded rows** searches only the rows already loaded.
+- **Sorting runs on the server** too. Click the header of a text, number or time column; CRDT documents sort by id, created and updated.
+- **Row created** and **row updated** are times the backend keeps. They are not fields of your row. Sorting or filtering by them makes the node read every matching row, so expect it to be slow on a large collection.
 
-The **created** / **updated** columns are per-row store metadata the backend tracks (epoch ms) and the inspector surfaces here — they are Control-Center-only and never part of your row schema. Relay backends (`collections-memory` / `-sqlite`) stamp them on the handling node; the self tier (`collections-pglite`) stamps them once on the central Postgres clock. A store upgraded from before these columns existed backfills its existing rows with the upgrade time. (Sorting a *row* collection by created/updated is done inspector-side, since those timestamps live outside the queryable row data — fine for a dev inspector, not tuned for huge collections.)
+A field whose name looks like a secret is masked, and you cannot filter or sort by it. See [Masked secrets](#masked-secrets).
+
+### Queues
+
+The jobs and schedules of [`plugin-queue`](/how-to/plugin-queue), kept current as they change. The view holds the newest 500 jobs. Filter them by text, queue, status, or how recently they were created. The line above the table counts the running jobs and the share that failed, and shows how many of each queue's slots are in use.
+
+- **Attempts** reads as the attempt the job is on, of the most it may take. A queued job that already failed once shows as *Retrying*.
+- **Duration** runs from the first start to the finish, so it includes the waits between attempts.
+- Finished jobs are deleted after the time in the queue's `retention` setting, so an old job can be missing.
+
+Click a job for its input, result and last error. The list of **schedules** below shows each cron expression with its next and last run. The view is read-only: to cancel or retry a job, call the queue kit from your server.
+
+### Connections
+
+Every client connection in the cluster, with its user, role, node, wire (the transport it came in over), rooms and age. Filter by text, role, node or wire, and click a header to sort.
+
+<img src="/control-center/connections.png" alt="Control Center connections view — a table of every connection across the cluster with role, id, user, node, rooms, and connected time" class="sl-shot" />
+
+Click a row for its details. When the connection is on the inspected node, that includes its `ctx`, `conn.data` and [`conn.env`](/how-to/connection-env), as they were when the panel read them; **Read again** refreshes them. For a connection on another node, enter that node's address in Settings to read them.
+
+With [`plugin-auth`](/how-to/plugin-auth), the panel starts with the user from the auth directory: display name, roles, when the account was created, and its `metadata`. That part is there for connections on any node.
+
+If the connection drops while the panel is open, the panel stays, says when it disconnected, and keeps what was last known.
 
 ### Live feed
 
-Lifecycle churn — `connect` / `disconnect` / `room.add` / `room.remove` / `topic.sub` / `topic.unsub` — published on a reserved channel and fanned out cluster-wide via your Adapter, so an inspector on any one node sees events from every node.
+Everything the cluster does, as it happens: an inspector on one node sees the events of every node.
 
 <img src="/control-center/live-feed.png" alt="Control Center live feed — a real-time stream of lifecycle, message, and collection events with Lifecycle, Requests, Events, and Collections filters" class="sl-shot" />
 
-It also streams **message traffic** — `msg.request` / `msg.response` / `msg.broadcast` / `msg.publish` / `msg.event`, plus `msg.serverRequest` / `msg.serverReply` between nodes — **collection traffic**: row writes and CRDT-document edits (`collection.sub` / `collection.write` / `collection.change`, `crdt.open` / `crdt.write` / `crdt.change` / `crdt.delete`) — and **env traffic**: `env.set`, whenever a connection's server-vended [`env`](/how-to/connection-env) is seeded or updated. Filter by **Lifecycle**, **Requests**, **Events**, **Collections**, or **Env**, pause the stream, and expand any row to inspect its payload (redacted per your `inspector({ redact })` config — an `env.set` row is masked per `revealEnvKeys` instead, same as the connection detail above).
+| Group | Events |
+| --- | --- |
+| **Lifecycle** | `connect`, `disconnect`, `room.add`, `room.remove`, `topic.sub`, `topic.unsub` |
+| **Requests** | `msg.request`, `msg.response`, and `msg.serverRequest`, `msg.serverReply` for requests the server sends |
+| **Events** | `msg.event`, `msg.broadcast`, `msg.publish` |
+| **Collections** | `collection.sub`, `collection.unsub`, `collection.write`, `collection.change`, `crdt.open`, `crdt.write`, `crdt.close`, `crdt.change`, `crdt.delete` |
+| **Env** | `env.set`, when a connection's [`env`](/how-to/connection-env) is set |
 
-Requests that fail are in the feed too, including the ones that never reach a handler: a validation error, a middleware rejection and an unknown method each show a `msg.request` with the input the client sent, followed by a `msg.response` with the error's code and message. That input is raw, so `redact` masks only the field names you list: a secret sent under a misspelled field name is shown.
+**What it keeps.** The feed starts when the page connects; nothing from before is there. It holds the newest 5,000 events, and up to 1,000 older errors together with their requests. The line above the table says from when on it is complete. It goes on collecting while you are in another view.
 
-CRDT deltas are opaque on the wire, so a `crdt.write` / `crdt.open` row expands to the **decoded post-merge document snapshot** the server validated — the readable state *after* the edit, not the binary delta — while a `crdt.change` fan-out shows the writer `origin` and delta size. A server-side agent co-writing a document (as in [`examples/ai-canvas`](https://github.com/mertdogar/super-line/tree/main/examples/ai-canvas)) therefore shows up as `crdt.write` rows stamped with its `origin`.
+**Finding an event.** Filter by text, type, node, wire, time window, latency or size, or press **Errors** to see only failures. From a connection's details, **Show in feed** limits the feed to that connection. **Pause** holds the rows still while new events are counted. Sorting by time, size or latency pauses too. **Export** saves the listed events as JSON, JSONL or CSV, with likely secrets masked.
+
+**Reading a row.** Click it for the payload, with links to the connection, the contract entry or the row it is about.
+
+- A request and its response are two rows. A failed response shows its [error code](/how-to/errors#codes) in red.
+- Requests that never reach a handler are here too. A validation error, a middleware rejection and an unknown method each show a `msg.request` with the input the client sent, then a `msg.response` with the error. That input is raw: a secret sent under a misspelled field name gets past both `redact` and the masking.
+- A row change appears once for every node that applies it.
+- A `crdt.write` or `crdt.open` row shows the document as it was after the edit, because the delta itself is binary. A `crdt.change` row shows only who made the change (`origin`) and its size.
 
 <img src="/control-center/live-feed-payload.png" alt="Control Center live feed with a broadcast row expanded to show its JSON payload" class="sl-shot" />
 
+### Plugins
+
+The plugins the server runs, and the collections and contract entries each one adds, as links.
+
+- **Runtime only** is normal: the plugin adds behavior and nothing to the contract. The inspector itself is one.
+- **Contract only** is a mistake: the contract includes the plugin, so its calls type-check, but its server half is not registered. Its requests fail with `NOT_FOUND`.
+
 ### Settings
 
-Point the Control Center at a different node. The inspector-connection URL is saved to your browser and reused next time; the status dot shows the live socket state. **Recent endpoints** lists the last five that answered, so you can switch between nodes in one click. A URL with a query string is left out of that list, because it can carry a token.
+**Inspector connection** sets which node you inspect, and the [credentials](#locking-the-inspector) for it. The URL is saved to your browser and reused next time. **Recent endpoints** lists the last five that answered, so you can switch between nodes in one click. A URL with a query string is left out of that list, because it can carry a token.
 
 **Appearance** sets the theme: Dark (the default), Light, or System, which follows your operating system. The choice is saved to your browser.
 
@@ -153,8 +231,8 @@ Point the Control Center at a different node. The inspector-connection URL is sa
 
 ### Resources
 
-A handful of jump-off cards — the home page, the documentation, the GitHub repo, and the `@super-line/*` packages on npm — so you can get from inspecting a cluster to the docs or source in one click.
+How to read each view, starting with the one you came from, with links to the matching docs, the source and the packages on npm.
 
 ## How it works
 
-Everything rides the WebSocket transport super-line already owns — the Control Center is itself a super-line-style client on the reserved channel. Contract structure comes from the in-process contract object; field-level schemas use the optional [`@standard-community/standard-json`](https://github.com/standard-community/standard-json) bridge when present, falling back to structure-only otherwise. Cluster reads come from the [presence registry](/how-to/introspection-and-presence); live events — lifecycle, message, and collection traffic — reuse the same Adapter pub/sub fan-out as rooms and topics, so a single inspector sees the whole cluster.
+The Control Center is itself a client: it connects over the WebSocket transport to a reserved connection class that the inspector plugin adds. Contract structure comes from the contract object in the server process. Schemas are described as JSON Schema by the optional [`@standard-community/standard-json`](https://github.com/standard-community/standard-json) converter, or else by the JSON Schema support of your validation library; when neither can, the entry shows without types. The list of nodes and connections comes from the [presence registry](/how-to/introspection-and-presence). Live events use the same Adapter as rooms and topics, and nodes publish them only while a Control Center is connected somewhere in the cluster.

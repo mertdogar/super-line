@@ -59,7 +59,7 @@ policies: {
 
 ## Advisory foreign keys
 
-`references` on a contract collection is metadata that feeds the Control Center schema graph and the [TanStack adapter's](/collections/tanstack-db) join hints. Turn on an opt-in existence check with `checkReferences: true` on the server — an insert/update whose reference points at a missing row is then rejected.
+`references` on a contract collection is metadata that feeds the Control Center's Collections view and the [TanStack adapter's](/collections/tanstack-db) join hints. Turn on an opt-in existence check with `checkReferences: true` on the server — an insert/update whose reference points at a missing row is then rejected.
 
 It's **advisory**: best-effort under `relay` clustering (no global serialization point), with no cascades, and it doesn't resolve intra-batch parent-then-child references. For strict integrity, use a [`self` backend](/collections/backends) or route the write through a request handler. See [Backends & clustering](/collections/backends#advisory-foreign-keys) for the trade-offs.
 

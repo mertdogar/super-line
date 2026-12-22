@@ -218,7 +218,7 @@ The `self` tier has no cold-start gap. Each node's replica is fed from the centr
 - no cascades,
 - doesn't resolve intra-batch parent-then-child references.
 
-For strict referential integrity, use a **`self` backend** (a central Postgres serialization point) or route the write through a request handler that checks explicitly. The metadata still feeds the Control Center schema graph and the [TanStack adapter's](/collections/tanstack-db) join hints regardless of whether the check is on.
+For strict referential integrity, use a **`self` backend** (a central Postgres serialization point) or route the write through a request handler that checks explicitly. The metadata still feeds the Control Center's Collections view and the [TanStack adapter's](/collections/tanstack-db) join hints regardless of whether the check is on.
 
 ## Next
 

@@ -478,11 +478,13 @@ export function chatContract<S extends Schema = Schema<string, string>, D extend
       memberships: {
         schema: membershipSchema,
         key: 'id',
+        indexes: [['userId'], ['channelId']],
         references: { userId: 'users', channelId: 'channels' },
       },
       messages: {
         schema: messageSchema(content),
         key: 'id',
+        indexes: [['channelId', 'createdAt']],
         references: { authorId: 'users', channelId: 'channels' },
       },
       messageParts: {

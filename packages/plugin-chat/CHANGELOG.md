@@ -3,6 +3,12 @@
 Generated from conventional commits by [git-cliff](https://git-cliff.org) —
 run `pnpm changelog` rather than editing by hand.
 
+## [plugin-chat-v0.13.1] — 2026-12-22
+
+### Bug Fixes
+
+- **plugin-chat:** Load one message's parts without reading every part ([6608986])
+
 ## [plugin-chat-v0.13.0] — 2026-12-22
 
 ### Features

@@ -3,6 +3,12 @@
 Generated from conventional commits by [git-cliff](https://git-cliff.org) —
 run `pnpm changelog` rather than editing by hand.
 
+## [collections-cloudflare-v0.3.6] — 2026-12-22
+
+### Bug Fixes
+
+- **collections-sqlite,collections-cloudflare:** Find rows by key in a collection stored as one JSON column ([a63ec4b])
+
 ## [collections-cloudflare-v0.3.5] — 2026-12-22
 
 ### Bug Fixes

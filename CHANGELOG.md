@@ -5,6 +5,17 @@ run `pnpm changelog` rather than editing by hand.
 
 ## 2026-12-22
 
+### Bug Fixes
+
+- **plugin-chat:** Load one message's parts without reading every part ([6608986])
+- **collections-sqlite,collections-cloudflare:** Find rows by key in a collection stored as one JSON column ([a63ec4b])
+
+### Documentation
+
+- **changelog:** Root aggregate for collections-sqlite 0.5.3, collections-cloudflare 0.3.5, plugin-chat 0.13.0 ([9d901f9])
+
+## 2026-12-22
+
 ### Features
 
 - **plugin-chat:** Index messages by channel and time, and memberships by user and channel ([0c30b86])

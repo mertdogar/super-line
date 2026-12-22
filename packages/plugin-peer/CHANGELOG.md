@@ -3,6 +3,12 @@
 Generated from conventional commits by [git-cliff](https://git-cliff.org) —
 run `pnpm changelog` rather than editing by hand.
 
+## [plugin-peer-v0.1.1] — 2026-12-22
+
+### Bug Fixes
+
+- **plugin-peer:** Keep a connecting link when its connection reports failed, so a later candidate can still open it ([6af5dc6])
+
 ## [plugin-peer-v0.1.0] — 2026-11-25
 
 ### Features

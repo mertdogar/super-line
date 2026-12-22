@@ -7,6 +7,16 @@ run `pnpm changelog` rather than editing by hand.
 
 ### Bug Fixes
 
+- **plugin-peer:** End a re-join when the link to the creator opens after all, so a working room no longer closes as lost ([6b484ef])
+
+### Documentation
+
+- **changelog:** Root aggregate for plugin-peer 0.1.1 ([be2504f])
+
+## 2026-12-22
+
+### Bug Fixes
+
 - **plugin-peer:** Keep a connecting link when its connection reports failed, so a later candidate can still open it ([6af5dc6])
 
 ### Documentation

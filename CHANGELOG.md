@@ -7,6 +7,17 @@ run `pnpm changelog` rather than editing by hand.
 
 ### Bug Fixes
 
+- **plugin-peer:** Keep a connecting link when its connection reports failed, so a later candidate can still open it ([6af5dc6])
+
+### Documentation
+
+- **control-center:** Retake the six screenshots in the current design, with matching alt text ([5213693])
+- **changelog:** Root aggregate for server 0.28.1, collections-cloudflare 0.3.4, control-center 0.16.1 ([8acb421])
+
+## 2026-12-22
+
+### Bug Fixes
+
 - **collections-cloudflare:** Read one remote row by its key alone, so the Control Center can open it ([d80fb51])
 - **control-center,collections-cloudflare:** Show the server's error message, and say which filter remote rows need ([1a3ceb6])
 - **control-center:** Name the Cloudflare wire instead of showing it as unknown ([d9c55a5])

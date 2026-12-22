@@ -2,13 +2,11 @@ import { useEffect, useState } from 'react'
 import { authClient } from '@super-line/plugin-auth/client'
 import { SuperLineAuthProvider, useAuth } from '@super-line/plugin-auth/react'
 import { useEnv } from '@super-line/react'
-import { createSuperLineClient } from '@super-line/client'
-import { devtoolsPlugin } from '@super-line/plugin-devtools'
 import { Workspace } from '@/components/workspace'
 import { Button } from '@/components/ui/button'
-import { chat } from '@/contract'
+import type { chat } from '@/contract'
+import { authOptions } from '@/lib/auth'
 import { assertionKind, readClaims, WIRE_LABEL, type BearerInfo } from '@/lib/jwt'
-import { transport } from '@/lib/transport'
 
 /**
  * The second way into this app: a connection authenticated by a bearer assertion instead of the access
@@ -25,10 +23,7 @@ export function JwtSession({ token, onExit }: { token: string; onExit: () => voi
       authedRole: 'user',
       tokenParam: 'jwt', // → params:{ jwt } → authMethod 'jwt' / 'jwt-sealed'
       resolveToken: async () => ({ token }),
-      // its own devtools instance too — this session is independent of the app-wide one, so the panel
-      // lists it as a separate client rather than folding it into the same story
-      connect: ({ role, params }) =>
-        createSuperLineClient(chat, { transport, role: role as 'user', params, plugins: [devtoolsPlugin()] }),
+      connect: authOptions.connect,
     }),
   )
   useEffect(() => () => auth.client.close(), [auth])

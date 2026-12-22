@@ -307,11 +307,14 @@ creator's own connect timeout removes a member from the list it sends in admissi
   channel close to `setImmediate`, which then runs against a closed connection), and that channel kept the
   Node process alive (2 of 15 probe runs hung, 0 of 23 with the wait). Browsers are unaffected by it.
 - **Farewells are delivered before the close.** `bye` and `end` are sent on the control channel, then the
-  control channel alone is closed; the user channels and the peer connection close after it reports
-  `close`. libdatachannel's peer connection `close()` drops data still in flight, so the old
-  send-then-close lost every `bye` (browser behaviour was not measured; the wait costs one round trip).
-  The receiver gets the farewell strictly before any close on that link, because the control channel is
-  ordered.
+  sender waits for the **other end** to close that channel, which it does as soon as it hears the farewell
+  (or for a farewell crossing it, when both leave at once), and only then closes its channels and the peer
+  connection; a silent end is given up on after the 1 s grace. libdatachannel's peer connection `close()`
+  drops data still in flight, so send-then-close lost every `bye`. 0.1.0 to 0.1.2 closed the control
+  channel themselves and waited for its `close` event, but libdatachannel reports a local close at once, not
+  after a round trip: 12 of 2,840 `end`s were lost over node-datachannel, and those joiners re-joined for
+  about 30 s and closed with `lost`. Waiting for the other end lost 0 of 2,000. Chrome 159 lost 0 of 2,200
+  with the old order.
 - **Implementations that negotiate on their own.** libdatachannel sets a local offer as soon as the first
   channel is created and never fires `negotiationneeded`, answers a remote offer inside
   `setRemoteDescription`, treats a parameterless `setLocalDescription()` as a no-op, and does implicit

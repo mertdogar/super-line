@@ -933,6 +933,25 @@ describe('reconnect and re-join', () => {
     })
   }
 
+  it('members hear the end when closing the connection drops data that is still on its way', async () => {
+    const { connect } = setup({ libdatachannel: true })
+    const { host, ra, rb } = await mesh(connect)
+    const reasons = [closes(ra), closes(rb)]
+    const transitions = [states(ra), states(rb)]
+    host.leave()
+    await waitFor(() => reasons.every((r) => r.length === 1))
+    expect(reasons).toEqual([['ended'], ['ended']])
+    expect(transitions).toEqual([['closed'], ['closed']])
+  })
+
+  it('two members leaving at the same moment close their link without waiting for each other to time out', async () => {
+    const { net, connect } = setup({ libdatachannel: true })
+    const { ra, rb } = await mesh(connect)
+    ra.leave()
+    rb.leave()
+    await waitFor(() => net.connections().every((pc) => pc.closed), { timeout: 500, label: 'every link closed' })
+  })
+
   it('an end from a member that is not the creator is ignored', async () => {
     const { net, connect } = setup()
     net.filter = (owner, channelId, data) =>

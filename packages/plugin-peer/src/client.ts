@@ -445,6 +445,12 @@ export function peerClient<C extends Contract, R extends RoleOf<C>, Ch extends P
       if (d && (d.type === 'offer' || d.type === 'answer')) sendSignal({ kind: d.type, sdp: d.sdp })
     }
 
+    const parseControl = (data: string | ArrayBuffer): { t?: unknown } | undefined => {
+      try {
+        return JSON.parse(typeof data === 'string' ? data : new TextDecoder().decode(data))
+      } catch {}
+    }
+
     const sendControl = (msg: object) => {
       const dc = dcs[0]
       if (dc?.readyState !== 'open') return false
@@ -472,11 +478,11 @@ export function peerClient<C extends Contract, R extends RoleOf<C>, Ch extends P
       const closed = () => {
         if (--left === 0) finish()
       }
-      const shut = (dc: RTCDataChannel, then = closed) => {
-        if (dc.readyState === 'closed') return then()
+      const shut = (dc: RTCDataChannel) => {
+        if (dc.readyState === 'closed') return closed()
         dc.onclose = () => {
           dc.onclose = null
-          then()
+          closed()
         }
         try {
           dc.close()
@@ -484,10 +490,15 @@ export function peerClient<C extends Contract, R extends RoleOf<C>, Ch extends P
       }
       if (!dcs.length) finish()
       else if (said) {
-        shut(dcs[0]!, () => {
-          for (const dc of dcs.slice(1)) shut(dc)
-          closed()
-        })
+        // our own close can report before the farewell arrives: wait for the other end to close the channel, or to be leaving too
+        const control = dcs[0]!
+        control.onclose = () => dcs.forEach(shut)
+        control.onmessage = (ev: MessageEvent<string | ArrayBuffer>) => {
+          const t = parseControl(ev.data)?.t
+          if (t !== 'bye' && t !== 'end') return
+          control.onmessage = null
+          dcs.forEach(shut)
+        }
       } else for (const dc of dcs) shut(dc)
     }
 
@@ -545,10 +556,7 @@ export function peerClient<C extends Contract, R extends RoleOf<C>, Ch extends P
     }
 
     function control(data: string | ArrayBuffer) {
-      let msg: unknown
-      try {
-        msg = JSON.parse(typeof data === 'string' ? data : new TextDecoder().decode(data))
-      } catch {}
+      const msg = parseControl(data)
       if (!helloOk) {
         const hello = helloSchema.safeParse(msg)
         if (!hello.success || hello.data.from !== peerId || hello.data.to !== selfId || hello.data.roomKey !== room.key) {
@@ -559,9 +567,12 @@ export function peerClient<C extends Contract, R extends RoleOf<C>, Ch extends P
         for (const [index, d] of early.splice(0)) deliver(index, d)
         return
       }
-      const t = (msg as { t?: unknown } | undefined)?.t
+      const t = msg?.t
       if (t === 'bye') removeMember(room, peerId)
-      else if (t === 'end' && peerId === room.creator) closeRoom(room, 'ended')
+      else if (t === 'end' && peerId === room.creator) {
+        release()
+        closeRoom(room, 'ended')
+      }
     }
 
     function setup(dc: RTCDataChannel, index: number) {

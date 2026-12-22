@@ -11,12 +11,14 @@
 // browser: creating the first channel sets a local offer at once and never fires
 // `negotiationneeded`, a remote offer is answered inside `setRemoteDescription`, a parameterless
 // `setLocalDescription()` does nothing, and `remoteDescription` is an empty description, not
-// `null`, before one is set.
+// `null`, before one is set. Data takes a few milliseconds to arrive, a channel reports its own
+// close without waiting for it, and closing the peer connection drops what has not arrived.
 
 type Handler<E> = ((ev: E) => void) | null
 type Data = string | ArrayBuffer
 
 const later = (fn: () => void) => void setTimeout(fn, 0)
+const TRANSIT_MS = 5
 const tick = () => new Promise<void>((resolve) => setTimeout(resolve, 0))
 const domError = (name: string, message: string) => Object.assign(new Error(message), { name })
 
@@ -59,9 +61,14 @@ export class FakeDataChannel {
     const out = this.owner.net.filter ? this.owner.net.filter(this.owner.owner, this.id, payload) : payload
     if (out === undefined) return
     const peer = this.peer
-    later(() => {
+    this.transit(() => {
+      if (this.owner.net.libdatachannel && this.owner.closed) return
       if (peer?.readyState === 'open') peer.onmessage?.({ data: out } as MessageEvent<Data>)
     })
+  }
+
+  private transit(arrive: () => void): void {
+    setTimeout(arrive, this.owner.net.libdatachannel ? TRANSIT_MS : 0)
   }
 
   close(): void {
@@ -73,7 +80,7 @@ export class FakeDataChannel {
       this.onclose?.(new Event('close'))
     })
     const peer = this.peer
-    later(() => peer?.remoteClosed())
+    this.transit(() => peer?.remoteClosed())
   }
 
   remoteClosed(): void {

@@ -354,7 +354,7 @@ describe('plugin-auth — resolveToken + AuthState.error (Phase 2)', () => {
     })
     await ac.ready
     expect(ac.state.status).toBe('guest')
-    expect(ac.state.error).toMatchObject({ reason: expect.any(String) })
+    expect(ac.state.error).toEqual({ reason: 'bearer assertion failed verification' })
     ac.client.close()
   })
 })

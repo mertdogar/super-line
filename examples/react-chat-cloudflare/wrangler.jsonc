@@ -1,5 +1,6 @@
-// One Worker, one Durable Object class, one D1 database. The Worker serves the page from ./dist and Better Auth on
-// /api/auth/* against D1, and forwards a member's WebSocket upgrade on /ws?org=<id> to that org's Durable Object.
+// One Worker, one Durable Object class, one D1 database, one R2 bucket. The Worker serves the page from ./dist, Better
+// Auth on /api/auth/* against D1 and attached files on /api/files from R2, and forwards a member's WebSocket upgrade on
+// /ws?org=<id> to that org's Durable Object.
 {
   "$schema": "node_modules/wrangler/config-schema.json",
   "name": "super-line-react-chat-cloudflare",
@@ -22,6 +23,8 @@
       "migrations_dir": "migrations"
     }
   ],
+  // Attached files. `wrangler dev` keeps them on this machine
+  "r2_buckets": [{ "binding": "FILES", "bucket_name": "react-chat-cloudflare-files" }],
   "durable_objects": {
     "bindings": [{ "name": "ORGS", "class_name": "OrgNode" }]
   },

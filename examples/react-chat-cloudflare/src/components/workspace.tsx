@@ -43,7 +43,7 @@ function OrgChat({ me, org, orgs }: { me: string; org: Org; orgs: Org[] }): Reac
   if (refused) return <NoAccess />
   return (
     <SuperLineProvider client={client}>
-      <ChatProvider me={me}>
+      <ChatProvider me={me} orgId={org.id}>
         <Shell org={org} orgs={orgs} />
       </ChatProvider>
     </SuperLineProvider>

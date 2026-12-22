@@ -3,7 +3,7 @@ import { eq } from '@super-line/core'
 import { useCollection } from '@super-line/react'
 import { ChatProvider as PluginChatProvider, useChat as useMaybeChat } from '@super-line/plugin-chat/react'
 import type { ChatClient } from '@super-line/plugin-chat/client'
-import type { chat, Membership, User, UserPresence } from '@/contract'
+import type { chat, Membership, Reaction, User, UserPresence } from '@/contract'
 
 // The plugin's registered module-level hooks, re-exported so components have one import site beside
 // the app-level extras below.
@@ -18,6 +18,7 @@ export function useChat(): ChatClient<typeof chat> {
 
 interface ChatExtra {
   me: string
+  orgId: string
   /** userId → user row, from the public directory (author names + deactivated badges). */
   users: Map<string, User>
   /** my membership rows across all channels (own rows are a STABLE read filter — never goes deaf). */
@@ -32,7 +33,7 @@ const ExtraCtx = createContext<ChatExtra | null>(null)
  * — nothing to construct here; the app only adds its own reads (users
  * directory, live presence, my memberships) over the registered `useCollection`.
  */
-export function ChatProvider({ me, children }: { me: string; children: ReactNode }): ReactNode {
+export function ChatProvider({ me, orgId, children }: { me: string; orgId: string; children: ReactNode }): ReactNode {
   const { rows: users } = useCollection('users')
   const myQuery = useMemo(() => ({ filter: eq('userId', me) }), [me])
   const { rows: myMemberships } = useCollection('memberships', myQuery)
@@ -45,7 +46,7 @@ export function ChatProvider({ me, children }: { me: string; children: ReactNode
   )
 
   const usersMap = useMemo(() => new Map(users.map((u) => [u.id, u])), [users])
-  const extra = useMemo<ChatExtra>(() => ({ me, users: usersMap, myMemberships, online }), [me, usersMap, myMemberships, online])
+  const extra = useMemo<ChatExtra>(() => ({ me, orgId, users: usersMap, myMemberships, online }), [me, orgId, usersMap, myMemberships, online])
 
   return (
     <PluginChatProvider userId={me} presenceTimeoutMs={Infinity}>
@@ -68,6 +69,7 @@ function useExtra(): ChatExtra {
 }
 
 export const useMe = (): string => useExtra().me
+export const useOrgId = (): string => useExtra().orgId
 export const useUsers = (): Map<string, User> => useExtra().users
 export const useMyMemberships = (): Membership[] => useExtra().myMemberships
 export const useOnline = (): Set<string> => useExtra().online
@@ -76,4 +78,16 @@ export const useOnline = (): Set<string> => useExtra().online
 export function useMyRole(channelId: string): Membership['role'] | undefined {
   const mine = useMyMemberships()
   return mine.find((m) => m.channelId === channelId)?.role
+}
+
+/** messageId → its reactions, oldest first. Mount it for a member: the server decides what you may read when it starts. */
+export function useReactions(channelId: string): Map<string, Reaction[]> {
+  const query = useMemo(() => ({ filter: eq('channelId', channelId) }), [channelId])
+  const { rows } = useCollection('reactions', query)
+  return useMemo(() => {
+    const byMessage = new Map<string, Reaction[]>()
+    for (const reaction of [...rows].sort((a, b) => a.createdAt - b.createdAt))
+      byMessage.set(reaction.messageId, [...(byMessage.get(reaction.messageId) ?? []), reaction])
+    return byMessage
+  }, [rows])
 }

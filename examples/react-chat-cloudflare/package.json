@@ -12,6 +12,7 @@
   },
   "dependencies": {
     "@radix-ui/react-dialog": "^1.1.6",
+    "@radix-ui/react-popover": "^1.4.1",
     "@super-line/client": "workspace:*",
     "@super-line/collections-cloudflare": "workspace:*",
     "@super-line/collections-crdt-cloudflare": "workspace:*",

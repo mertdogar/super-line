@@ -1,12 +1,16 @@
-import { useState, type KeyboardEvent } from 'react'
-import { FileText, Hash, Lock, Menu, Pencil, Send, Trash2, Users } from 'lucide-react'
+import { useState } from 'react'
+import { FileText, Hash, Lock, Menu, Pencil, Trash2, Users } from 'lucide-react'
+import { useClient } from '@super-line/react'
+import { Attachments } from '@/components/attachments'
 import { Avatar } from '@/components/avatar'
+import { Composer } from '@/components/composer'
 import { MembersPanel } from '@/components/members-panel'
+import { ReactionBar, ReactionPicker } from '@/components/reactions'
 import { Button } from '@/components/ui/button'
 import { ChatInput } from '@/components/ui/chat/chat-input'
 import { ChatMessageList } from '@/components/ui/chat/chat-message-list'
-import type { Channel, Message } from '@/contract'
-import { useChat, useMessages, useUsers } from '@/lib/chat'
+import type { Channel, Message, Reaction, ReactionEmoji } from '@/contract'
+import { useChat, useMessages, useReactions, useUsers } from '@/lib/chat'
 import { cn } from '@/lib/utils'
 
 const GROUP_WINDOW = 5 * 60 * 1000 // group consecutive messages from the same author within 5 min
@@ -89,20 +93,18 @@ export function ChannelView({ myUserId, channel, isMember, onOpenNav, docOpen, o
           ) : (
             <ChatMessageList className="flex-1">
               <MessageRows
+                channelId={channel.id}
                 items={messages}
                 myUserId={myUserId}
                 nameOf={nameOf}
-                onEdit={(id, content) => void chat.editMessage(id, { content }).catch(() => {})}
+                onEdit={(m, text) => void chat.editMessage(m.id, { content: { text, attachments: m.content?.attachments ?? [] } }).catch(() => {})}
                 onDelete={(id) => void chat.deleteMessage(id).catch(() => {})}
               />
             </ChatMessageList>
           )}
 
           {isMember && (
-            <Composer
-              channelName={channel.name}
-              onSend={(text) => void chat.send(channel.id, text).catch(() => {})}
-            />
+            <Composer channelId={channel.id} channelName={channel.name} />
           )}
         </div>
 
@@ -131,19 +133,25 @@ function JoinGate({ channel, pending, onJoin }: { channel: Channel; pending: boo
   )
 }
 
+const NO_REACTIONS: Reaction[] = []
+
 function MessageRows({
+  channelId,
   items,
   myUserId,
   nameOf,
   onEdit,
   onDelete,
 }: {
+  channelId: string
   items: Message[]
   myUserId: string
   nameOf: (id: string) => string
-  onEdit: (id: string, content: string) => void
+  onEdit: (m: Message, text: string) => void
   onDelete: (id: string) => void
 }): React.JSX.Element {
+  const client = useClient()
+  const reactions = useReactions(channelId)
   const rows: React.ReactNode[] = []
   let lastDay = ''
   let lastFrom = ''
@@ -165,6 +173,10 @@ function MessageRows({
         author={nameOf(m.authorId)}
         grouped={grouped}
         mine={m.authorId === myUserId}
+        myUserId={myUserId}
+        nameOf={nameOf}
+        reactions={reactions.get(m.id) ?? NO_REACTIONS}
+        onReact={(emoji, on) => void client?.react({ messageId: m.id, emoji, on }).catch(() => {})}
         onEdit={onEdit}
         onDelete={onDelete}
       />,
@@ -181,6 +193,10 @@ function MessageRow({
   author,
   grouped,
   mine,
+  myUserId,
+  nameOf,
+  reactions,
+  onReact,
   onEdit,
   onDelete,
 }: {
@@ -188,12 +204,18 @@ function MessageRow({
   author: string
   grouped: boolean
   mine: boolean
-  onEdit: (id: string, content: string) => void
+  myUserId: string
+  nameOf: (id: string) => string
+  reactions: Reaction[]
+  onReact: (emoji: ReactionEmoji, on: boolean) => void
+  onEdit: (m: Message, text: string) => void
   onDelete: (id: string) => void
 }): React.JSX.Element {
   const [editing, setEditing] = useState(false)
   const [draft, setDraft] = useState('')
-  const text = m.content ?? ''
+  const [picking, setPicking] = useState(false)
+  const text = m.content?.text ?? ''
+  const attachments = m.content?.attachments ?? []
 
   const startEdit = (): void => {
     setDraft(text)
@@ -202,7 +224,7 @@ function MessageRow({
   const commit = (): void => {
     const next = draft.trim()
     setEditing(false)
-    if (next && next !== text) onEdit(m.id, next)
+    if (next !== text && (next || attachments.length > 0)) onEdit(m, next)
   }
 
   return (
@@ -254,25 +276,37 @@ function MessageRow({
             {m.editedAt && <span className="ml-1 text-xs text-muted-foreground">(edited)</span>}
           </div>
         )}
+        <Attachments attachments={attachments} />
+        <ReactionBar reactions={reactions} myUserId={myUserId} nameOf={nameOf} onReact={onReact} />
       </div>
-      {mine && !editing && (
-        <div className="hidden shrink-0 items-start gap-1 group-hover:flex">
-          <button
-            type="button"
-            onClick={startEdit}
-            aria-label="Edit message"
-            className="grid h-6 w-6 place-items-center rounded text-muted-foreground hover:bg-muted hover:text-foreground"
-          >
-            <Pencil className="h-3.5 w-3.5" />
-          </button>
-          <button
-            type="button"
-            onClick={() => onDelete(m.id)}
-            aria-label="Delete message"
-            className="grid h-6 w-6 place-items-center rounded text-muted-foreground hover:bg-muted hover:text-destructive"
-          >
-            <Trash2 className="h-3.5 w-3.5" />
-          </button>
+      {!editing && (
+        <div
+          className={cn(
+            'flex shrink-0 items-start gap-1 opacity-0 group-focus-within:opacity-100 group-hover:opacity-100',
+            picking && 'opacity-100',
+          )}
+        >
+          <ReactionPicker open={picking} onOpenChange={setPicking} onPick={(emoji) => onReact(emoji, true)} />
+          {mine && (
+            <>
+              <button
+                type="button"
+                onClick={startEdit}
+                aria-label="Edit message"
+                className="grid h-6 w-6 place-items-center rounded text-muted-foreground hover:bg-muted hover:text-foreground"
+              >
+                <Pencil className="h-3.5 w-3.5" />
+              </button>
+              <button
+                type="button"
+                onClick={() => onDelete(m.id)}
+                aria-label="Delete message"
+                className="grid h-6 w-6 place-items-center rounded text-muted-foreground hover:bg-muted hover:text-destructive"
+              >
+                <Trash2 className="h-3.5 w-3.5" />
+              </button>
+            </>
+          )}
         </div>
       )}
     </div>
@@ -301,41 +335,6 @@ function Empty({ channelName }: { channelName: string }): React.JSX.Element {
       <p className="text-muted-foreground">
         This is the very beginning of the <span className="font-semibold">#{channelName}</span> channel. Say hello 👋
       </p>
-    </div>
-  )
-}
-
-function Composer({ channelName, onSend }: { channelName: string; onSend: (text: string) => void }): React.JSX.Element {
-  const [text, setText] = useState('')
-
-  const submit = () => {
-    const trimmed = text.trim()
-    if (!trimmed) return
-    setText('')
-    onSend(trimmed)
-  }
-
-  const onKeyDown = (e: KeyboardEvent<HTMLTextAreaElement>) => {
-    if (e.key === 'Enter' && !e.shiftKey) {
-      e.preventDefault()
-      submit()
-    }
-  }
-
-  return (
-    <div className="px-4 pb-4">
-      <div className="flex items-end gap-2 rounded-lg border border-input bg-background p-1.5 shadow-sm focus-within:ring-2 focus-within:ring-ring">
-        <ChatInput
-          value={text}
-          onChange={(e) => setText(e.target.value)}
-          onKeyDown={onKeyDown}
-          placeholder={`Message #${channelName}`}
-          className="h-auto max-h-40 min-h-[40px] resize-none border-0 shadow-none focus-visible:ring-0"
-        />
-        <Button size="icon" onClick={submit} disabled={!text.trim()} aria-label="Send message">
-          <Send className="h-4 w-4" />
-        </Button>
-      </div>
     </div>
   )
 }

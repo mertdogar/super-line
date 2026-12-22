@@ -1,12 +1,15 @@
 # example: react-chat-cloudflare
 
 A multi-tenant, Slack-shaped chat on Cloudflare. Accounts and organizations are in one **D1** database. Each
-organization's channels, messages and documents are in its own **Durable Object**.
+organization's channels, messages, reactions and documents are in its own **Durable Object**. Attached files are in one
+private **R2** bucket.
 
 ```
 browser ── /api/auth/* ──▶ Worker ──▶ D1: users, sessions, organizations, members, invitations
         ── /ws?org=<id> ─▶ Worker: is there a session, and is this person in this org? (D1)
                              └──▶ the org's Durable Object: channels, messages, documents, who is online
+        ── /api/files ───▶ Worker: the same check, then the object says whether you are in the channel
+                             └──▶ R2: the bytes
 ```
 
 - **[Better Auth](https://better-auth.com)** with its organization plugin owns accounts, organizations and invitations.
@@ -43,12 +46,15 @@ Tabs of one browser share the session cookie, so a second person needs a private
 - **A wake.** Close any open document, stay idle for 15 seconds, then send a message. The terminal prints
   `org node constructed` again: the object had left memory and came back, and neither window reconnected.
 - **The channel document.** Press **Doc** in two windows and type in both.
+- **Reactions.** Point at a message and press the smiley. Press an emoji under a message to add yours or take it back.
+- **Files.** Use the paperclip, paste, or drop files on the message box: up to 10 per message, 25 MB each.
 
 ## Deploy it
 
 ```bash
 pnpm exec wrangler login
 pnpm exec wrangler d1 create react-chat-cloudflare   # paste the id it prints into wrangler.jsonc
+pnpm exec wrangler r2 bucket create react-chat-cloudflare-files
 pnpm run deploy                                      # vite build, D1 migration, wrangler deploy
 pnpm exec wrangler secret put BETTER_AUTH_SECRET     # for example, from `openssl rand -base64 32`
 pnpm tail                                            # live logs
@@ -66,6 +72,9 @@ Anyone who can reach the URL can sign up and create an organization.
     It never queries D1, and no code in it names another organization.
 - **`src/contract.ts`** is what a node serves. plugin-chat normally sits beside plugin-auth, which provides the `users`
   and `userPresence` collections. Better Auth replaces plugin-auth here, so the contract declares both itself.
+- **Reactions and files are this example's own**, added beside plugin-chat. The contract declares two more collections:
+  `reactions`, which clients read live and change through a `react` request, and `files`, which only the server sees.
+  plugin-chat's hooks connect them to messages, so deleting a message or a channel deletes its reactions and files.
 - **`src/components/workspace.tsx`** opens one connection, to the organization in the address bar.
 - **`migrations/`** holds Better Auth's schema as plain SQL.
 
@@ -86,6 +95,14 @@ Anyone who can reach the URL can sign up and create an organization.
   session. Until then they cannot be added to a private channel.
 - **Presence means "has a socket open".** The node hears nothing between events, so it writes a row on connect and
   disconnect instead of tracking heartbeats.
+- **The bucket is private.** Every download checks the session, the organization and the channel again, so a removed
+  person loses the files too. Each one also wakes the object.
+- **Only PNG, JPEG, GIF and WebP files show in the page.** Everything else is a download, because an SVG or HTML file
+  can carry a script that would run as this site.
+- **The object does not trust what a client says about a file.** A message names files by id. The object accepts only
+  unsent files that its author uploaded to that channel, and takes the name, type and size from the upload.
+- **Files are uploaded when you press Send.** If the message then fails, its files have no message. The first upload
+  after an hour deletes them.
 - **An open document keeps waking the object.** The editor announces its caret every 15 seconds. The document starts
   closed so an idle organization can hibernate.
 - **Only the open organization is live.** There are no unread counts for the others, because that would take a

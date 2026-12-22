@@ -523,6 +523,35 @@ describe('links', () => {
     expect(ra.members.map((m) => m.id)).toEqual([host.self.id])
   })
 
+  it('keeps a link whose connection fails before it opened, and opens it when a later candidate connects it', async () => {
+    const { net, connect } = setup()
+    net.block('tv', 'a')
+    const host = await connect('tv').p.createRoom({ accept: () => true })
+    const guest = await connect('a').p.join(host.key)
+    await waitFor(() => net.connections().length === 2 && net.connections().every((pc) => pc.gotCandidate))
+    for (const pc of net.connections()) {
+      pc.connectionState = 'failed'
+      pc.onconnectionstatechange?.(new Event('connectionstatechange'))
+    }
+    await tick(20)
+    expect(guest.members.map((m) => m.link)).toEqual(['connecting'])
+    net.unblock('tv', 'a')
+    for (const pc of net.connections()) {
+      pc.onicecandidate?.({ candidate: { candidate: `candidate:${pc.id}`, sdpMid: '0', sdpMLineIndex: 0 } })
+    }
+    await waitFor(() => open(host, [guest.self.id]) && open(guest, [host.self.id]))
+  })
+
+  it('still loses an open link whose connection fails', async () => {
+    const { net, connect } = setup()
+    const { host, ra, rb } = await mesh(connect, { rejoinAttempts: 0 })
+    for (const pc of net.connections('b')) {
+      pc.connectionState = 'failed'
+      pc.onconnectionstatechange?.(new Event('connectionstatechange'))
+    }
+    await waitFor(() => rb.state === 'closed' && open(host, [ra.self.id]))
+  })
+
   it('removes a member that goes silent after its link opened', async () => {
     const { net, connect } = setup()
     const { host, ra, rb } = await mesh(connect, { pingIdleMs: 20, livenessTimeoutMs: 200, rejoinAttempts: 0 })

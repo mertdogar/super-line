@@ -611,7 +611,8 @@ export function peerClient<C extends Contract, R extends RoleOf<C>, Ch extends P
         sendSignal({ kind: 'candidate', candidate: candidate ? iceInit(candidate) : { candidate: '' } })
       }
       peer.onconnectionstatechange = () => {
-        if (peer.connectionState === 'failed' || peer.connectionState === 'closed') lost()
+        // a link that is not open yet can fail for a moment and connect with a later candidate: its connect timeout decides
+        if (peer.connectionState === 'closed' || (peer.connectionState === 'failed' && state === 'open')) lost()
       }
       setup(peer.createDataChannel('control', { negotiated: true, id: 0 }), 0)
       names.forEach((name, i) => {

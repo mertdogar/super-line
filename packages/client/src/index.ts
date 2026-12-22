@@ -672,7 +672,6 @@ export function createSuperLineClient<C extends Contract, R extends RoleOf<C>>(
   }
 
   function onOpen(): void {
-    attempt = 0
     startKeepalive()
     if (tapping) tap({ k: 'conn', phase: 'open' })
     for (const op of requests.values()) {
@@ -738,6 +737,7 @@ export function createSuperLineClient<C extends Contract, R extends RoleOf<C>>(
 
   function onMessage(data: Uint8Array): void {
     heard = true
+    attempt = 0 // not in onOpen: a server may accept the socket only to close it, asking for a later retry
     let frame: ServerFrame
     try {
       frame = serializer.decode(data) as ServerFrame

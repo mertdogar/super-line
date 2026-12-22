@@ -6,7 +6,7 @@ The client is resilient by default — it reconnects, re-subscribes, and queues 
 
 When the socket falls over, the client restores itself along a few axes automatically:
 
-- **Auto-reconnect** with exponential backoff + full jitter. The schedule is governed by `reconnectBaseMs` (500), `reconnectMaxMs` (30000), and `reconnectFactor` (2); set `reconnect: false` to opt out entirely.
+- **Auto-reconnect** with exponential backoff + full jitter. The schedule is governed by `reconnectBaseMs` (500), `reconnectMaxMs` (30000), and `reconnectFactor` (2); set `reconnect: false` to opt out entirely. The delay starts over once the server sends anything on the new connection, so a server that accepts a socket and closes it at once is retried less and less often.
 - **Topics re-subscribe on their own.** A topic subscription is *client-controlled* state, so the client replays it after every reconnect — you never re-call `subscribe`.
 - **Collection subscriptions and open documents re-subscribe too**, on the same principle. The re-subscribe is answered with a **full snapshot** from the durable store, which the client diffs against the rows it already held and emits as ordinary insert/update/delete events. So rows written *while you were offline* do arrive after reconnect — a collection is durable state, not a live feed you can miss. This is the one place the at-most-once rule below doesn't bite.
 - **In-flight requests reject** with `DISCONNECTED` the moment the socket drops. They are not retried for you.

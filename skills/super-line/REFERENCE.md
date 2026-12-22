@@ -290,7 +290,7 @@ backoffDelay(attempt, { baseMs, maxMs, factor }): number   // exponential + full
 ```
 
 Client behavior:
-- Auto-reconnect (backoff + jitter); topics auto-re-subscribe on reconnect.
+- Auto-reconnect (backoff + jitter; the delay starts over at the first frame received, not when the socket opens); topics auto-re-subscribe on reconnect.
 - In-flight requests reject `DISCONNECTED` on drop; calls made while reconnecting are queued and flushed.
 - At-most-once: messages sent while offline are not replayed.
 - A server resuming this connection on a fresh instance (a hibernation wake) may refuse one subscription while the socket stays open: it arrives as `onError(err, { kind: 'resubscribe', … })`. A refused topic also drops its listeners.

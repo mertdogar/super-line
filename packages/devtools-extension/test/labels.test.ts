@@ -106,6 +106,13 @@ describe('categoryOf', () => {
   })
 })
 
+describe('a close', () => {
+  it('shows the reason the server gave beside the code', () => {
+    expect(eventName({ k: 'conn', phase: 'close', code: 4401, reason: 'revoked' }).detail).toBe('code 4401 · revoked')
+    expect(eventName({ k: 'conn', phase: 'close', code: 1006, reason: '' }).detail).toBe('code 1006')
+  })
+})
+
 describe('isProblem', () => {
   const problems: ClientTapEvent[] = [
     { k: 'frame', dir: 'in', f: { t: 'err', i: 1, code: 'X', m: 'y' }, bytes: 1 },

@@ -146,7 +146,7 @@ export function eventName(event: ClientTapEvent, answers?: string): Named {
           event.phase === 'retry'
             ? `attempt ${event.attempt} in ${event.delayMs}ms`
             : event.code !== undefined
-              ? `code ${event.code}`
+              ? `code ${event.code}${event.reason ? ` · ${event.reason}` : ''}`
               : undefined,
       }
     case 'doc':

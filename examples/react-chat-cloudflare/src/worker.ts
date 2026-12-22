@@ -18,10 +18,13 @@ interface Env {
 interface OrgUser {
   userId: string
   name: string
+  /** The id of their D1 `member` row. Being invited back creates a new one. */
+  membershipId: string
 }
 
 const USER_ID = 'x-chat-user-id'
 const USER_NAME = 'x-chat-user-name'
+const MEMBERSHIP_ID = 'x-chat-membership-id'
 const DEFAULT_CHANNELS = ['general', 'random']
 const DOCUMENT_ROOM = 'document:'
 
@@ -58,8 +61,9 @@ export class OrgNode extends createDurableNode((ctx, _env: Env, base) => {
     crdtCollections: crdtCloudflareCollections(ctx.storage, chat.collections),
     authenticate: async (handshake) => {
       const userId = header(handshake.headers[USER_ID])
-      if (!userId) throw new SuperLineError('UNAUTHORIZED', 'Sign in first')
-      const user: OrgUser = { userId, name: decodeURIComponent(header(handshake.headers[USER_NAME]) ?? '') }
+      const membershipId = header(handshake.headers[MEMBERSHIP_ID])
+      if (!userId || !membershipId) throw new SuperLineError('UNAUTHORIZED', 'Sign in first')
+      const user: OrgUser = { userId, membershipId, name: decodeURIComponent(header(handshake.headers[USER_NAME]) ?? '') }
       await enter(user)
       return { role: 'user' as const, ctx: user }
     },
@@ -90,9 +94,12 @@ export class OrgNode extends createDurableNode((ctx, _env: Env, base) => {
   const defaultChannels = async () => (await chatKit.channels.find()).filter((channel) => channel.createdBy === null)
 
   // Chat shows names from `users` and only lets members read, so a person gets both before their socket opens.
-  const enter = async ({ userId, name }: OrgUser) => {
+  const enter = async ({ userId, name, membershipId }: OrgUser) => {
     const users = srv.collection('users')
     const known = (await users.read(userId)) as AuthUser | undefined
+    // The Worker's D1 check can pass just before a removal, or while Better Auth has yet to delete the row.
+    if (known?.metadata?.endedMembershipId === membershipId)
+      throw new SuperLineError('UNAUTHORIZED', 'Not a member of this organization')
     if (known && !known.deletedAt) {
       if (known.displayName !== name) await users.update({ ...known, displayName: name })
       return
@@ -115,11 +122,16 @@ export class OrgNode extends createDurableNode((ctx, _env: Env, base) => {
   const recordPresence = (userId: string) =>
     void writePresence(userId).catch((err: unknown) => console.error('writing presence failed', err))
 
-  const removeOrgMember = async (userId: string) => {
+  // Safe to run again: if the D1 delete fails after this, the owner removes the person a second time.
+  const removeOrgMember = async ({ userId, name, membershipId }: OrgUser) => {
     const users = srv.collection('users')
     const known = (await users.read(userId)) as AuthUser | undefined
+    const now = Date.now()
     // The row stays, so old messages keep their author. `deletedAt` takes the person out of the member picker.
-    if (known) await users.update({ ...known, deletedAt: Date.now() })
+    const ended = { deletedAt: now, metadata: { ...known?.metadata, endedMembershipId: membershipId } }
+    if (known) await users.update({ ...known, ...ended })
+    // Removed before their first visit, which may already be on its way here.
+    else await users.insert({ id: userId, displayName: name, roles: ['user'], createdAt: now, ...ended })
     for (const { channelId, role } of await chatKit.members.channelsOf(userId)) {
       if (role === 'owner') {
         const others = (await chatKit.members.of(channelId)).filter((member) => member.userId !== userId)
@@ -144,8 +156,8 @@ export class OrgNode extends createDurableNode((ctx, _env: Env, base) => {
 
   return { ready: prepare(), removeOrgMember }
 }) {
-  removeOrgMember(userId: string): Promise<void> {
-    return this.server.removeOrgMember(userId)
+  removeOrgMember(user: OrgUser): Promise<void> {
+    return this.server.removeOrgMember(user)
   }
 }
 
@@ -155,14 +167,19 @@ const authOf = (env: Env, url: string) =>
     secret: env.BETTER_AUTH_SECRET,
     baseURL: new URL(url).origin,
     emailAndPassword: { enabled: true },
-    // Both would change who belongs to an org without running `afterRemoveMember`, leaving open sockets behind.
+    // Both would change who belongs to an org without running `beforeRemoveMember`, leaving open sockets behind.
     disabledPaths: ['/organization/leave', '/organization/delete'],
     plugins: [
       organization({
         organizationHooks: {
-          // A socket is checked only when it opens, so the org's object has to close the ones already open.
-          afterRemoveMember: async ({ member, organization }) => {
-            await env.ORGS.getByName(organization.id).removeOrgMember(member.userId)
+          // A socket is checked only when it opens, so the org's object has to close the ones already open. Before the
+          // delete, not after: if this call fails the person is still a member, and the owner can try again.
+          beforeRemoveMember: async ({ member, user, organization }) => {
+            await env.ORGS.getByName(organization.id).removeOrgMember({
+              userId: member.userId,
+              name: user.name,
+              membershipId: member.id,
+            })
           },
         },
       }),
@@ -183,13 +200,14 @@ const connect = async (request: Request, env: Env) => {
   if (!session) return refuse('Sign in first')
   const orgId = new URL(request.url).searchParams.get('org')
   // Checked before the object is reached, so a stranger's guess at an org id never creates or wakes one.
-  const membership = await env.DB.prepare('select 1 from "member" where "organizationId" = ? and "userId" = ?')
+  const membership = await env.DB.prepare('select "id" from "member" where "organizationId" = ? and "userId" = ?')
     .bind(orgId, session.user.id)
-    .first()
+    .first<{ id: string }>()
   if (!orgId || !membership) return refuse('Not a member of this organization')
   const headers = new Headers(request.headers)
   headers.set(USER_ID, session.user.id)
   headers.set(USER_NAME, encodeURIComponent(session.user.name))
+  headers.set(MEMBERSHIP_ID, membership.id)
   return routeToNode(new Request(request, { headers }), env.ORGS, { name: () => orgId })
 }
 

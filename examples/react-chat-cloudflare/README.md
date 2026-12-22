@@ -71,12 +71,16 @@ Anyone who can reach the URL can sign up and create an organization.
 
 ## Things to know
 
-- **A socket is checked when it opens, not after.** So removing someone has a second step: Better Auth's
-  `afterRemoveMember` hook calls `removeOrgMember` on the organization's object, which ends their channel memberships
-  and closes their sockets. If they were the only owner of a channel, its longest-standing member takes over. Signing
-  out does not close sockets held by the same account elsewhere.
+- **A socket is checked when it opens, not after.** So removing someone has two steps. Better Auth's
+  `beforeRemoveMember` hook calls `removeOrgMember` on the organization's object, which ends their channel memberships
+  and closes their sockets. Then Better Auth deletes the `member` row. If either step fails, removing the person again
+  finishes the job. If they were the only owner of a channel, its longest-standing member takes over. Signing out does
+  not close sockets held by the same account elsewhere.
+- **The object remembers which membership ended.** A connection can pass the Worker's check just before the `member` row
+  is deleted. So the Worker sends the row's id along, and the object refuses the id it was told has ended. Inviting the
+  person back creates a new row with a new id, so they get in again.
 - **Leaving and deleting an organization are turned off** (`disabledPaths`). Better Auth does not run
-  `afterRemoveMember` for them, so they would leave open sockets behind. Give them the same second step before
+  `beforeRemoveMember` for them, so they would leave open sockets behind. Make them call `removeOrgMember` too before
   enabling them.
 - **A person appears in an organization's directory on their first visit**, when the node copies their name from the
   session. Until then they cannot be added to a private channel.

@@ -3,6 +3,12 @@
 Generated from conventional commits by [git-cliff](https://git-cliff.org) —
 run `pnpm changelog` rather than editing by hand.
 
+## [client-v0.20.0] — 2026-12-23
+
+### Features
+
+- **client:** A client that has ended rejects every ready instead of leaving it waiting ([ee18cb0])
+
 ## [client-v0.19.0] — 2026-12-22
 
 ### Features

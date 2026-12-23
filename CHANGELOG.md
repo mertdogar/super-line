@@ -3,6 +3,16 @@
 Generated from conventional commits by [git-cliff](https://git-cliff.org) —
 run `pnpm changelog` rather than editing by hand.
 
+## 2026-12-23
+
+### Features
+
+- **transport-http:** A refused or closed client learns the code and reason ([b8fbed6])
+
+### Documentation
+
+- **changelog:** Root aggregate for core 0.25.0, client 0.19.0, server 0.29.0, transport-websocket 0.12.0, transport-loopback 0.8.0 ([1e9bf15])
+
 ## 2026-12-22
 
 ### Features

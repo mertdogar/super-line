@@ -7,6 +7,16 @@ run `pnpm changelog` rather than editing by hand.
 
 ### Features
 
+- **client:** A client that has ended rejects every ready instead of leaving it waiting ([ee18cb0])
+
+### Documentation
+
+- **changelog:** Root aggregate for transport-http 0.7.0 ([891d42d])
+
+## 2026-12-23
+
+### Features
+
 - **transport-http:** A refused or closed client learns the code and reason ([b8fbed6])
 
 ### Documentation

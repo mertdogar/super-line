@@ -3,11 +3,11 @@ import type { AddressInfo } from 'node:net'
 import { afterEach, describe, expect, it } from 'vitest'
 import { EventSource } from 'eventsource'
 import * as z from 'zod'
-import { defineContract } from '@super-line/core'
+import { defineContract, SuperLineError, type Handshake } from '@super-line/core'
 import { createSuperLineServer } from '@super-line/server'
 import { createSuperLineClient, type SuperLineClient } from '@super-line/client'
 import { httpServerTransport, httpClientTransport } from '@super-line/transport-http'
-import { waitForWith } from '../../core/test/wait.js'
+import { tick, waitForWith } from '../../core/test/wait.js'
 
 const waitFor = waitForWith(4000)
 
@@ -34,24 +34,30 @@ afterEach(async () => {
 
 async function boot(
   mode: 'sse' | 'longpoll',
-  serverOpts: { heartbeat?: { interval?: number; maxMissed?: number } | false } = {},
+  serverOpts: {
+    heartbeat?: { interval?: number; maxMissed?: number } | false
+    authenticate?: (handshake: Handshake) => { role: 'user'; ctx: { name: string } }
+  } = {},
 ) {
   const httpServer = http.createServer()
   const srv = createSuperLineServer(contract, {
     transports: [httpServerTransport({ server: httpServer })],
-    authenticate: (h) => ({ role: 'user' as const, ctx: { name: h.query.name ?? 'anon' } }),
+    authenticate: (h: Handshake) => ({ role: 'user' as const, ctx: { name: h.query.name ?? 'anon' } }),
     ...serverOpts,
   })
   await new Promise<void>((r) => httpServer.listen(0, '127.0.0.1', r))
   const { port } = httpServer.address() as AddressInfo
+  const disconnects: Array<[number, string]> = []
   const client = createSuperLineClient(contract, {
     transport: httpClientTransport({ url: `http://127.0.0.1:${port}`, mode, EventSource }),
     role: 'user',
     params: { name: 'alice' },
+    reconnectBaseMs: 10,
+    onDisconnect: (code, reason) => disconnects.push([code, reason]),
   })
   cleanups.unshift(() => client.close())
   cleanups.push(() => srv.close())
-  return { srv, client }
+  return { srv, client, disconnects }
 }
 
 for (const mode of ['sse', 'longpoll'] as const) {
@@ -117,6 +123,50 @@ for (const mode of ['sse', 'longpoll'] as const) {
       await waitFor(() => srv.local.connections.length === 1)
       client.close()
       await waitFor(() => srv.local.connections.length === 0)
+    })
+
+    it('a refused credential stops the client with the error authenticate threw', async () => {
+      let attempts = 0
+      const { client, disconnects } = await boot(mode, {
+        authenticate: () => {
+          attempts++
+          throw new SuperLineError('UNAUTHORIZED', 'token revoked\nsign in again')
+        },
+      })
+      const refused = { code: 'UNAUTHORIZED', message: 'token revoked\nsign in again' }
+      await expect(client.echo({ text: 'pending' })).rejects.toMatchObject(refused)
+      await expect(client.echo({ text: 'later' })).rejects.toMatchObject(refused)
+      expect(disconnects).toEqual([[4401, 'token revoked\nsign in again']])
+      await tick(100)
+      expect(attempts).toBe(1)
+    })
+
+    it('retries when authenticate fails for another reason', async () => {
+      let attempts = 0
+      const { srv, client, disconnects } = await boot(mode, {
+        authenticate: () => {
+          if (++attempts === 1) throw new Error('auth store down')
+          return { role: 'user', ctx: { name: 'alice' } }
+        },
+      })
+      srv.implement({ user: { echo: async ({ text }) => ({ text }) } })
+      expect(await client.echo({ text: 'x' })).toEqual({ text: 'x' })
+      expect(disconnects).toEqual([[1006, '']])
+    })
+
+    it('delivers what was sent before a close, then the code and reason, and reconnects', async () => {
+      const { srv, client, disconnects } = await boot(mode)
+      srv.implement({ user: { echo: async ({ text }) => ({ text }) } })
+      const got: number[] = []
+      client.on('tick', (d) => got.push(d.n))
+      await client.echo({ text: 'connect' })
+      const conn = srv.local.connections[0]!
+      for (const n of [1, 2, 3]) conn.emit('tick', { n })
+      conn.raw.close(4409, 'moved')
+      await waitFor(() => disconnects.length === 1)
+      expect(disconnects).toEqual([[4409, 'moved']])
+      expect(got).toEqual([1, 2, 3])
+      expect(await client.echo({ text: 'back' })).toEqual({ text: 'back' })
     })
   })
 }

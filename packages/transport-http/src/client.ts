@@ -32,12 +32,20 @@ export function httpClientTransport(opts: HttpClientTransportOptions): ClientTra
       let closed = false
       let es: EventSource | undefined
 
-      function fireClose(code: number): void {
+      function fireClose(code: number, reason?: string): void {
         if (closed) return
         closed = true
         es?.close()
         es = undefined
-        hooks.onClose(code)
+        hooks.onClose(code, reason)
+      }
+
+      async function closeFrom(res: Response, defaultCode: number): Promise<void> {
+        const body = (await res.json().catch(() => undefined)) as { code?: unknown; reason?: unknown } | undefined
+        fireClose(
+          typeof body?.code === 'number' ? body.code : defaultCode, // a proxy may have answered instead of the server
+          typeof body?.reason === 'string' ? body.reason : undefined,
+        )
       }
 
       async function postFrames(frames: string[]): Promise<void> {
@@ -48,7 +56,7 @@ export function httpClientTransport(opts: HttpClientTransportOptions): ClientTra
             headers: { 'content-type': 'application/json' },
             body: JSON.stringify({ frames }),
           })
-          if (res.status === 410) fireClose(1000) // server session gone -> core re-auths into a fresh Conn
+          if (res.status === 410) await closeFrom(res, 1000) // server session gone -> core re-auths into a fresh Conn
         } catch {
           /* transient network error — physical churn, hidden from core */
         }
@@ -62,18 +70,23 @@ export function httpClientTransport(opts: HttpClientTransportOptions): ClientTra
           sessionId = (e as MessageEvent).data as string
           hooks.onOpen() // each (re)connect re-fires onOpen so core re-subscribes + resends unsent frames
         })
+        es.addEventListener('sl-close', (e: Event) => {
+          const { code, reason } = JSON.parse((e as MessageEvent).data as string) as { code: number; reason?: string }
+          fireClose(code, reason)
+        })
         es.onmessage = (e: MessageEvent) => hooks.onMessage(decodeFrame(e.data as string))
         // A stream drop nulls the sid (NOT a logical close) so `writable` goes false during the reconnect
         // gap and core buffers instead of POSTing to a now-dead session; the next sl-open re-arms it.
         es.onerror = () => {
           sessionId = undefined
+          if (es?.readyState === ES.CLOSED) fireClose(1006) // EventSource never retries an error response, so core must
         }
       }
 
       async function startLongpoll(): Promise<void> {
         try {
           const r = await fetchImpl(buildUrl(`${base}/handshake`, handshakeParams))
-          if (!r.ok) return fireClose(1006)
+          if (!r.ok) return await closeFrom(r, 1006)
           sessionId = ((await r.json()) as { sid: string }).sid
           hooks.onOpen()
           void pollLoop()
@@ -86,7 +99,7 @@ export function httpClientTransport(opts: HttpClientTransportOptions): ClientTra
         while (!closed) {
           try {
             const res = await fetchImpl(`${base}/poll?sid=${sessionId}`)
-            if (res.status === 410) return fireClose(1000)
+            if (res.status === 410) return await closeFrom(res, 1000)
             if (!res.ok) {
               await sleep(200) // transient; brief backoff, then retry (hidden churn)
               continue

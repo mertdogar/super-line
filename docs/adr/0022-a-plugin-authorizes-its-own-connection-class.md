@@ -103,3 +103,14 @@ pending or later, with the error `authenticate` threw: `UNAUTHORIZED` and its me
 A protocol frame announcing the close was rejected. It would miss every close made outside super-line, such as a
 Worker or a proxy refusing the socket itself, which is where the WebSocket reason already works. The HTTP and libp2p
 transports still report no reason; the argument is optional for them and for host-written transports.
+
+## Amendment — 2026-12-23: the HTTP transport refuses and closes the same way
+
+The HTTP transport answered every throw with a bare `401`, and a server-side close as a dropped stream (SSE) or a bare
+1000 (long-poll). It has no close frame, so it carries the close itself. Over SSE that is an `sl-close` event, the last
+one on the stream; a refusal is therefore a `200` stream holding only that event, because an `EventSource` can read
+neither the status nor the body of an error response. Over long-poll it is the body of the `410` (or of the `401` that
+refuses the handshake), and the closed session is kept for `sessionTimeout` so a client between two polls still
+receives its last frames and the reason. Any other throw keeps the bare `401`. An `EventSource` never retries an error
+response, so the client transport now reports it as 1006 and core retries. The libp2p transport still reports no
+reason.

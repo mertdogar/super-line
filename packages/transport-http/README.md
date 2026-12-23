@@ -48,6 +48,9 @@ In the browser `EventSource` and `fetch` are globals, so `httpClientTransport({ 
   alive through idle-proxy reaping. `'longpoll'` holds a GET open up to `pollTimeout`, returns, and re-polls.
 - **Reconnect** — a dropped downstream is physical churn hidden from core: idle sessions are reaped after
   `sessionTimeout`, and on `410` the client re-auths into a fresh session and resends unsent frames.
+- **Close and refusal** — a server-side close reaches the client's `onDisconnect` with its code and reason, after
+  the frames sent before it. An `authenticate` that throws `SuperLineError('UNAUTHORIZED')` closes the client with
+  `4401` and the thrown message, so it stops retrying; any other throw gets a `401`, which it retries.
 
 ## Server options — `httpServerTransport(opts)`
 

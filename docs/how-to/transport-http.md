@@ -62,6 +62,8 @@ Prefer **SSE**; switch to **`mode: 'longpoll'`** behind proxies that buffer even
 
 - **Heavier than WebSocket for large binary payloads** — frames are base64-encoded to travel safely over an SSE `data:` line or a JSON body (≈ +33%). It's the compatibility/fallback wire, not the performance wire.
 - The transport sets `Cache-Control: no-cache, no-transform` + `X-Accel-Buffering: no` and writes periodic keepalive comments to survive idle-proxy reaping.
+- An `authenticate` that throws `SuperLineError('UNAUTHORIZED')` closes the client with **4401** and your message, so it stops retrying. Any other throw is a bare `401`, which the client retries with backoff. See [Reconnection & delivery](/concepts/reconnection-delivery#a-refused-credential-closes-4401).
+- When the server closes a connection, the client gets everything sent before the close, then `onDisconnect(code, reason)`. A long-poll client that wasn't polling at that moment can still collect both for `sessionTimeout`.
 - Same `authenticate(handshake)`, same app-level ping/pong liveness, same reconnect model as every wire.
 
 Next: [libp2p & WebRTC](/how-to/transport-libp2p) · back to [Choose a transport](/how-to/choose-a-transport).

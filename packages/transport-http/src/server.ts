@@ -1,6 +1,6 @@
 import { randomUUID } from 'node:crypto'
 import type { IncomingMessage, ServerResponse, Server as HttpServer } from 'node:http'
-import type { RawConn, ServerTransport, Handshake, AuthOutcome } from '@super-line/core'
+import { SuperLineError, type RawConn, type ServerTransport, type Handshake, type AuthOutcome } from '@super-line/core'
 import { encodeFrame, decodeFrame } from './codec.js'
 
 /** Options for {@link httpServerTransport}. */
@@ -21,6 +21,11 @@ export interface HttpServerTransportOptions {
   cors?: { origin?: string }
 }
 
+interface Close {
+  code: number
+  reason?: string
+}
+
 interface Session {
   id: string
   mode: 'sse' | 'longpoll'
@@ -29,7 +34,7 @@ interface Session {
   queue: string[] // base64 frames awaiting a downstream (long-poll)
   onMessage?: (bytes: Uint8Array) => void
   onClose?: (code: number, reason?: string) => void
-  closing: boolean
+  closed?: Close // kept until the sweep, so a client that wasn't listening can still learn why
   lastSeen: number
   keepaliveTimer?: ReturnType<typeof setInterval>
 }
@@ -55,21 +60,46 @@ export function httpServerTransport(opts: HttpServerTransportOptions): ServerTra
   }
 
   function endSession(session: Session, code: number, reason?: string): void {
-    if (!sessions.has(session.id)) return
-    sessions.delete(session.id)
-    session.closing = true
+    if (session.closed) return
+    session.closed = { code, reason }
+    session.lastSeen = Date.now()
     if (session.keepaliveTimer) clearInterval(session.keepaliveTimer)
     if (session.pollTimer) clearTimeout(session.pollTimer)
-    try {
-      session.res?.end()
-    } catch {
-      /* already torn down */
-    }
+    const res = session.res
     session.res = undefined
+    if (res && !res.writableEnded && !res.destroyed) {
+      if (session.mode === 'sse') endStream(res, session.closed)
+      else answerGone(res, session)
+    }
     const onClose = session.onClose
     session.onMessage = undefined // no frame delivery after onClose (uphold the loopback/ws invariant)
     session.onClose = undefined
     onClose?.(code, reason)
+  }
+
+  function openStream(res: ServerResponse): void {
+    res.writeHead(200, {
+      'content-type': 'text/event-stream',
+      'cache-control': 'no-cache, no-transform',
+      connection: 'keep-alive',
+      'x-accel-buffering': 'no',
+    })
+    res.flushHeaders?.()
+  }
+
+  function endStream(res: ServerResponse, close: Close): void {
+    res.end(`event: sl-close\ndata: ${JSON.stringify(close)}\n\n`)
+  }
+
+  function answerClose(res: ServerResponse, status: number, close: Close): void {
+    res.writeHead(status, { 'content-type': 'application/json', 'cache-control': 'no-cache' })
+    res.end(JSON.stringify(close))
+  }
+
+  function answerGone(res: ServerResponse, session: Session | undefined): void {
+    if (session?.closed) return answerClose(res, 410, session.closed)
+    res.writeHead(410)
+    res.end()
   }
 
   function flushPoll(session: Session, frames: string[]): void {
@@ -87,10 +117,10 @@ export function httpServerTransport(opts: HttpServerTransportOptions): ServerTra
   function makeRawConn(session: Session): RawConn {
     return {
       get writable() {
-        return !session.closing && sessions.has(session.id)
+        return !session.closed
       },
       send(bytes) {
-        if (session.closing || !sessions.has(session.id)) return
+        if (session.closed) return
         const b64 = encodeFrame(bytes)
         if (session.mode === 'sse') {
           session.res?.write(`data: ${b64}\n\n`)
@@ -138,7 +168,17 @@ export function httpServerTransport(opts: HttpServerTransportOptions): ServerTra
     let auth: AuthOutcome
     try {
       auth = await hooks!.authenticate(handshake)
-    } catch {
+    } catch (err) {
+      // Only UNAUTHORIZED refuses the credential (4401, the client stops). Any other throw may be transient (a down
+      // auth store), so it stays a bare 401 the client retries.
+      if (err instanceof SuperLineError && err.code === 'UNAUTHORIZED') {
+        const refusal = { code: 4401, reason: err.message || 'unauthorized' }
+        if (transport === 'sse') {
+          openStream(res) // an EventSource can read neither the status nor the body of an error response
+          endStream(res, refusal)
+        } else answerClose(res, 401, refusal)
+        return undefined
+      }
       res.writeHead(401)
       res.end()
       return undefined
@@ -154,7 +194,7 @@ export function httpServerTransport(opts: HttpServerTransportOptions): ServerTra
 
   function createSession(mode: 'sse' | 'longpoll'): Session {
     const id = randomUUID()
-    const session: Session = { id, mode, queue: [], closing: false, lastSeen: Date.now() }
+    const session: Session = { id, mode, queue: [], lastSeen: Date.now() }
     sessions.set(id, session)
     return session
   }
@@ -164,14 +204,7 @@ export function httpServerTransport(opts: HttpServerTransportOptions): ServerTra
     if (!auth) return
     const session = createSession('sse')
     session.res = res
-    setCors(res)
-    res.writeHead(200, {
-      'content-type': 'text/event-stream',
-      'cache-control': 'no-cache, no-transform',
-      connection: 'keep-alive',
-      'x-accel-buffering': 'no',
-    })
-    res.flushHeaders?.()
+    openStream(res)
     res.write(`event: sl-open\ndata: ${session.id}\n\n`)
     session.keepaliveTimer = setInterval(() => {
       if (!session.res) return
@@ -193,7 +226,6 @@ export function httpServerTransport(opts: HttpServerTransportOptions): ServerTra
     const auth = await authenticate(req, res, url, 'longpoll')
     if (!auth) return
     const session = createSession('longpoll')
-    setCors(res)
     res.writeHead(200, { 'content-type': 'application/json', 'cache-control': 'no-cache' })
     res.end(JSON.stringify({ sid: session.id }))
     hooks!.onConnection(makeRawConn(session), auth)
@@ -202,19 +234,15 @@ export function httpServerTransport(opts: HttpServerTransportOptions): ServerTra
   function handlePoll(_req: IncomingMessage, res: ServerResponse, url: URL): void {
     const sid = url.searchParams.get('sid')
     const session = sid ? sessions.get(sid) : undefined
-    if (!session || session.closing) {
-      res.writeHead(410)
-      res.end()
-      return
-    }
+    if (!session) return answerGone(res, session)
     session.lastSeen = Date.now()
-    setCors(res)
     if (session.queue.length > 0) {
       const frames = session.queue.splice(0)
       res.writeHead(200, { 'content-type': 'application/json', 'cache-control': 'no-cache' })
       res.end(JSON.stringify({ frames }))
       return
     }
+    if (session.closed) return answerGone(res, session)
     if (session.res) flushPoll(session, []) // evict a prior parked poll (proxy retry / duplicate); it re-polls
     session.res = res
     session.pollTimer = setTimeout(() => {
@@ -257,11 +285,7 @@ export function httpServerTransport(opts: HttpServerTransportOptions): ServerTra
   async function handleSend(req: IncomingMessage, res: ServerResponse, url: URL): Promise<void> {
     const sid = url.searchParams.get('sid')
     const session = sid ? sessions.get(sid) : undefined
-    if (!session || session.closing) {
-      res.writeHead(410)
-      res.end()
-      return
-    }
+    if (!session || session.closed) return answerGone(res, session)
     session.lastSeen = Date.now()
     const body = await readBody(req, res)
     if (body === undefined) return // 413 already sent
@@ -276,7 +300,6 @@ export function httpServerTransport(opts: HttpServerTransportOptions): ServerTra
       res.end()
       return
     }
-    setCors(res)
     res.writeHead(204)
     res.end()
     for (const frame of frames) session.onMessage?.(frame)
@@ -285,10 +308,11 @@ export function httpServerTransport(opts: HttpServerTransportOptions): ServerTra
   async function handleClose(req: IncomingMessage, res: ServerResponse, url: URL): Promise<void> {
     const sid = url.searchParams.get('sid')
     const session = sid ? sessions.get(sid) : undefined
-    setCors(res)
     res.writeHead(204)
     res.end()
-    if (session && !session.closing) endSession(session, 1000)
+    if (!session) return
+    endSession(session, 1000)
+    sessions.delete(session.id)
   }
 
   function onRequest(req: IncomingMessage, res: ServerResponse): void {
@@ -301,10 +325,10 @@ export function httpServerTransport(opts: HttpServerTransportOptions): ServerTra
     // pass-through on a path boundary: `/superline` and `/superline/...` are ours; `/superline-admin` is NOT
     if (url.pathname !== basePath && !url.pathname.startsWith(basePath + '/')) return
     if (res.headersSent) return // a co-mounted handler already answered this request
+    setCors(res) // on every answer: without it a cross-origin client can't read a refusal or a 410
     const sub = url.pathname.slice(basePath.length)
     const method = req.method ?? 'GET'
     if (method === 'OPTIONS') {
-      setCors(res)
       res.writeHead(204)
       res.end()
       return
@@ -329,7 +353,9 @@ export function httpServerTransport(opts: HttpServerTransportOptions): ServerTra
           // a live downstream (open SSE stream / parked poll) means the client is present; its death is
           // handled by the SSE res 'close' reaper. Only reap sessions with NO downstream that went idle.
           if (session.res && !session.res.writableEnded && !session.res.destroyed) continue
-          if (now - session.lastSeen > sessionTimeout) endSession(session, 1006)
+          if (now - session.lastSeen <= sessionTimeout) continue
+          if (session.closed) sessions.delete(session.id)
+          else endSession(session, 1006)
         }
       }, Math.max(1000, Math.floor(sessionTimeout / 2)))
       sweep.unref?.()
@@ -339,6 +365,7 @@ export function httpServerTransport(opts: HttpServerTransportOptions): ServerTra
       if (requestHandler) opts.server.removeListener('request', requestHandler)
       if (sweep) clearInterval(sweep)
       for (const session of sessions.values()) endSession(session, 1006)
+      sessions.clear()
     },
   }
 }

@@ -1,7 +1,7 @@
 import http, { type IncomingMessage } from 'node:http'
 import { connect, type AddressInfo } from 'node:net'
 import { afterEach, describe, expect, it } from 'vitest'
-import type { AuthOutcome, Handshake, RawConn } from '@super-line/core'
+import { SuperLineError, type AuthOutcome, type Handshake, type RawConn } from '@super-line/core'
 import { httpServerTransport, httpClientTransport } from '../src/index.js'
 import { unhandledDuring } from '../../core/test/unhandled.js'
 import { tick, waitForWith } from '../../core/test/wait.js'
@@ -22,7 +22,7 @@ interface Accepted {
 
 async function listen(
   authenticate: (h: Handshake) => Promise<AuthOutcome>,
-  opts: { maxBodyBytes?: number } = {},
+  opts: { maxBodyBytes?: number; sessionTimeout?: number; cors?: { origin?: string } } = {},
 ) {
   const accepted: Accepted[] = []
   const server = http.createServer()
@@ -134,6 +134,47 @@ describe('http transport — lifecycle', () => {
     expect(accepted[0]!.closes).toEqual([1000])
     expect(accepted[1]!.closes).toEqual([1006])
     expect(accepted[0]!.raw.writable).toBe(false)
+  })
+
+  it('answers 410 with the code and reason once the server closed the session', async () => {
+    const { url, accepted } = await listen(ok)
+    const { sid } = (await (await fetch(`${url}/superline/handshake`)).json()) as { sid: string }
+    accepted[0]!.raw.send('last words')
+    accepted[0]!.raw.close(4409, 'moved')
+    const poll = await fetch(`${url}/superline/poll?sid=${sid}`)
+    expect(await poll.json()).toEqual({ frames: [btoa('last words')] })
+    const send = { method: 'POST', body: JSON.stringify({ frames: [] }) }
+    for (const res of [await fetch(`${url}/superline/poll?sid=${sid}`), await fetch(`${url}/superline/send?sid=${sid}`, send)]) {
+      expect(res.status).toBe(410)
+      expect(await res.json()).toEqual({ code: 4409, reason: 'moved' })
+    }
+  })
+
+  it('forgets a closed session after sessionTimeout', async () => {
+    const { url, accepted } = await listen(ok, { sessionTimeout: 1 })
+    const { sid } = (await (await fetch(`${url}/superline/handshake`)).json()) as { sid: string }
+    accepted[0]!.raw.close(4409, 'moved')
+    const answer = async (): Promise<string> =>
+      (await fetch(`${url}/superline/send?sid=${sid}`, { method: 'POST', body: '{"frames":[]}' })).text()
+    expect(JSON.parse(await answer())).toEqual({ code: 4409, reason: 'moved' })
+    await waitFor(async () => (await answer()) === '')
+  })
+
+  it('lets a cross-origin client read a refusal and a closed session', async () => {
+    const { url } = await listen(
+      async () => {
+        throw new SuperLineError('UNAUTHORIZED', 'token revoked')
+      },
+      { cors: { origin: 'https://app.example' } },
+    )
+    const refusal = await fetch(`${url}/superline/handshake`)
+    expect(refusal.status).toBe(401)
+    expect(refusal.headers.get('access-control-allow-origin')).toBe('https://app.example')
+    expect(await refusal.json()).toEqual({ code: 4401, reason: 'token revoked' })
+    const gone = await fetch(`${url}/superline/poll?sid=nope`)
+    expect(gone.status).toBe(410)
+    expect(gone.headers.get('access-control-allow-origin')).toBe('https://app.example')
+    await gone.text()
   })
 
   it('server.stop() closes live sessions with 1006', async () => {

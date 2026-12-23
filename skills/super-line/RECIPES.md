@@ -364,6 +364,7 @@ import { httpClientTransport } from '@super-line/transport-http'
 import { EventSource } from 'eventsource'
 const client = createSuperLineClient(api, { transport: httpClientTransport({ url: 'http://localhost:3000', EventSource }), role: 'user' })
 // browser: httpClientTransport({ url }) — global EventSource is already present
+// refusals (4401) and server-side closes reach onDisconnect(code, reason) as over WS; onConnect doesn't fire for a refusal
 ```
 
 ```ts

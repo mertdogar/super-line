@@ -307,7 +307,7 @@ wsServerRawConn(ws, backpressure?): RawConn        // adopt a raw ws (e.g. attac
 
 // @super-line/transport-http — SSE downstream + POST upstream, or long-poll; mounts on an http.Server
 httpServerTransport(opts: { server: http.Server; basePath?; sessionTimeout?; keepalive?; pollTimeout?; maxBodyBytes?; cors?: { origin? } }): ServerTransport
-httpClientTransport(opts: { url: string; basePath?; mode?: 'sse' | 'longpoll'; EventSource?; fetch? }): ClientTransport
+httpClientTransport(opts: { url: string; basePath?; mode?: 'sse' | 'longpoll'; EventSource?; fetch? }): ClientTransport   // carries close codes and reasons, 4401 refusals included, as WS does; libp2p carries no reason
 
 // @super-line/transport-libp2p — BYO started libp2p node (transport + noise + yamux); see the libp2p-nat example
 libp2pServerTransport(opts: { node: Libp2p; protocol?: string }): ServerTransport

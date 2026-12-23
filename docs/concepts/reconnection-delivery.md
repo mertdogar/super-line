@@ -92,7 +92,9 @@ const client = createSuperLineClient(api, {
 
 Because the upgrade completes, `onConnect` (or `onReconnect`) fires just before the 4401 close.
 
-Any other close reports its reason the same way, so `conn.raw.close(4409, 'moved')` on the server, or a proxy that closes the socket itself, reaches `onDisconnect` as `(4409, 'moved')`. The reason is `''` when none was given. A WebSocket carries at most 123 bytes of it; the transports cut a longer refusal message to fit. The HTTP and libp2p transports carry no reason yet.
+The HTTP transport reports the same `4401` and reason in its own way: a long-poll handshake answers `401` with them in the body, and an SSE request answers `200` and sends them as the stream's only event, because an `EventSource` can't read an error response. No connection opens, so `onConnect` doesn't fire.
+
+Any other close reports its reason the same way, so `conn.raw.close(4409, 'moved')` on the server, or a proxy that closes the socket itself, reaches `onDisconnect` as `(4409, 'moved')`. The reason is `''` when none was given. A WebSocket carries at most 123 bytes of it; the transports cut a longer refusal message to fit. The HTTP transport has no such limit. The libp2p transport carries no reason yet.
 
 Any other throw from `authenticate` may be transient — an auth store that is down — so it stays a `401`, which the client can't tell from a drop: it **keeps retrying** with backoff. To surface that at once (tests, a login screen), turn reconnect off and the first request rejects `DISCONNECTED`:
 
@@ -102,8 +104,6 @@ const client = createSuperLineClient(api, {
 })
 await client.whoami({}) // rejects DISCONNECTED right away instead of retrying
 ```
-
-The HTTP transport answers every throw with a `401`.
 
 ---
 

@@ -3,6 +3,12 @@
 Generated from conventional commits by [git-cliff](https://git-cliff.org) —
 run `pnpm changelog` rather than editing by hand.
 
+## [transport-http-v0.7.0] — 2026-12-23
+
+### Features
+
+- **transport-http:** A refused or closed client learns the code and reason ([b8fbed6])
+
 ## [transport-http-v0.6.1] — 2026-12-21
 
 ### Bug Fixes

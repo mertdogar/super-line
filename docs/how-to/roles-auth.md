@@ -31,7 +31,7 @@ Return `role` as a **literal** (`'user' as const`) so it's inferred as a role ke
 
 What you throw decides whether the client tries again:
 
-- **`throw new SuperLineError('UNAUTHORIZED', …)`** refuses the credential. On the WebSocket, Cloudflare, HTTP and loopback transports the connection closes with code `4401`; the client stops reconnecting (its credential is fixed at construction, so a retry would be refused too), and every call, pending or later, rejects with that same error, message included. The message reaches the user's device, so write it for them. Use it for a revoked, expired or forged credential.
+- **`throw new SuperLineError('UNAUTHORIZED', …)`** refuses the credential. On the WebSocket, Cloudflare, HTTP and loopback transports the connection closes with code `4401`; the client stops reconnecting (its credential is fixed at construction, so a retry would be refused too), and every call and subscription, pending or later, rejects with that same error, message included. The message reaches the user's device, so write it for them. Use it for a revoked, expired or forged credential.
 - **Any other throw** — a `FORBIDDEN`, a plain `Error`, a database outage — is a plain refused connect, and the client keeps reconnecting with backoff. Use it for failures that may pass.
 
 ```ts

@@ -1522,7 +1522,7 @@ catch (e) {
 - Delivery is **at-most-once**; messages sent while a client is offline are dropped (no replay yet).
 - Make handlers **idempotent**; after a reconnect the client auto-re-subscribes topics but must **re-run room joins**.
 - In-flight requests reject `DISCONNECTED` on drop; calls during reconnect are queued and flushed.
-- Refuse a credential with `throw new SuperLineError('UNAUTHORIZED')`: the client gets close 4401, stops reconnecting, rejects its requests (pending and later) with that same code and message, and fires `onDisconnect(4401, message)` — build a new client with a fresh credential. Any other `authenticate` throw is a 401 that looks like any drop over the WS API, so the client retries it forever unless you set `reconnect: false`.
+- Refuse a credential with `throw new SuperLineError('UNAUTHORIZED')`: the client gets close 4401, stops reconnecting, rejects its requests and every `ready` (pending and later) with that same code and message, and fires `onDisconnect(4401, message)` — build a new client with a fresh credential. Any other `authenticate` throw is a 401 that looks like any drop over the WS API, so the client retries it forever unless you set `reconnect: false`.
 - Against a server whose transport runs no heartbeat (a hibernating host), set `keepalive` so the client notices a dead socket, and watch `onError` for a subscription the server stopped on a wake:
 
 ```ts

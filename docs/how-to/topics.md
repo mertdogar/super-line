@@ -16,11 +16,11 @@ serverToClient: {
 
 ```ts
 const sub = client.subscribe('prices', (p) => render(p)) // p is typed
-await sub.ready        // resolves when the server accepts; rejects if denied/disconnected
+await sub.ready        // resolves when the server accepts; rejects if denied, or if the client ends first
 sub.unsubscribe()
 ```
 
-`subscribe` returns immediately with a `Subscription`. **Await `sub.ready`** if you need to know the subscription was accepted — it **rejects** with `FORBIDDEN` if `authorizeSubscribe` returns `false`, or `DISCONNECTED` if the socket drops first. On reconnect, topics **auto re-subscribe**.
+`subscribe` returns immediately with a `Subscription`. **Await `sub.ready`** if you need to know the subscription was accepted — it **rejects** with `FORBIDDEN` if `authorizeSubscribe` returns `false`, `DISCONNECTED` if you close the client first, or `UNAUTHORIZED` if the server refuses its credential. If the socket drops, it waits for the reconnect. On reconnect, topics **auto re-subscribe**.
 
 ## Publish from the server
 

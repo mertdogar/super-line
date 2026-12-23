@@ -81,7 +81,7 @@ Session resume and server-push replay are **not built** — there is no log the 
 
 ## A refused credential closes 4401
 
-A browser `WebSocket` can't read the status of a refused upgrade: a `401` reaches it as a bare 1006, the same as a dead host. So when `authenticate` throws `new SuperLineError('UNAUTHORIZED', reason)`, the WebSocket and Cloudflare transports complete the upgrade and close it at once with **4401**, the reason riding the close. A client's credential is fixed when it's built, so a retry would be refused too: the client **stops reconnecting**, `onDisconnect` fires with `4401` and your `reason`, and every request, pending or made later, rejects with the error you threw: `UNAUTHORIZED` and the same message. Build a new client with a fresh credential (plugin-auth's `reauthenticate()` does this):
+A browser `WebSocket` can't read the status of a refused upgrade: a `401` reaches it as a bare 1006, the same as a dead host. So when `authenticate` throws `new SuperLineError('UNAUTHORIZED', reason)`, the WebSocket and Cloudflare transports complete the upgrade and close it at once with **4401**, the reason riding the close. A client's credential is fixed when it's built, so a retry would be refused too: the client **stops reconnecting**, `onDisconnect` fires with `4401` and your `reason`, and every request, pending or made later, rejects with the error you threw: `UNAUTHORIZED` and the same message. So does every `ready` still waiting: topics, collections, documents and `env`. Build a new client with a fresh credential (plugin-auth's `reauthenticate()` does this):
 
 ```ts
 const client = createSuperLineClient(api, {
@@ -95,6 +95,8 @@ Because the upgrade completes, `onConnect` (or `onReconnect`) fires just before 
 The HTTP transport reports the same `4401` and reason in its own way: a long-poll handshake answers `401` with them in the body, and an SSE request answers `200` and sends them as the stream's only event, because an `EventSource` can't read an error response. No connection opens, so `onConnect` doesn't fire.
 
 Any other close reports its reason the same way, so `conn.raw.close(4409, 'moved')` on the server, or a proxy that closes the socket itself, reaches `onDisconnect` as `(4409, 'moved')`. The reason is `''` when none was given. A WebSocket carries at most 123 bytes of it; the transports cut a longer refusal message to fit. The HTTP transport has no such limit. The libp2p transport carries no reason yet.
+
+The same holds for a client that ends any other way. After `client.close()`, or a drop with `reconnect: false`, whatever is still waiting and whatever you open later rejects `DISCONNECTED`. While a client is still reconnecting, a `ready` just waits for the next connection.
 
 Any other throw from `authenticate` may be transient — an auth store that is down — so it stays a `401`, which the client can't tell from a drop: it **keeps retrying** with backoff. To surface that at once (tests, a login screen), turn reconnect off and the first request rejects `DISCONNECTED`:
 

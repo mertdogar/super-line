@@ -59,7 +59,7 @@ export interface CallOptions {
 
 /** A topic subscription handle returned by `client.subscribe`. */
 export interface Subscription {
-  /** Resolves when the server acknowledges the subscribe; rejects if denied or disconnected. */
+  /** Resolves when the server acknowledges the subscribe; rejects if denied, or if the client was refused or closed first. */
   readonly ready: Promise<void>
   /** Stop receiving the topic and tell the server to unsubscribe. */
   unsubscribe(): void
@@ -149,7 +149,7 @@ export type SuperLineClient<C extends Contract, R extends RoleOf<C>> = ClientMet
 export interface EnvHandle<E> {
   /** The latest env pushed by the server (`null` until the first push / for a role with no `env`). */
   readonly current: E
-  /** Resolves after the first `env` push — await before reading `current`. Kills the connect-time race. */
+  /** Resolves after the first `env` push — await before reading `current`. Rejects if the client was refused or closed first. */
   readonly ready: Promise<void>
   /** Fire on every env update; returns an unsubscribe fn. */
   subscribe(cb: (env: E) => void): () => void
@@ -175,7 +175,7 @@ export interface LiveRowSet<Row = unknown> {
   rows(): Row[]
   /** Subscribe to per-row changes. A `() => void` consumer (e.g. useSyncExternalStore) may ignore the event. Returns an unsub. */
   subscribe(cb: (ev: RowSetEvent<Row>) => void): () => void
-  /** Resolves once the initial snapshot has been applied. */
+  /** Resolves once the initial snapshot has been applied; rejects if denied, or if the client was refused or closed first. */
   readonly ready: Promise<void>
   /** Stop the subscription and tell the server to drop it. */
   close(): void
@@ -228,7 +228,7 @@ export interface DocHandle<Doc = unknown> {
    * `@super-line/collections-crdt-memory` for the Yjs engine — which also documents the caveats.
    */
   native(): unknown
-  /** Resolves once the catch-up snapshot has been applied; rejects if the open is denied or the doc is absent. */
+  /** Resolves once the catch-up snapshot has been applied; rejects if the open is denied, the doc is absent, or the client was refused or closed first. */
   readonly ready: Promise<void>
   /** True once the server fans out a delete for this document. */
   readonly deleted: boolean
@@ -642,10 +642,7 @@ export function createSuperLineClient<C extends Contract, R extends RoleOf<C>>(
 
   let rawConn: RawConn | undefined
   let nextId = 1
-  let closed = false
-  let refusal: string | undefined // why the server refused this client's credential, once it has
-  const closedError = (message: string): SuperLineError =>
-    refusal === undefined ? new SuperLineError('DISCONNECTED', message) : new SuperLineError('UNAUTHORIZED', refusal)
+  let ended: SuperLineError | undefined // why this client will never connect again, once it won't
   let attempt = 0
   let reconnectTimer: ReturnType<typeof setTimeout> | undefined
   let keepaliveTimer: ReturnType<typeof setInterval> | undefined
@@ -709,11 +706,11 @@ export function createSuperLineClient<C extends Contract, R extends RoleOf<C>>(
 
   function onClose(code = 1006, reason = ''): void {
     // 4401: the server refused this client's credential, which is fixed at construction — a retry is refused too
-    if (code === 4401) {
-      closed = true
-      refusal = reason || 'The server refused the credential'
-    }
-    const dropped = (): SuperLineError => closedError(reason || 'Connection closed')
+    const dropped =
+      code === 4401
+        ? new SuperLineError('UNAUTHORIZED', reason || 'The server refused the credential')
+        : new SuperLineError('DISCONNECTED', reason || 'Connection closed')
+    if (code === 4401 || !reconnectEnabled) ended ??= dropped
     stopKeepalive()
     logConn.debug('connection closed ({code}) {reason}', { code, reason })
     if (tapping) tap({ k: 'conn', phase: 'close', code, reason })
@@ -722,19 +719,20 @@ export function createSuperLineClient<C extends Contract, R extends RoleOf<C>>(
       if (op.sent) {
         if (op.timer) clearTimeout(op.timer)
         if (tapping) tap({ k: 'req.dropped', i: id, m: op.method, why: 'disconnected' })
-        op.reject(dropped())
+        op.reject(dropped)
         requests.delete(id)
       }
     }
     subAckById.clear() // acks won't arrive; reconnect re-subscribes
 
-    if (closed || !reconnectEnabled) {
+    if (ended) {
       for (const [id, op] of requests) {
         if (op.timer) clearTimeout(op.timer)
         if (tapping) tap({ k: 'req.dropped', i: id, m: op.method, why: 'disconnected' })
-        op.reject(dropped())
+        op.reject(dropped)
         requests.delete(id)
       }
+      rejectWaiting(ended)
       return
     }
     const delay = backoffDelay(attempt, backoff)
@@ -742,6 +740,22 @@ export function createSuperLineClient<C extends Contract, R extends RoleOf<C>>(
     if (tapping) tap({ k: 'conn', phase: 'retry', attempt: attempt + 1, delayMs: delay })
     reconnectTimer = setTimeout(connect, delay)
     attempt++
+  }
+
+  // Everything whose `ready` only a connection could settle.
+  function rejectWaiting(error: SuperLineError): void {
+    for (const ready of readyByTopic.values()) ready.reject(error)
+    readyByTopic.clear()
+    for (const sub of collectionSubs.values()) {
+      if (sub.settled) continue
+      sub.settled = true
+      sub.ready.reject(error)
+    }
+    for (const entry of openDocs.values()) {
+      for (const ready of entry.waiting.splice(0)) ready.reject(error)
+      entry.settled = true
+    }
+    envReady.reject(error)
   }
 
   function onMessage(data: Uint8Array): void {
@@ -903,7 +917,7 @@ export function createSuperLineClient<C extends Contract, R extends RoleOf<C>>(
   }
 
   function call(method: string, input: unknown, callOpts?: CallOptions): Promise<unknown> {
-    if (closed) return Promise.reject(closedError('Client closed'))
+    if (ended) return Promise.reject(ended)
     const id = nextId++
     const obj = { t: 'req', i: id, m: method, d: input }
     const frame = serializer.encode(obj)
@@ -957,11 +971,12 @@ export function createSuperLineClient<C extends Contract, R extends RoleOf<C>>(
     topicSet(topic).add(handler)
 
     let ready: Promise<void>
-    if (isNew) {
+    if (isNew || ended) {
       const d = deferred()
       readyByTopic.set(topic, d)
       ready = d.promise
-      if (rawConn?.writable) sendSub(topic) // else onOpen re-subscribes
+      if (ended) rejectWaiting(ended)
+      else if (rawConn?.writable) sendSub(topic) // else onOpen re-subscribes
     } else {
       ready = readyByTopic.get(topic)?.promise ?? Promise.resolve()
     }
@@ -988,7 +1003,7 @@ export function createSuperLineClient<C extends Contract, R extends RoleOf<C>>(
   // `reqDef` is undefined for these internal methods so inbound validation is skipped. One-shot ops ride the
   // generic unsent-resend on reconnect; CRDT doc opens are driven by `sendDocOpen` + the onOpen entry loop.
   function trackRequest(method: string, makeFrame: (id: number) => object): Promise<unknown> {
-    if (closed) return Promise.reject(closedError('Client closed'))
+    if (ended) return Promise.reject(ended)
     const id = nextId++
     const obj = makeFrame(id)
     const frame = serializer.encode(obj)
@@ -1031,6 +1046,7 @@ export function createSuperLineClient<C extends Contract, R extends RoleOf<C>>(
   }
 
   function sendDocOpen(entry: OpenDocEntry, reset = false): void {
+    if (ended) return rejectWaiting(ended)
     if (!rawConn?.writable) return // onOpen re-sends for every entry on (re)connect
     void trackRequest('collection:doc-open', (i) => ({ t: 'cdopen', i, n: entry.n, id: entry.id }))
       .then((snapshot) => {
@@ -1042,7 +1058,7 @@ export function createSuperLineClient<C extends Contract, R extends RoleOf<C>>(
         for (const ready of entry.waiting.splice(0)) ready.resolve()
       })
       .catch((err) => {
-        if (err instanceof SuperLineError && err.code === 'DISCONNECTED') return // reconnect retries
+        if (ended || (err instanceof SuperLineError && err.code === 'DISCONNECTED')) return // rejectWaiting settled it, or reconnect retries
         entry.settled = true
         const waiting = entry.waiting.splice(0)
         if (waiting.length) {
@@ -1190,11 +1206,12 @@ export function createSuperLineClient<C extends Contract, R extends RoleOf<C>>(
   }
 
   function sendCollectionSub(sub: LiveSub): void {
+    if (ended) return rejectWaiting(ended)
     if (!rawConn?.writable) return // onOpen re-sends for every sub on (re)connect
     void trackRequest('collection:sub', (i) => ({ t: 'csub', i, n: sub.n, s: sub.subId, q: sub.query }))
       .then((snapshot) => seedCollection(sub, (snapshot as unknown[]) ?? []))
       .catch((err) => {
-        if (err instanceof SuperLineError && err.code === 'DISCONNECTED') return // reconnect retries
+        if (ended || (err instanceof SuperLineError && err.code === 'DISCONNECTED')) return // rejectWaiting settled it, or reconnect retries
         if (!sub.settled) {
           sub.settled = true
           sub.ready.reject(err)
@@ -1342,10 +1359,11 @@ export function createSuperLineClient<C extends Contract, R extends RoleOf<C>>(
       }
     },
     close(): void {
-      closed = true
+      ended ??= new SuperLineError('DISCONNECTED', 'Client closed')
       stopKeepalive()
       if (reconnectTimer) clearTimeout(reconnectTimer)
       rawConn?.close()
+      rejectWaiting(ended)
       for (const dispose of disposers.splice(0)) {
         try {
           dispose()

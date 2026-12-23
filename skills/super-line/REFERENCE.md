@@ -251,7 +251,7 @@ interface SuperLineClientOptions<C, R> {
   timeoutMs?: number                            // default 30000
   validate?: 'off' | 'inbound'                  // default 'off'; 'inbound' re-validates server->client (catch drift)
   onValidationError?: (error, info: { kind: 'response'|'event'|'topic'; name }) => void
-  reconnect?: boolean                           // default true. A 4401 close (refused credential) ends it: requests, pending and later, reject UNAUTHORIZED with the message authenticate threw; onDisconnect(4401, reason) fires
+  reconnect?: boolean                           // default true. A 4401 close (refused credential) ends it: requests and every `ready`, pending and later, reject UNAUTHORIZED with the message authenticate threw; onDisconnect(4401, reason) fires
   reconnectBaseMs?: number                      // default 500
   reconnectMaxMs?: number                       // default 30000
   reconnectFactor?: number                      // default 2

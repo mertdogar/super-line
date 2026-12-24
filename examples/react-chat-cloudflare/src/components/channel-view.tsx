@@ -1,5 +1,5 @@
 import { useState } from 'react'
-import { FileText, Hash, Lock, Menu, Pencil, Trash2, Users } from 'lucide-react'
+import { FileText, Hash, Lock, Menu, Pencil, Shapes, Trash2, Users } from 'lucide-react'
 import { useClient } from '@super-line/react'
 import { Attachments } from '@/components/attachments'
 import { Avatar } from '@/components/avatar'
@@ -25,9 +25,11 @@ interface ChannelViewProps {
   docOpen?: boolean
   /** Show/hide the document pane. Its own toggle, because on a narrow window it takes over the column. */
   onToggleDoc?: () => void
+  boardOpen?: boolean
+  onToggleBoard?: () => void
 }
 
-export function ChannelView({ myUserId, channel, isMember, onOpenNav, docOpen, onToggleDoc }: ChannelViewProps): React.JSX.Element {
+export function ChannelView({ myUserId, channel, isMember, onOpenNav, docOpen, onToggleDoc, boardOpen, onToggleBoard }: ChannelViewProps): React.JSX.Element {
   const chat = useChat()
   const users = useUsers()
   const messages = useMessages(channel.id) // live, membership-scoped: empty until you join
@@ -63,7 +65,7 @@ export function ChannelView({ myUserId, channel, isMember, onOpenNav, docOpen, o
           <Hash className="h-5 w-5 text-muted-foreground" />
         )}
         <h2 className="font-bold text-foreground">{channel.name}</h2>
-        {isMember && <span className="text-sm text-muted-foreground">· {messages.length} messages</span>}
+        {isMember && <span className="min-w-0 truncate text-sm text-muted-foreground">· {messages.length} messages</span>}
         <div className="ml-auto flex items-center gap-2">
           {isMember && onToggleDoc && (
             <Button
@@ -74,6 +76,17 @@ export function ChannelView({ myUserId, channel, isMember, onOpenNav, docOpen, o
               className={cn(docOpen && 'bg-muted text-foreground')}
             >
               <FileText className="mr-1 h-4 w-4" /> Doc
+            </Button>
+          )}
+          {isMember && onToggleBoard && (
+            <Button
+              variant="ghost"
+              size="sm"
+              onClick={onToggleBoard}
+              aria-pressed={boardOpen}
+              className={cn(boardOpen && 'bg-muted text-foreground')}
+            >
+              <Shapes className="mr-1 h-4 w-4" /> Board
             </Button>
           )}
           {isMember && (

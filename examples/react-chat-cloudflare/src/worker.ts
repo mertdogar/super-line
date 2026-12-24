@@ -9,6 +9,7 @@ import { betterAuth } from 'better-auth'
 import { organization } from 'better-auth/plugins'
 import {
   attachmentSchema,
+  BOARD_KIND,
   chat,
   MAX_FILE_BYTES,
   NOTE_KIND,
@@ -66,11 +67,17 @@ export class OrgNode extends createDurableNode((ctx, env: Env, base) => {
   console.log(`org node constructed: ${ctx.id.name}`)
   const chatKit = chatKitFactory({
     contract: chat,
-    resources: { kinds: { [NOTE_KIND]: { collection: 'notes', lifecycle: 'owned', init: () => ({}) } } },
+    resources: {
+      kinds: {
+        [NOTE_KIND]: { collection: 'notes', lifecycle: 'owned', init: () => ({}) },
+        [BOARD_KIND]: { collection: 'boards', lifecycle: 'owned', init: () => ({}) },
+      },
+    },
     hooks: {
       createChannel: {
         after: async (channel) => {
           await chatKit.resources.create({ channelId: channel.id, kind: NOTE_KIND, title: `${channel.name} notes` })
+          await createBoard(channel)
         },
       },
       deleteChannel: {
@@ -92,6 +99,9 @@ export class OrgNode extends createDurableNode((ctx, env: Env, base) => {
       },
     },
   })
+
+  const createBoard = (channel: { id: string; name: string }) =>
+    chatKit.resources.create({ channelId: channel.id, kind: BOARD_KIND, title: `${channel.name} board` })
 
   const srv = createSuperLineServer(chat, {
     ...base,
@@ -125,14 +135,14 @@ export class OrgNode extends createDurableNode((ctx, env: Env, base) => {
 
   srv.implement({
     user: {
-      awarenessUpdate: async ({ channelId, update }, { userId }, conn) => {
+      awarenessUpdate: async ({ channelId, kind, update }, { userId }, conn) => {
         if (!(await chatKit.members.get(channelId, userId))) throw new SuperLineError('FORBIDDEN', 'Not a member')
-        const documentRoom = DOCUMENT_ROOM + channelId
+        const documentRoom = `${DOCUMENT_ROOM}${kind}:${channelId}`
         // Read from the live rooms, which survive a wake; a map kept here would come back empty.
         for (const room of srv.local.rooms)
           if (room.startsWith(DOCUMENT_ROOM) && room !== documentRoom) srv.room(room).remove(conn)
         srv.room(documentRoom).add(conn)
-        srv.room(documentRoom).broadcast('awareness', { channelId, update })
+        srv.room(documentRoom).broadcast('awareness', { channelId, kind, update })
         return { ok: true }
       },
       react: async ({ messageId, emoji, on }, { userId }) => {
@@ -269,6 +279,10 @@ export class OrgNode extends createDurableNode((ctx, env: Env, base) => {
     await srv.ready
     const existing = new Set((await defaultChannels()).map((channel) => channel.name))
     for (const name of DEFAULT_CHANNELS) if (!existing.has(name)) await chatKit.channels.create({ name })
+    // Channels made before whiteboards existed.
+    const boards = await chatKit.resources.find({ filter: eq('kind', BOARD_KIND) })
+    const withBoard = new Set(boards.map((board) => board.channelId))
+    for (const channel of await chatKit.channels.find()) if (!withBoard.has(channel.id)) await createBoard(channel)
     // A deploy drops every socket without a close event, which would leave its owner online for good.
     for (const row of (await srv.collection('userPresence').snapshot({})) as AuthUserPresence[])
       if (row.connectedAt !== null) await writePresence(row.userId)

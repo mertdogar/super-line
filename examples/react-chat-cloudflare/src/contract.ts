@@ -41,6 +41,16 @@ const messageContentSchema = z
   .object({ text: z.string().trim().max(4000), attachments: z.array(attachmentSchema).max(MAX_ATTACHMENTS) })
   .refine(({ text, attachments }) => text.length > 0 || attachments.length > 0, 'A message needs text or a file')
 
+/** The resource kinds, and the Yjs roots each editor binds to. Server and client must agree on both. */
+export const NOTE_KIND = 'note'
+export const NOTE_FIELD = 'body'
+export const BOARD_KIND = 'board'
+export const BOARD_ELEMENTS_FIELD = 'board'
+export const BOARD_FILES_FIELD = 'files'
+
+const awarenessSchema = z.object({ channelId: z.string(), kind: z.enum([NOTE_KIND, BOARD_KIND]), update: z.string() })
+export type SharedKind = z.infer<typeof awarenessSchema>['kind']
+
 /**
  * The contract one org's node serves. The chat model — channels, memberships, messages, channel documents — comes
  * from `@super-line/plugin-chat`. Accounts and orgs are not here: Better Auth keeps them in D1.
@@ -54,22 +64,24 @@ export const chat = defineContract({
     // The per-channel document. Its text lives in a native Yjs root beside the described one, so the schema is empty
     // and there is nothing to validate per keystroke. Its title and author are on plugin-chat's `resources` row.
     notes: { schema: z.object({}), crdt: { mode: 'document', validate: false } },
+    // The per-channel whiteboard. Its drawing lives in a native Yjs root, like the document's text.
+    boards: { schema: z.object({}), crdt: { mode: 'document', validate: false } },
     reactions: { schema: reactionSchema, key: 'id' },
     // Which file belongs to which channel and message. Only the server reads it; no policy opens it to clients.
     files: { schema: fileSchema, key: 'id' },
   },
   shared: {
     serverToClient: {
-      /** Someone's caret or selection in a channel's document. Never stored, never replayed to a late joiner. */
-      awareness: { payload: z.object({ channelId: z.string(), update: z.string() }) },
+      /** Someone's caret, pointer or selection in a channel's document or whiteboard. Never stored, never replayed to a late joiner. */
+      awareness: { payload: awarenessSchema },
     },
   },
   roles: {
     user: {
       clientToServer: {
-        /** Publish my caret to everyone in this channel's document. `update` is base64. */
+        /** Publish my caret or pointer to everyone in the same document or whiteboard. `update` is base64. */
         awarenessUpdate: {
-          input: z.object({ channelId: z.string(), update: z.string() }),
+          input: awarenessSchema,
           output: z.object({ ok: z.boolean() }),
         },
         /** Add my reaction to a message, or take it back. */
@@ -96,7 +108,3 @@ export type MessageContent = z.infer<typeof messageContentSchema>
 
 /** The CRDT collections this contract declares — what `useDoc` accepts as a name. */
 export type CrdtName = CrdtCollectionName<typeof chat>
-
-/** The resource kind, and the Yjs root the editor binds to. Server and client must agree on both. */
-export const NOTE_KIND = 'note'
-export const NOTE_FIELD = 'body'

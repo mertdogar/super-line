@@ -16,7 +16,7 @@ import { useChannelResources, useMe, useUsers } from '@/lib/chat'
 // avatar — one identity, one colour, everywhere. Any hash will do; it only has to agree with itself across
 // tabs so the same person keeps the same colour wherever they are.
 const COLORS = ['#e11d48', '#ea580c', '#ca8a04', '#16a34a', '#0891b2', '#4f46e5', '#9333ea', '#db2777']
-function colorFor(id: string): string {
+export function colorFor(id: string): string {
   let h = 0
   for (const ch of id) h = (h * 31 + ch.charCodeAt(0)) >>> 0
   return COLORS[h % COLORS.length]!
@@ -51,11 +51,9 @@ export function DocumentPane({
   const resources = useChannelResources(isMember ? channel.id : null)
   const resource = resources.find((r) => r.kind === NOTE_KIND)
   const title = resource?.title ?? `${channel.name} notes`
-  // Takes the whole column when it is the only one, and a side panel once there is room for both.
-  const shell = 'flex min-w-0 flex-1 flex-col bg-background lg:min-w-[22rem] lg:max-w-[38%] lg:border-l'
 
   return (
-    <aside className={shell}>
+    <aside className="flex h-full min-w-0 flex-col bg-background">
       {!isMember ? (
         <>
           <Header title={title} onClose={onClose} />
@@ -137,7 +135,7 @@ function Editor({
     // paragraph ProseMirror requires into an empty fragment, a real op that merged with the arriving
     // content as a stray empty paragraph. Waiting for `ready` closes that properly.
     if (!ready || !native) return undefined
-    return bridgeAwareness(client, channelId, yDocOf({ native: () => native }), identity)
+    return bridgeAwareness(client, { channelId, kind: NOTE_KIND }, yDocOf({ native: () => native }), identity)
   }, [ready, native, client, channelId, identity])
   useEffect(() => () => bridge?.destroy(), [bridge])
 

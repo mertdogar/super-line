@@ -11,6 +11,7 @@
     "typecheck": "tsc --noEmit -p tsconfig.json && tsc --noEmit -p tsconfig.worker.json"
   },
   "dependencies": {
+    "@excalidraw/excalidraw": "0.18.1",
     "@radix-ui/react-dialog": "^1.1.6",
     "@radix-ui/react-popover": "^1.4.1",
     "@super-line/client": "workspace:*",
@@ -35,7 +36,9 @@
     "lucide-react": "^0.468.0",
     "react": "^19.0.0",
     "react-dom": "^19.0.0",
+    "react-resizable-panels": "^4.28.0",
     "tailwind-merge": "^2.6.0",
+    "y-excalidraw": "2.0.12",
     "y-protocols": "^1.0.7",
     "yjs": "^13.6.31",
     "zod": "^4.2.0"

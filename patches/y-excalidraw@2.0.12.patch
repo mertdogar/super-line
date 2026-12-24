@@ -1,0 +1,65 @@
+diff --git a/dist/y-excalidraw.js b/dist/y-excalidraw.js
+index 84ad536f718996f6a3ecb60468eca2a80913ace8..74f4f845a5a065beb7a0c559d5ac60c8629e0ee1 100644
+--- a/dist/y-excalidraw.js
++++ b/dist/y-excalidraw.js
+@@ -105,6 +105,14 @@ var getDeltaOperationsForElements = (lastKnownElements, newElements, bulkify = t
+     opsTracker.elementIds = newOpsTrackerElementIds;
+     _updateIdIndexLookup();
+   }
++  // Patched: new shapes get their positions before the moves, which read them.
++  if (bulkify && appendOperations.length > 0) {
++    const sortIndexes = generateNKeysBetween(lastKnownElements[lastKnownElements.length - 1]?.pos, null, appendOperations.length);
++    for (let [i, op] of appendOperations.entries()) {
++      op.pos = sortIndexes[i];
++      opsTracker.idMap[op.id].pos = sortIndexes[i];
++    }
++  }
+   for (let toIndex = 0; toIndex < newElements.length; toIndex++) {
+     const id = newElements[toIndex].id;
+     const { index: fromIndex } = opsTracker.idMap[id];
+@@ -118,6 +126,17 @@ var getDeltaOperationsForElements = (lastKnownElements, newElements, bulkify = t
+         leftSortIndex = opsTracker.idMap[opsTracker.elementIds[toIndex - 1]]?.pos || null;
+         rightSortIndex = opsTracker.idMap[opsTracker.elementIds[toIndex]]?.pos || null;
+       }
++      // Patched: two people adding a shape at once give both the same position, and nothing fits between those.
++      if (leftSortIndex !== null && rightSortIndex !== null && leftSortIndex >= rightSortIndex) {
++        const sortIndexes = generateNKeysBetween(null, null, newElements.length);
++        opsTracker.elementIds = newElements.map((element) => element.id);
++        opsTracker.elementIds.forEach((id2, index) => {
++          opsTracker.idMap[id2].pos = sortIndexes[index];
++          moveOperations.push({ type: "move", id: id2, fromIndex: index, toIndex: index, pos: sortIndexes[index] });
++        });
++        _updateIdIndexLookup();
++        break;
++      }
+       const newSortIndex = generateKeyBetween(leftSortIndex, rightSortIndex);
+       opsTracker.elementIds = moveArrayItem(opsTracker.elementIds, fromIndex, toIndex, true);
+       opsTracker.idMap[id].pos = newSortIndex;
+@@ -129,13 +148,9 @@ var getDeltaOperationsForElements = (lastKnownElements, newElements, bulkify = t
+   const bulkDeleteOperations = [];
+   if (bulkify) {
+     if (appendOperations.length > 0) {
+-      const sortIndexes = generateNKeysBetween(lastKnownElements[lastKnownElements.length - 1]?.pos, null, appendOperations.length);
+-      for (let [i, op] of appendOperations.entries()) {
+-        opsTracker.idMap[op.id].pos = sortIndexes[i];
+-      }
+       bulkAppendOperations.push({
+         type: "bulkAppend",
+-        data: appendOperations.map((op, _index) => ({ id: op.id, pos: sortIndexes[_index], element: op.element }))
++        data: appendOperations.map((op) => ({ id: op.id, pos: op.pos, element: op.element }))
+       });
+     }
+     let lastIndex = null;
+@@ -215,7 +230,11 @@ var applyElementOperations = (yElements, operations, origin) => {
+           if (op.type === "delete") {
+             yElements.delete(idYjsIndexMap[op.id], 1);
+           } else {
+-            yElements.delete(idYjsIndexMap[op.id], op.data.length);
++            // Patched: shapes next to each other on the board need not be next to each other in the array.
++            for (const { id } of op.data) {
++              yElements.delete(idYjsIndexMap[id], 1);
++              _updateYjsIndexMap();
++            }
+           }
+           _updateYjsIndexMap();
+           break;

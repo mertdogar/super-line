@@ -1,20 +1,19 @@
 # example: react-chat-cloudflare
 
 A multi-tenant, Slack-shaped chat on Cloudflare. Accounts and organizations are in one **D1** database. Each
-organization's channels, messages, reactions, documents and whiteboards are in its own **Durable Object**. Attached files are in one
+organization's channels, messages, reactions, documents and boards are in its own **Durable Object**. Attached files are in one
 private **R2** bucket.
 
 ```
 browser ── /api/auth/* ──▶ Worker ──▶ D1: users, sessions, organizations, members, invitations
         ── /ws?org=<id> ─▶ Worker: is there a session, and is this person in this org? (D1)
-                             └──▶ the org's Durable Object: channels, messages, documents, whiteboards, who is online
+                             └──▶ the org's Durable Object: channels, messages, documents, boards, who is online
         ── /api/files ───▶ Worker: the same check, then the object says whether you are in the channel
                              └──▶ R2: the bytes
 ```
 
 - **[Better Auth](https://better-auth.com)** with its organization plugin owns accounts, organizations and invitations.
-- **`@super-line/plugin-chat`** owns channels, membership, message history and the document and whiteboard beside each
-  channel.
+- **`@super-line/plugin-chat`** owns channels, membership, message history and the document beside each channel.
 - **React** draws it. The interface comes from [`react-chat-transports`](../react-chat-transports).
 
 ## Run it locally
@@ -44,10 +43,12 @@ Tabs of one browser share the session cookie, so a second person needs a private
   and history. Each organization has its own address, `/o/<slug>`, so two can be open in two tabs.
 - **Removing someone.** With the second person connected, remove them in **People & invites**. Their page closes at
   once.
-- **A wake.** Close any open document or whiteboard, stay idle for 15 seconds, then send a message. The terminal prints
+- **A wake.** Close any open document or board, stay idle for 15 seconds, then send a message. The terminal prints
   `org node constructed` again: the object had left memory and came back, and neither window reconnected.
 - **The channel document.** Press **Doc** in two windows and type in both.
-- **The channel whiteboard.** Press **Board** in two windows and draw in both. Drag the divider to give it more room.
+- **Boards.** Press **+** next to **Boards** in the sidebar, open the board in two windows and draw in both.
+- **Mentioning a board.** Type `@` in a message and pick a board, or create one with the title you typed. Point at the
+  mention for a live preview. The board lists the messages that mention it.
 - **Reactions.** Point at a message and press the smiley. Press an emoji under a message to add yours or take it back.
 - **Files.** Use the paperclip, paste, or drop files on the message box: up to 10 per message, 25 MB each.
 
@@ -77,7 +78,10 @@ Anyone who can reach the URL can sign up and create an organization.
 - **Reactions and files are this example's own**, added beside plugin-chat. The contract declares two more collections:
   `reactions`, which clients read live and change through a `react` request, and `files`, which only the server sees.
   plugin-chat's hooks connect them to messages, so deleting a message or a channel deletes its reactions and files.
-- **`src/components/whiteboard-pane.tsx`** is [Excalidraw](https://github.com/excalidraw/excalidraw) bound to a Yjs
+- **A board belongs to the organization, not to a channel.** It is a row in `boards`, for its title, and a drawing in
+  `boardDrawings` under the same id. A message mentions it as `[board:<id>]` in its text, so renaming a board renames it
+  in every message. "Mentioned in" is a query over the messages, not a stored list.
+- **`src/components/board-view.tsx`** is [Excalidraw](https://github.com/excalidraw/excalidraw) bound to a Yjs
   document by [y-excalidraw](https://github.com/RahulBadenkal/y-excalidraw). The document is a super-line CRDT collection,
   so there is no Yjs provider. y-excalidraw 2.0.12 deletes the wrong shapes after a restack and throws when two people
   add a shape at once. `patches/` at the repo root fixes both, so copy that patch along with the code.
@@ -109,11 +113,14 @@ Anyone who can reach the URL can sign up and create an organization.
   unsent files that its author uploaded to that channel, and takes the name, type and size from the upload.
 - **Files are uploaded when you press Send.** If the message then fails, its files have no message. The first upload
   after an hour deletes them.
-- **An open document or whiteboard keeps waking the object.** Each announces its caret or pointer every 15 seconds. Both
-  start closed so an idle organization can hibernate.
+- **An open document or board keeps waking the object.** Each announces its caret or pointer every 15 seconds. The
+  document starts closed so an idle organization can hibernate.
+- **Everyone in the organization can open, rename and draw on every board**, also one mentioned only in a private channel.
+  The message that mentions it stays private.
+- **Board titles are unique**, because a mention is typed by title. Boards cannot be deleted.
 - **Two people changing one shape at once keep one version.** Shapes are replaced whole, their text included. The
   document merges per character.
-- **A whiteboard takes no images.** They would be stored in the document, which can hold 2 MB.
+- **A board takes no images.** They would be stored in the document, which can hold 2 MB.
 - **Excalidraw loads its drawing fonts from `esm.sh`.** Set `window.EXCALIDRAW_ASSET_PATH` to serve them yourself.
 - **Only the open organization is live.** There are no unread counts for the others, because that would take a
   connection to each.

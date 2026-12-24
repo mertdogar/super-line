@@ -1,14 +1,17 @@
-import { lazy, Suspense, useEffect, useMemo, useState } from 'react'
+import { lazy, Suspense, useCallback, useEffect, useMemo, useState } from 'react'
+import { useClient } from '@super-line/react'
 import { ChannelView } from '@/components/channel-view'
 import { DocumentPane } from '@/components/document-pane'
 import { Sidebar } from '@/components/sidebar'
 import { ResizableHandle, ResizablePanel, ResizablePanelGroup } from '@/components/ui/resizable'
 import type { Org } from '@/lib/auth'
-import { useChannels, useMe, useMyMemberships } from '@/lib/chat'
+import { useBoardAddress } from '@/lib/board-address'
+import { freeTitle } from '@/lib/board-mentions'
+import { useBoards, useChannels, useMe, useMyMemberships } from '@/lib/chat'
 import { cn } from '@/lib/utils'
 
 // Excalidraw is large, so it is loaded when a board opens.
-const WhiteboardPane = lazy(() => import('@/components/whiteboard-pane').then((module) => ({ default: module.WhiteboardPane })))
+const BoardView = lazy(() => import('@/components/board-view').then((module) => ({ default: module.BoardView })))
 
 export function Shell({ org, orgs }: { org: Org; orgs: Org[] }): React.JSX.Element {
   const me = useMe()
@@ -22,8 +25,30 @@ export function Shell({ org, orgs }: { org: Org; orgs: Org[] }): React.JSX.Eleme
   const [navOpen, setNavOpen] = useState(false)
   // Closed by default: an open document re-announces its caret every 15 seconds, and each one wakes the org's
   // Durable Object. A chat left idle lets the object hibernate.
-  const [pane, setPane] = useState<'doc' | 'board' | null>(null)
-  const togglePane = (next: 'doc' | 'board'): void => setPane((open) => (open === next ? null : next))
+  const [docOpen, setDocOpen] = useState(false)
+  // A board has an address of its own, so it can be linked to and the browser's Back leaves it.
+  const [boardId, openBoard] = useBoardAddress()
+  const client = useClient()
+  const boards = useBoards()
+  const [highlightId, setHighlightId] = useState<string | null>(null)
+  const openChannel = (id: string, messageId: string | null = null): void => {
+    openBoard(null)
+    setActiveId(id)
+    setHighlightId(messageId)
+    setNavOpen(false)
+  }
+  const selectBoard = useCallback(
+    (id: string): void => {
+      openBoard(id)
+      setNavOpen(false)
+    },
+    [openBoard],
+  )
+  const createBoard = (): void =>
+    void client
+      ?.createBoard({ title: freeTitle(boards) })
+      .then(({ id }) => selectBoard(id))
+      .catch((error: unknown) => console.error('creating a board failed', error))
   // default to the first channel once the directory arrives
   const active = channels.find((c) => c.id === activeId) ?? channels[0]
   useEffect(() => {
@@ -31,7 +56,6 @@ export function Shell({ org, orgs }: { org: Org; orgs: Org[] }): React.JSX.Eleme
   }, [activeId, active])
 
   const isMember = active ? joinedIds.includes(active.id) : false
-  const closePane = (): void => setPane(null)
 
   return (
     <div className="flex h-full">
@@ -47,25 +71,28 @@ export function Shell({ org, orgs }: { org: Org; orgs: Org[] }): React.JSX.Eleme
           orgs={orgs}
           channels={channels}
           joined={joinedIds}
-          activeId={active?.id ?? ''}
-          onSelect={(id) => {
-            setActiveId(id)
-            setNavOpen(false)
-          }}
+          activeId={boardId ? null : (active?.id ?? null)}
+          onSelect={openChannel}
+          activeBoardId={boardId}
+          onSelectBoard={selectBoard}
+          onCreateBoard={createBoard}
         />
       </div>
-      {active ? (
-        // The conversation and the channel's document or whiteboard, side by side: two consistency models on one
-        // connection. Messages are rows — validated, queryable, last-writer-wins. The other two are CRDTs: a
-        // document's text merges per character, a whiteboard's drawing per shape. All are `collection(…)`, and none
-        // knows about the others.
+      {boardId ? (
+        <Suspense>
+          <BoardView key={boardId} boardId={boardId} onOpenNav={() => setNavOpen(true)} onOpenMessage={openChannel} />
+        </Suspense>
+      ) : active ? (
+        // The conversation and the channel's document, side by side: two consistency models on one connection.
+        // Messages are rows — validated, queryable, last-writer-wins. The document is a CRDT, whose text merges per
+        // character. Both are `collection(…)`, and neither knows about the other.
         //
         // Side by side needs room, and a developer running this with DevTools docked has less of it than
         // it looks. So the pane is toggled rather than dropped below a breakpoint — wide enough and both
         // columns show; otherwise the pane takes the column while it is open. A pane that silently
         // disappears at some window width is indistinguishable from one that is broken.
         <ResizablePanelGroup
-          className={cn('min-w-0 flex-1', pane && 'max-lg:[&>#conversation]:hidden! max-lg:[&>[data-separator]]:hidden!')}
+          className={cn('min-w-0 flex-1', docOpen && 'max-lg:[&>#conversation]:hidden! max-lg:[&>[data-separator]]:hidden!')}
         >
           <ResizablePanel id="conversation" minSize="26rem" className="flex">
             <ChannelView
@@ -74,25 +101,17 @@ export function Shell({ org, orgs }: { org: Org; orgs: Org[] }): React.JSX.Eleme
               channel={active}
               isMember={isMember}
               onOpenNav={() => setNavOpen(true)}
-              docOpen={pane === 'doc'}
-              onToggleDoc={() => togglePane('doc')}
-              boardOpen={pane === 'board'}
-              onToggleBoard={() => togglePane('board')}
+              docOpen={docOpen}
+              onToggleDoc={() => setDocOpen(!docOpen)}
+              highlightId={highlightId}
+              onOpenBoard={selectBoard}
             />
           </ResizablePanel>
-          {pane && (
+          {docOpen && (
             <>
               <ResizableHandle withHandle />
               <ResizablePanel id="pane" defaultSize="38%" minSize="22rem">
-                {pane === 'doc' ? (
-                  <DocumentPane key={`doc-${active.id}`} channel={active} isMember={isMember} onClose={closePane} />
-                ) : (
-                  isMember && (
-                    <Suspense>
-                      <WhiteboardPane key={`board-${active.id}`} channel={active} onClose={closePane} />
-                    </Suspense>
-                  )
-                )}
+                <DocumentPane key={active.id} channel={active} isMember={isMember} onClose={() => setDocOpen(false)} />
               </ResizablePanel>
             </>
           )}

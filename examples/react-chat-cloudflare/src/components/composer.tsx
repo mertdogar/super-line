@@ -1,15 +1,17 @@
-import { useRef, useState, type KeyboardEvent } from 'react'
+import { useRef, useState } from 'react'
 import { FileText, Paperclip, Send, X } from 'lucide-react'
+import { BoardMentionInput } from '@/components/board-mention-input'
 import { Button } from '@/components/ui/button'
-import { ChatInput } from '@/components/ui/chat/chat-input'
 import { MAX_ATTACHMENTS } from '@/contract'
-import { useChat, useOrgId } from '@/lib/chat'
+import { withBoardTokens } from '@/lib/board-mentions'
+import { useBoards, useChat, useOrgId } from '@/lib/chat'
 import { fileProblem, sizeLabel, uploadFile } from '@/lib/files'
 
 /** Text and files for one message. Files are uploaded on send, so a draft you abandon leaves nothing behind. */
 export function Composer({ channelId, channelName }: { channelId: string; channelName: string }): React.JSX.Element {
   const chat = useChat()
   const orgId = useOrgId()
+  const boards = useBoards()
   const fileInput = useRef<HTMLInputElement>(null)
   const [text, setText] = useState('')
   const [files, setFiles] = useState<File[]>([])
@@ -37,7 +39,7 @@ export function Composer({ channelId, channelName }: { channelId: string; channe
     setSending(true)
     try {
       const attachments = await Promise.all(files.map((file) => uploadFile(orgId, channelId, file)))
-      await chat.send(channelId, { text: draft, attachments })
+      await chat.send(channelId, { text: withBoardTokens(draft, boards), attachments })
       setFiles([])
     } catch (error) {
       // The files are still listed; put the text back too, ahead of anything typed since.
@@ -45,13 +47,6 @@ export function Composer({ channelId, channelName }: { channelId: string; channe
       setProblem(error instanceof Error ? error.message : 'The message was not sent')
     } finally {
       setSending(false)
-    }
-  }
-
-  const onKeyDown = (e: KeyboardEvent<HTMLTextAreaElement>): void => {
-    if (e.key === 'Enter' && !e.shiftKey) {
-      e.preventDefault()
-      void submit()
     }
   }
 
@@ -104,16 +99,16 @@ export function Composer({ channelId, channelName }: { channelId: string; channe
           <Button size="icon" variant="ghost" disabled={sending} onClick={() => fileInput.current?.click()} aria-label="Attach files">
             <Paperclip className="h-4 w-4" />
           </Button>
-          <ChatInput
+          <BoardMentionInput
             value={text}
-            onChange={(e) => setText(e.target.value)}
-            onKeyDown={onKeyDown}
+            onValueChange={setText}
+            onSubmit={() => void submit()}
             onPaste={(e) => {
               if (e.clipboardData.files.length === 0) return
               e.preventDefault()
               addFiles([...e.clipboardData.files])
             }}
-            placeholder={sending && files.length > 0 ? 'Uploading…' : `Message #${channelName}`}
+            placeholder={sending && files.length > 0 ? 'Uploading…' : `Message #${channelName}, @ to mention a board`}
             className="h-auto max-h-40 min-h-[40px] resize-none border-0 shadow-none focus-visible:ring-0"
           />
           <Button size="icon" onClick={() => void submit()} disabled={!canSend} aria-label="Send message">

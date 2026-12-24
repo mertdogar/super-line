@@ -8,16 +8,19 @@ import { useAutoScroll } from './hooks/useAutoScroll'
 
 interface ChatMessageListProps extends React.HTMLAttributes<HTMLDivElement> {
   smooth?: boolean
+  startAtBottom?: boolean
 }
 
 export function ChatMessageList({
   className,
   children,
   smooth = false,
+  startAtBottom = true,
   ...props
 }: ChatMessageListProps): React.JSX.Element {
   const { scrollRef, isAtBottom, scrollToBottom, disableAutoScroll } = useAutoScroll({
     smooth,
+    startAtBottom,
     content: children,
   })
 

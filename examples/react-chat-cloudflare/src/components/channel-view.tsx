@@ -1,16 +1,18 @@
-import { useState } from 'react'
-import { FileText, Hash, Lock, Menu, Pencil, Shapes, Trash2, Users } from 'lucide-react'
+import { useEffect, useRef, useState } from 'react'
+import { FileText, Hash, Lock, Menu, Pencil, Trash2, Users } from 'lucide-react'
 import { useClient } from '@super-line/react'
 import { Attachments } from '@/components/attachments'
 import { Avatar } from '@/components/avatar'
+import { BoardMentionInput } from '@/components/board-mention-input'
+import { BoardText } from '@/components/board-text'
 import { Composer } from '@/components/composer'
 import { MembersPanel } from '@/components/members-panel'
 import { ReactionBar, ReactionPicker } from '@/components/reactions'
 import { Button } from '@/components/ui/button'
-import { ChatInput } from '@/components/ui/chat/chat-input'
 import { ChatMessageList } from '@/components/ui/chat/chat-message-list'
 import type { Channel, Message, Reaction, ReactionEmoji } from '@/contract'
-import { useChat, useMessages, useReactions, useUsers } from '@/lib/chat'
+import { withBoardTitles, withBoardTokens } from '@/lib/board-mentions'
+import { useBoards, useChat, useMessages, useReactions, useUsers } from '@/lib/chat'
 import { cn } from '@/lib/utils'
 
 const GROUP_WINDOW = 5 * 60 * 1000 // group consecutive messages from the same author within 5 min
@@ -25,11 +27,12 @@ interface ChannelViewProps {
   docOpen?: boolean
   /** Show/hide the document pane. Its own toggle, because on a narrow window it takes over the column. */
   onToggleDoc?: () => void
-  boardOpen?: boolean
-  onToggleBoard?: () => void
+  /** A message to scroll to and mark, when arriving from a board that it mentions. */
+  highlightId?: string | null
+  onOpenBoard: (id: string) => void
 }
 
-export function ChannelView({ myUserId, channel, isMember, onOpenNav, docOpen, onToggleDoc, boardOpen, onToggleBoard }: ChannelViewProps): React.JSX.Element {
+export function ChannelView({ myUserId, channel, isMember, onOpenNav, docOpen, onToggleDoc, highlightId, onOpenBoard }: ChannelViewProps): React.JSX.Element {
   const chat = useChat()
   const users = useUsers()
   const messages = useMessages(channel.id) // live, membership-scoped: empty until you join
@@ -78,17 +81,6 @@ export function ChannelView({ myUserId, channel, isMember, onOpenNav, docOpen, o
               <FileText className="mr-1 h-4 w-4" /> Doc
             </Button>
           )}
-          {isMember && onToggleBoard && (
-            <Button
-              variant="ghost"
-              size="sm"
-              onClick={onToggleBoard}
-              aria-pressed={boardOpen}
-              className={cn(boardOpen && 'bg-muted text-foreground')}
-            >
-              <Shapes className="mr-1 h-4 w-4" /> Board
-            </Button>
-          )}
           {isMember && (
             <Button variant="ghost" size="sm" onClick={() => setShowMembers((s) => !s)}>
               <Users className="mr-1 h-4 w-4" /> Members
@@ -104,12 +96,14 @@ export function ChannelView({ myUserId, channel, isMember, onOpenNav, docOpen, o
           ) : messages.length === 0 ? (
             <Empty channelName={channel.name} />
           ) : (
-            <ChatMessageList className="flex-1">
+            <ChatMessageList className="flex-1" startAtBottom={!highlightId}>
               <MessageRows
                 channelId={channel.id}
                 items={messages}
                 myUserId={myUserId}
                 nameOf={nameOf}
+                highlightId={highlightId}
+                onOpenBoard={onOpenBoard}
                 onEdit={(m, text) => void chat.editMessage(m.id, { content: { text, attachments: m.content?.attachments ?? [] } }).catch(() => {})}
                 onDelete={(id) => void chat.deleteMessage(id).catch(() => {})}
               />
@@ -153,6 +147,8 @@ function MessageRows({
   items,
   myUserId,
   nameOf,
+  highlightId,
+  onOpenBoard,
   onEdit,
   onDelete,
 }: {
@@ -160,6 +156,8 @@ function MessageRows({
   items: Message[]
   myUserId: string
   nameOf: (id: string) => string
+  highlightId?: string | null
+  onOpenBoard: (id: string) => void
   onEdit: (m: Message, text: string) => void
   onDelete: (id: string) => void
 }): React.JSX.Element {
@@ -188,6 +186,8 @@ function MessageRows({
         mine={m.authorId === myUserId}
         myUserId={myUserId}
         nameOf={nameOf}
+        highlighted={m.id === highlightId}
+        onOpenBoard={onOpenBoard}
         reactions={reactions.get(m.id) ?? NO_REACTIONS}
         onReact={(emoji, on) => void client?.react({ messageId: m.id, emoji, on }).catch(() => {})}
         onEdit={onEdit}
@@ -208,6 +208,8 @@ function MessageRow({
   mine,
   myUserId,
   nameOf,
+  highlighted,
+  onOpenBoard,
   reactions,
   onReact,
   onEdit,
@@ -219,11 +221,18 @@ function MessageRow({
   mine: boolean
   myUserId: string
   nameOf: (id: string) => string
+  highlighted: boolean
+  onOpenBoard: (id: string) => void
   reactions: Reaction[]
   onReact: (emoji: ReactionEmoji, on: boolean) => void
   onEdit: (m: Message, text: string) => void
   onDelete: (id: string) => void
 }): React.JSX.Element {
+  const boards = useBoards()
+  const row = useRef<HTMLDivElement>(null)
+  useEffect(() => {
+    if (highlighted) row.current?.scrollIntoView({ block: 'center' })
+  }, [highlighted])
   const [editing, setEditing] = useState(false)
   const [draft, setDraft] = useState('')
   const [picking, setPicking] = useState(false)
@@ -231,17 +240,20 @@ function MessageRow({
   const attachments = m.content?.attachments ?? []
 
   const startEdit = (): void => {
-    setDraft(text)
+    setDraft(withBoardTitles(text, boards))
     setEditing(true)
   }
   const commit = (): void => {
-    const next = draft.trim()
+    const next = withBoardTokens(draft.trim(), boards)
     setEditing(false)
     if (next !== text && (next || attachments.length > 0)) onEdit(m, next)
   }
 
   return (
-    <div className={cn('group flex gap-3 px-4 hover:bg-muted/60', grouped ? 'py-0.5' : 'mt-3 py-0.5')}>
+    <div
+      ref={row}
+      className={cn('group flex gap-3 px-4 hover:bg-muted/60', grouped ? 'py-0.5' : 'mt-3 py-0.5', highlighted && 'bg-amber-100 hover:bg-amber-100')}
+    >
       <div className="w-9 shrink-0">
         {grouped ? (
           <span className="hidden pr-1 text-right text-[11px] leading-6 text-muted-foreground group-hover:block">
@@ -263,15 +275,12 @@ function MessageRow({
         )}
         {editing ? (
           <div className="mt-1 flex items-end gap-2">
-            <ChatInput
+            <BoardMentionInput
               autoFocus
               value={draft}
-              onChange={(e) => setDraft(e.target.value)}
+              onValueChange={setDraft}
+              onSubmit={commit}
               onKeyDown={(e) => {
-                if (e.key === 'Enter' && !e.shiftKey) {
-                  e.preventDefault()
-                  commit()
-                }
                 if (e.key === 'Escape') setEditing(false)
               }}
               className="h-auto max-h-40 min-h-[36px] resize-none"
@@ -285,7 +294,7 @@ function MessageRow({
           </div>
         ) : (
           <div className="whitespace-pre-wrap break-words text-[15px] leading-relaxed text-foreground">
-            {text}
+            <BoardText text={text} onOpenBoard={onOpenBoard} />
             {m.editedAt && <span className="ml-1 text-xs text-muted-foreground">(edited)</span>}
           </div>
         )}

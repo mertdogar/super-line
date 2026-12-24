@@ -135,7 +135,7 @@ function Editor({
     // paragraph ProseMirror requires into an empty fragment, a real op that merged with the arriving
     // content as a stray empty paragraph. Waiting for `ready` closes that properly.
     if (!ready || !native) return undefined
-    return bridgeAwareness(client, { channelId, kind: NOTE_KIND }, yDocOf({ native: () => native }), identity)
+    return bridgeAwareness(client, { kind: NOTE_KIND, id: channelId }, yDocOf({ native: () => native }), identity)
   }, [ready, native, client, channelId, identity])
   useEffect(() => () => bridge?.destroy(), [bridge])
 

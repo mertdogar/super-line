@@ -70,14 +70,12 @@ export class OrgNode extends createDurableNode((ctx, env: Env, base) => {
     resources: {
       kinds: {
         [NOTE_KIND]: { collection: 'notes', lifecycle: 'owned', init: () => ({}) },
-        [BOARD_KIND]: { collection: 'boards', lifecycle: 'owned', init: () => ({}) },
       },
     },
     hooks: {
       createChannel: {
         after: async (channel) => {
           await chatKit.resources.create({ channelId: channel.id, kind: NOTE_KIND, title: `${channel.name} notes` })
-          await createBoard(channel)
         },
       },
       deleteChannel: {
@@ -100,9 +98,6 @@ export class OrgNode extends createDurableNode((ctx, env: Env, base) => {
     },
   })
 
-  const createBoard = (channel: { id: string; name: string }) =>
-    chatKit.resources.create({ channelId: channel.id, kind: BOARD_KIND, title: `${channel.name} board` })
-
   const srv = createSuperLineServer(chat, {
     ...base,
     collections: cloudflareCollections(ctx.storage, chat.collections),
@@ -120,6 +115,9 @@ export class OrgNode extends createDurableNode((ctx, env: Env, base) => {
     policies: {
       users: { read: () => undefined },
       userPresence: { read: () => undefined },
+      // Boards too: anyone in the org can open and draw on any of them. Only the requests below change the rows.
+      boards: { read: () => undefined },
+      boardDrawings: { read: () => true, write: () => true },
       // The same rule plugin-chat has for messages: you see the channels you are in.
       reactions: {
         read: async (_principal, conn) => {
@@ -135,14 +133,30 @@ export class OrgNode extends createDurableNode((ctx, env: Env, base) => {
 
   srv.implement({
     user: {
-      awarenessUpdate: async ({ channelId, kind, update }, { userId }, conn) => {
-        if (!(await chatKit.members.get(channelId, userId))) throw new SuperLineError('FORBIDDEN', 'Not a member')
-        const documentRoom = `${DOCUMENT_ROOM}${kind}:${channelId}`
+      awarenessUpdate: async ({ kind, id, update }, { userId }, conn) => {
+        const allowed = kind === BOARD_KIND ? await srv.collection('boards').read(id) : await chatKit.members.get(id, userId)
+        if (!allowed) throw new SuperLineError('FORBIDDEN', 'You cannot open this')
+        const documentRoom = `${DOCUMENT_ROOM}${kind}:${id}`
         // Read from the live rooms, which survive a wake; a map kept here would come back empty.
         for (const room of srv.local.rooms)
           if (room.startsWith(DOCUMENT_ROOM) && room !== documentRoom) srv.room(room).remove(conn)
         srv.room(documentRoom).add(conn)
-        srv.room(documentRoom).broadcast('awareness', { channelId, kind, update })
+        srv.room(documentRoom).broadcast('awareness', { kind, id, update })
+        return { ok: true }
+      },
+      createBoard: async ({ title }, { userId }) => {
+        await requireFreeTitle(title)
+        const id = crypto.randomUUID()
+        await srv.collection('boardDrawings').create(id, {})
+        await srv.collection('boards').insert({ id, title, createdBy: userId, createdAt: Date.now() })
+        return { id }
+      },
+      renameBoard: async ({ id, title }) => {
+        const boards = srv.collection('boards')
+        const board = await boards.read(id)
+        if (!board) throw new SuperLineError('NOT_FOUND', 'No such board')
+        await requireFreeTitle(title, id)
+        await boards.update({ ...board, title })
         return { ok: true }
       },
       react: async ({ messageId, emoji, on }, { userId }) => {
@@ -158,6 +172,12 @@ export class OrgNode extends createDurableNode((ctx, env: Env, base) => {
       },
     },
   })
+
+  const requireFreeTitle = async (title: string, exceptId?: string) => {
+    const boards = await srv.collection('boards').snapshot({})
+    if (boards.some((board) => board.id !== exceptId && board.title.toLowerCase() === title.toLowerCase()))
+      throw new SuperLineError('CONFLICT', `There is already a board called ${title}`)
+  }
 
   const deleteReactions = async (filter: Expr) => {
     const reactions = srv.collection('reactions')
@@ -279,10 +299,6 @@ export class OrgNode extends createDurableNode((ctx, env: Env, base) => {
     await srv.ready
     const existing = new Set((await defaultChannels()).map((channel) => channel.name))
     for (const name of DEFAULT_CHANNELS) if (!existing.has(name)) await chatKit.channels.create({ name })
-    // Channels made before whiteboards existed.
-    const boards = await chatKit.resources.find({ filter: eq('kind', BOARD_KIND) })
-    const withBoard = new Set(boards.map((board) => board.channelId))
-    for (const channel of await chatKit.channels.find()) if (!withBoard.has(channel.id)) await createBoard(channel)
     // A deploy drops every socket without a close event, which would leave its owner online for good.
     for (const row of (await srv.collection('userPresence').snapshot({})) as AuthUserPresence[])
       if (row.connectedAt !== null) await writePresence(row.userId)

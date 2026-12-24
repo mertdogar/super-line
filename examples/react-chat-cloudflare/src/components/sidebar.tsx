@@ -1,10 +1,10 @@
 import { useMemo } from 'react'
-import { Hash, Lock, LogOut } from 'lucide-react'
+import { Hash, Lock, LogOut, Plus, Shapes } from 'lucide-react'
 import { CreateChannelDialog } from '@/components/create-channel-dialog'
 import { OrgMembersDialog } from '@/components/org-members-dialog'
 import type { Channel } from '@/contract'
 import { authClient, type Org } from '@/lib/auth'
-import { useMe, useOnline, useUsers } from '@/lib/chat'
+import { useBoards, useMe, useOnline, useUsers } from '@/lib/chat'
 import { cn } from '@/lib/utils'
 
 interface SidebarProps {
@@ -12,14 +12,19 @@ interface SidebarProps {
   orgs: Org[]
   channels: Channel[]
   joined: string[]
-  activeId: string
+  /** The open channel, or null while a board is open. */
+  activeId: string | null
   onSelect: (id: string) => void
+  activeBoardId: string | null
+  onSelectBoard: (id: string) => void
+  onCreateBoard: () => void
 }
 
-export function Sidebar({ org, orgs, channels, joined, activeId, onSelect }: SidebarProps): React.JSX.Element {
+export function Sidebar({ org, orgs, channels, joined, activeId, onSelect, activeBoardId, onSelectBoard, onCreateBoard }: SidebarProps): React.JSX.Element {
   const me = useMe()
   const users = useUsers()
   const online = useOnline()
+  const boards = useBoards()
   const joinedSet = useMemo(() => new Set(joined), [joined])
   const onlineUsers = useMemo(
     () =>
@@ -52,6 +57,35 @@ export function Sidebar({ org, orgs, channels, joined, activeId, onSelect }: Sid
         <nav className="space-y-0.5 px-2">
           {channels.map((c) => (
             <ChannelRow key={c.id} channel={c} joined={joinedSet.has(c.id)} active={c.id === activeId} onSelect={onSelect} />
+          ))}
+        </nav>
+
+        <div className="mt-5 mb-1 flex items-center justify-between px-3">
+          <span className="text-xs font-semibold uppercase tracking-wide text-sidebar-muted">Boards</span>
+          <button
+            type="button"
+            onClick={onCreateBoard}
+            title="New board"
+            aria-label="New board"
+            className="grid h-5 w-5 place-items-center rounded text-sidebar-muted hover:bg-sidebar-accent hover:text-sidebar-foreground"
+          >
+            <Plus className="h-4 w-4" />
+          </button>
+        </div>
+        <nav aria-label="Boards" className="space-y-0.5 px-2">
+          {boards.map((board) => (
+            <button
+              key={board.id}
+              type="button"
+              onClick={() => onSelectBoard(board.id)}
+              className={cn(
+                'flex w-full items-center gap-2 rounded px-2 py-1 text-[15px]',
+                board.id === activeBoardId ? 'bg-sidebar-active text-sidebar-active-foreground' : 'text-sidebar-muted hover:bg-sidebar-accent',
+              )}
+            >
+              <Shapes className="h-4 w-4 shrink-0 opacity-70" />
+              <span className="flex-1 truncate text-left">{board.title}</span>
+            </button>
           ))}
         </nav>
       </div>

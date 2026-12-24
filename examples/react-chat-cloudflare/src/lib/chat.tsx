@@ -1,9 +1,10 @@
 import { createContext, useContext, useMemo, type ReactNode } from 'react'
-import { eq } from '@super-line/core'
+import { eq, like } from '@super-line/core'
 import { useCollection } from '@super-line/react'
 import { ChatProvider as PluginChatProvider, useChat as useMaybeChat } from '@super-line/plugin-chat/react'
 import type { ChatClient } from '@super-line/plugin-chat/client'
-import type { chat, Membership, Reaction, User, UserPresence } from '@/contract'
+import type { Board, chat, Membership, Message, Reaction, User, UserPresence } from '@/contract'
+import { boardToken } from '@/lib/board-mentions'
 
 // The plugin's registered module-level hooks, re-exported so components have one import site beside
 // the app-level extras below.
@@ -23,6 +24,8 @@ interface ChatExtra {
   users: Map<string, User>
   /** my membership rows across all channels (own rows are a STABLE read filter — never goes deaf). */
   myMemberships: Membership[]
+  /** Every board of the org, by title. */
+  boards: Board[]
   /** userIds with a socket open to this org right now. */
   online: Set<string>
 }
@@ -36,6 +39,8 @@ const ExtraCtx = createContext<ChatExtra | null>(null)
 export function ChatProvider({ me, orgId, children }: { me: string; orgId: string; children: ReactNode }): ReactNode {
   const { rows: users } = useCollection('users')
   const myQuery = useMemo(() => ({ filter: eq('userId', me) }), [me])
+  const { rows: boardRows } = useCollection('boards')
+  const boards = useMemo(() => [...boardRows].sort((a, b) => a.title.localeCompare(b.title)), [boardRows])
   const { rows: myMemberships } = useCollection('memberships', myQuery)
   // The org's node writes a row on every connect and disconnect. It hears no heartbeat between events, so an open
   // connection is the whole online signal: there is no recency to check.
@@ -46,7 +51,7 @@ export function ChatProvider({ me, orgId, children }: { me: string; orgId: strin
   )
 
   const usersMap = useMemo(() => new Map(users.map((u) => [u.id, u])), [users])
-  const extra = useMemo<ChatExtra>(() => ({ me, orgId, users: usersMap, myMemberships, online }), [me, orgId, usersMap, myMemberships, online])
+  const extra = useMemo<ChatExtra>(() => ({ me, orgId, users: usersMap, myMemberships, boards, online }), [me, orgId, usersMap, myMemberships, boards, online])
 
   return (
     <PluginChatProvider userId={me} presenceTimeoutMs={Infinity}>
@@ -72,6 +77,7 @@ export const useMe = (): string => useExtra().me
 export const useOrgId = (): string => useExtra().orgId
 export const useUsers = (): Map<string, User> => useExtra().users
 export const useMyMemberships = (): Membership[] => useExtra().myMemberships
+export const useBoards = (): Board[] => useExtra().boards
 export const useOnline = (): Set<string> => useExtra().online
 
 /** My membership role in a channel, or undefined if I'm not a member. */
@@ -90,4 +96,20 @@ export function useReactions(channelId: string): Map<string, Reaction[]> {
       byMessage.set(reaction.messageId, [...(byMessage.get(reaction.messageId) ?? []), reaction])
     return byMessage
   }, [rows])
+}
+
+const MENTION_LIMIT = 50
+
+/** The latest messages that mention a board, newest first, from the channels I am in. */
+export function useBoardMentions(boardId: string): Message[] {
+  const query = useMemo(
+    () => ({
+      filter: like('content.text', `%${boardToken(boardId)}%`),
+      orderBy: [{ field: 'createdAt', dir: 'desc' as const }],
+      limit: MENTION_LIMIT,
+    }),
+    [boardId],
+  )
+  const { rows } = useCollection('messages', query)
+  return useMemo(() => [...(rows as Message[])].sort((a, b) => b.createdAt - a.createdAt), [rows])
 }

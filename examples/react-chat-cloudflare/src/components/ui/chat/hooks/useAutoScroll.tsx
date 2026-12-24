@@ -10,18 +10,19 @@ interface ScrollState {
 interface UseAutoScrollOptions {
   offset?: number
   smooth?: boolean
+  startAtBottom?: boolean
   content?: React.ReactNode
 }
 
 export function useAutoScroll(options: UseAutoScrollOptions = {}) {
-  const { offset = 20, smooth = false, content } = options
+  const { offset = 20, smooth = false, startAtBottom = true, content } = options
   const scrollRef = useRef<HTMLDivElement>(null)
   const lastContentHeight = useRef(0)
   const userHasScrolled = useRef(false)
 
   const [scrollState, setScrollState] = useState<ScrollState>({
     isAtBottom: true,
-    autoScrollEnabled: true,
+    autoScrollEnabled: startAtBottom,
   })
 
   const checkIsAtBottom = useCallback(

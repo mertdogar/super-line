@@ -33,7 +33,7 @@ const fromB64 = (s: string): Uint8Array => Uint8Array.from(atob(s), (c) => c.cha
  */
 export function bridgeAwareness(
   client: Client,
-  { channelId, kind }: { channelId: string; kind: SharedKind },
+  { kind, id }: { kind: SharedKind; id: string },
   doc: YDoc,
   user: { name: string; color: string },
 ): {
@@ -52,7 +52,7 @@ export function bridgeAwareness(
     const update = encodeAwarenessUpdate(awareness, [doc.clientID])
     // Fire-and-forget: a dropped caret frame is self-healing — the next cursor move supersedes it, and
     // awareness re-announces on an interval anyway. Nothing here is worth surfacing an error for.
-    void client.awarenessUpdate({ channelId, kind, update: toB64(update) }).catch(() => {})
+    void client.awarenessUpdate({ kind, id, update: toB64(update) }).catch(() => {})
   }
 
   // Only my own state goes out: relaying what peers sent would multiply every move by the number of peers. A
@@ -61,7 +61,7 @@ export function bridgeAwareness(
     if (origin === REMOTE && added.length === 0) return
     timer ??= setTimeout(publish, PUBLISH_EVERY_MS)
   }
-  // `update` also reports a state set again unchanged. The whiteboard does that on every redraw, a peer's included.
+  // `update` also reports a state set again unchanged. A board does that on every redraw, a peer's included.
   const onUpdate = (_: unknown, origin: unknown): void => {
     if (origin !== REMOTE && Date.now() - publishedAt > RENEW_AFTER_MS) timer ??= setTimeout(publish, PUBLISH_EVERY_MS)
   }
@@ -70,7 +70,7 @@ export function bridgeAwareness(
   awareness.setLocalStateField('user', user)
 
   const sub = client.on('awareness', (payload) => {
-    if (payload.channelId !== channelId || payload.kind !== kind) return
+    if (payload.kind !== kind || payload.id !== id) return
     // `applyAwarenessUpdate` is a no-op for our own client id, so the echo costs a decode and nothing more.
     applyAwarenessUpdate(awareness, fromB64(payload.update), REMOTE)
   })
